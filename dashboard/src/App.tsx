@@ -71,6 +71,14 @@ const roleLabels: Record<AdminUser['role'], string> = {
   seller: 'Funcionario',
 };
 
+// Modais e toasts usam este wrapper no lugar de AnimatePresence: nesta versao
+// da lib motion o elemento que sai roda a animacao mas nao e removido do DOM,
+// deixando um overlay invisivel que bloqueia a tela inteira. Com renderizacao
+// condicional simples o React desmonta na hora (sem animacao de saida).
+function Presence({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
+}
+
 const AdminButton = React.forwardRef<
   HTMLButtonElement,
   React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'outline' }
@@ -139,6 +147,8 @@ type ProductFormState = {
   salePrice: string;
   costPrice: string;
   promotionalPrice: string;
+  retailPrice: string;
+  retailMinQuantity: string;
   stockQuantity: string;
   minimumStock: string;
   status: Product['status'];
@@ -396,6 +406,8 @@ const initialProductForm: ProductFormState = {
   salePrice: '',
   costPrice: '',
   promotionalPrice: '',
+  retailPrice: '',
+  retailMinQuantity: '',
   stockQuantity: '0',
   minimumStock: '0',
   status: 'inactive',
@@ -873,6 +885,7 @@ function CategoryManagement({
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [parentId, setParentId] = useState('');
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [categoryPendingDelete, setCategoryPendingDelete] = useState<Category | null>(null);
   const [categoryQuery, setCategoryQuery] = useState('');
@@ -881,22 +894,57 @@ function CategoryManagement({
   const [isDeleting, setIsDeleting] = useState(false);
   const [message, setMessage] = useState('');
   const canDeleteCategories = currentUser?.role === 'admin';
-  const visibleCategories = categories.filter((category) => {
+
+  // Categorias principais disponiveis como pai. Uma categoria que ja tem
+  // subcategorias nao pode virar subcategoria (a hierarquia tem dois niveis).
+  const parentOptions = categories.filter(
+    (category) => !category.parentId && category.id !== editingCategory?.id,
+  );
+  const editingHasChildren = (editingCategory?.subcategoryCount ?? 0) > 0;
+
+  const matchesQuery = (category: Category) => {
     const query = categoryQuery.trim().toLowerCase();
     if (!query) return true;
-    return [category.name, category.slug, category.description].some((field) => String(field || '').toLowerCase().includes(query));
-  });
+    return [category.name, category.slug, category.description, category.parentName].some((field) =>
+      String(field || '').toLowerCase().includes(query),
+    );
+  };
+
+  // Mostra a arvore: categoria principal seguida das suas subcategorias.
+  // Quando a busca casa com a subcategoria, a principal aparece junto.
+  const visibleCategories = (() => {
+    const matched = categories.filter(matchesQuery);
+    const keep = new Set(matched.map((category) => category.id));
+
+    for (const category of matched) {
+      if (category.parentId) keep.add(category.parentId);
+    }
+
+    const roots = categories.filter((category) => !category.parentId && keep.has(category.id));
+    const ordered: Category[] = [];
+
+    for (const root of roots) {
+      ordered.push(root);
+      ordered.push(...categories.filter((category) => category.parentId === root.id && keep.has(category.id)));
+    }
+
+    // Subcategorias cujo pai nao esta na lista entram no fim
+    ordered.push(...categories.filter((category) => keep.has(category.id) && !ordered.includes(category)));
+    return ordered;
+  })();
 
   const resetForm = () => {
     setEditingCategory(null);
     setName('');
     setDescription('');
+    setParentId('');
   };
 
   const editCategory = (category: Category) => {
     setEditingCategory(category);
     setName(category.name);
     setDescription(category.description || '');
+    setParentId(category.parentId || '');
     setMessage(`Editando ${category.name}.`);
   };
 
@@ -912,7 +960,7 @@ function CategoryManagement({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${getAuthToken()}`,
         },
-        body: JSON.stringify({ name, description }),
+        body: JSON.stringify({ name, description, parentId }),
       });
       const data = (await response.json().catch(() => ({}))) as Category & { message?: string };
 
@@ -923,6 +971,15 @@ function CategoryManagement({
       onCategorySaved(data, editingCategory ? 'edit' : 'create');
       resetForm();
       setMessage(editingCategory ? 'Categoria atualizada com sucesso.' : 'Categoria criada com sucesso.');
+
+      // Recarrega para atualizar a ordem da arvore e a contagem de subcategorias
+      const refreshed = await fetch('/api/categories', {
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+
+      if (Array.isArray(refreshed)) onCategoriesReloaded(refreshed);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar a categoria.');
     } finally {
@@ -1012,6 +1069,28 @@ function CategoryManagement({
             </label>
 
             <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Categoria pai (opcional)</span>
+              <select
+                value={parentId}
+                disabled={editingHasChildren}
+                onChange={(event) => setParentId(event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value="">Nenhuma - categoria principal</option>
+                {parentOptions.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] font-bold uppercase leading-relaxed text-white/35">
+                {editingHasChildren
+                  ? 'Esta categoria ja possui subcategorias e por isso permanece como principal.'
+                  : 'Escolha uma categoria pai para transformar esta em subcategoria.'}
+              </p>
+            </label>
+
+            <label className="block space-y-2">
               <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao</span>
               <textarea
                 value={description}
@@ -1081,11 +1160,34 @@ function CategoryManagement({
           ) : (
             <div className="space-y-3">
               {visibleCategories.map((category) => (
-                <div key={category.id} className="grid gap-4 rounded-2xl border border-white/5 bg-white/[0.03] p-4 md:grid-cols-[1fr_auto] md:items-center">
+                <div
+                  key={category.id}
+                  className={cn(
+                    'grid gap-4 rounded-2xl border border-white/5 bg-white/[0.03] p-4 md:grid-cols-[1fr_auto] md:items-center',
+                    category.parentId && 'ml-4 border-l-2 border-l-brand-accent/30 md:ml-8',
+                  )}
+                >
                   <div>
-                    <div className="text-sm font-black uppercase">{category.name}</div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {category.parentId && <ChevronRight size={14} className="text-brand-accent/60" />}
+                      <span className="text-sm font-black uppercase">{category.name}</span>
+                      {category.parentId ? (
+                        <span className="rounded-full border border-brand-accent/25 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-brand-accent/80">
+                          Subcategoria
+                        </span>
+                      ) : (
+                        (category.subcategoryCount ?? 0) > 0 && (
+                          <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/40">
+                            {category.subcategoryCount} sub
+                          </span>
+                        )
+                      )}
+                    </div>
                     <div className="mt-1 text-xs font-medium leading-relaxed text-white/35">{category.description || 'Sem descricao'}</div>
-                    <div className="mt-2 text-[10px] font-black uppercase tracking-widest text-white/25">{category.productCount} produtos vinculados</div>
+                    <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-black uppercase tracking-widest text-white/25">
+                      <span>{category.productCount} produtos vinculados</span>
+                      {category.parentName && <span>Dentro de {category.parentName}</span>}
+                    </div>
                   </div>
                   <div className="flex flex-wrap gap-2 md:justify-end">
                     <button
@@ -1099,9 +1201,15 @@ function CategoryManagement({
                       <button
                         type="button"
                         onClick={() => setCategoryPendingDelete(category)}
-                        disabled={category.productCount > 0}
+                        disabled={category.productCount > 0 || (category.subcategoryCount ?? 0) > 0}
                         className="flex h-9 items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-3 text-[10px] font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-                        title={category.productCount > 0 ? 'Categorias vinculadas a produtos nao podem ser excluidas' : 'Excluir categoria'}
+                        title={
+                          category.productCount > 0
+                            ? 'Categorias vinculadas a produtos nao podem ser excluidas'
+                            : (category.subcategoryCount ?? 0) > 0
+                              ? 'Exclua ou mova as subcategorias antes'
+                              : 'Excluir categoria'
+                        }
                       >
                         <Trash2 size={14} /> Excluir
                       </button>
@@ -1114,7 +1222,7 @@ function CategoryManagement({
         </section>
       </motion.div>
 
-      <AnimatePresence>
+      <Presence>
         {categoryPendingDelete && (
           <motion.div
             className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -1158,7 +1266,7 @@ function CategoryManagement({
             </motion.section>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </>
   );
 }
@@ -1213,6 +1321,27 @@ function ProductManagement({
   const canDeleteProducts = currentUser?.role === 'admin';
   const stockQuantityValue = Number(form.stockQuantity || 0);
   const hasStockAvailable = Number.isFinite(stockQuantityValue) && stockQuantityValue >= 1;
+
+  // Explica em texto o efeito do preco de varejo enquanto o operador digita
+  const retailPreview = (() => {
+    const price = Number(form.retailPrice);
+    const minQuantity = Number(form.retailMinQuantity);
+    const hasPrice = form.retailPrice !== '' && Number.isFinite(price) && price >= 0;
+    const hasQuantity = form.retailMinQuantity !== '' && Number.isFinite(minQuantity) && minQuantity > 0;
+
+    if (!hasPrice && !hasQuantity) return '';
+    if (hasPrice && !hasQuantity) return 'Informe a partir de quantas unidades este preco vale (minimo 2).';
+    if (!hasPrice && hasQuantity) return 'Informe o preco de varejo por unidade.';
+    if (minQuantity < 2) return 'A quantidade minima para varejo precisa ser 2 ou mais.';
+
+    const normalPrice = Number(form.promotionalPrice || form.salePrice || 0);
+    const totalRetail = price * minQuantity;
+    const economy = normalPrice > price ? (normalPrice - price) * minQuantity : 0;
+
+    return `A partir de ${minQuantity} unidades, cada uma sai por ${currency.format(price)} (${currency.format(totalRetail)} no total)${
+      economy > 0 ? ` - economia de ${currency.format(economy)} para o cliente.` : '.'
+    }`;
+  })();
   const visibleListProducts = products.filter((product) => {
     const query = listQuery.trim().toLowerCase();
     if (!query) return true;
@@ -1450,6 +1579,8 @@ function ProductManagement({
       salePrice: String(product.salePrice || product.price || ''),
       costPrice: product.costPrice !== null && product.costPrice !== undefined ? String(product.costPrice) : '',
       promotionalPrice: product.promotionalPrice !== null && product.promotionalPrice !== undefined ? String(product.promotionalPrice) : '',
+      retailPrice: product.retailPrice !== null && product.retailPrice !== undefined ? String(product.retailPrice) : '',
+      retailMinQuantity: product.retailMinQuantity ? String(product.retailMinQuantity) : '',
       stockQuantity: String(product.stockQuantity ?? product.stock ?? 0),
       minimumStock: String(product.minimumStock ?? 0),
       status: (product.stockQuantity ?? product.stock ?? 0) >= 1 && product.status === 'active' ? 'active' : 'inactive',
@@ -1541,6 +1672,8 @@ function ProductManagement({
       salePrice: Number(form.salePrice),
       costPrice: form.costPrice ? Number(form.costPrice) : undefined,
       promotionalPrice: form.promotionalPrice ? Number(form.promotionalPrice) : undefined,
+      retailPrice: form.retailPrice ? Number(form.retailPrice) : null,
+      retailMinQuantity: form.retailMinQuantity ? Number(form.retailMinQuantity) : 0,
       stockQuantity: Number(form.stockQuantity || 0),
       minimumStock: Number(form.minimumStock || 0),
       status: Number(form.stockQuantity || 0) >= 1 && form.status === 'active' ? 'active' : 'inactive',
@@ -1724,6 +1857,50 @@ function ProductManagement({
               />
             </label>
 
+            <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-12">
+              <div className="mb-4">
+                <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de varejo</div>
+                <div className="mt-1 text-xs font-medium text-white/35">
+                  Preco por unidade aplicado quando o cliente leva a quantidade minima ou mais. Deixe em branco para nao usar.
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <label className="space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de varejo (unidade)</span>
+                  <input
+                    min="0"
+                    step="0.01"
+                    type="number"
+                    value={form.retailPrice}
+                    onChange={(event) => updateField('retailPrice', event.target.value)}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    placeholder="0,00"
+                  />
+                </label>
+
+                <label className="space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">A partir de (unidades)</span>
+                  <input
+                    min="2"
+                    step="1"
+                    type="number"
+                    value={form.retailMinQuantity}
+                    onChange={(event) => updateField('retailMinQuantity', event.target.value)}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    placeholder="Ex: 10"
+                  />
+                </label>
+
+                {retailPreview && (
+                  <div className="rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3 md:col-span-2">
+                    <div className="text-[10px] font-black uppercase tracking-widest text-brand-accent">Como fica na venda</div>
+                    <div className="mt-1 text-xs font-bold leading-relaxed text-white/60">{retailPreview}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+
             <label className="space-y-2 lg:col-span-2">
               <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Unidade</span>
               <select
@@ -1882,7 +2059,7 @@ function ProductManagement({
                   <option value="">Selecione</option>
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>
-                      {category.name}
+                      {category.parentName ? `${category.parentName} > ${category.name}` : category.name}
                     </option>
                   ))}
                 </select>
@@ -1902,7 +2079,7 @@ function ProductManagement({
               )}
             </div>
 
-            <AnimatePresence>
+            <Presence>
               {isCreatingCategoryInline && (
                 <motion.div
                   initial={{ opacity: 0, y: -8 }}
@@ -1948,7 +2125,7 @@ function ProductManagement({
                   </form>
                 </motion.div>
               )}
-            </AnimatePresence>
+            </Presence>
 
             <label className="space-y-2 lg:col-span-3">
               <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Peso (kg)</span>
@@ -2256,7 +2433,7 @@ function ProductManagement({
       </motion.div>
     </AnimatePresence>
 
-    <AnimatePresence>
+    <Presence>
       {productPendingDelete && (
         <motion.div
           className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -2302,9 +2479,9 @@ function ProductManagement({
           </motion.section>
         </motion.div>
       )}
-    </AnimatePresence>
+    </Presence>
 
-    <AnimatePresence>
+    <Presence>
       {stockStatusWarning && (
         <motion.div
           className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -2340,7 +2517,7 @@ function ProductManagement({
           </motion.section>
         </motion.div>
       )}
-    </AnimatePresence>
+    </Presence>
     </>
   );
 }
@@ -2573,7 +2750,7 @@ function UserManagement({
         </section>
       </motion.div>
 
-      <AnimatePresence>
+      <Presence>
         {editingUser && (
           <motion.div
             className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 px-4 py-8 backdrop-blur-sm"
@@ -2639,9 +2816,9 @@ function UserManagement({
             </motion.section>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
-      <AnimatePresence>
+      <Presence>
         {userPendingDelete && (
           <motion.div
             className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -2686,9 +2863,9 @@ function UserManagement({
             </motion.section>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
-      <AnimatePresence>
+      <Presence>
         {copyToast && (
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -2705,7 +2882,7 @@ function UserManagement({
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </>
   );
 }
@@ -2882,7 +3059,7 @@ function SettingsManagement() {
 
   return (
     <>
-      <AnimatePresence>
+      <Presence>
         {feedbackPopup && (
           <motion.div
             key={`${feedbackPopup.type}-${feedbackPopup.message}`}
@@ -2920,7 +3097,7 @@ function SettingsManagement() {
             </button>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
       <AnimatePresence mode="wait">
         <motion.div
@@ -3701,7 +3878,7 @@ function InviteAcceptPage() {
         </form>
       </motion.section>
 
-      <AnimatePresence>
+      <Presence>
         {message && (
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -3725,7 +3902,7 @@ function InviteAcceptPage() {
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </div>
   );
 }
@@ -3878,7 +4055,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
         </form>
       </motion.section>
 
-      <AnimatePresence>
+      <Presence>
         {message && (
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -3895,7 +4072,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </div>
   );
 }

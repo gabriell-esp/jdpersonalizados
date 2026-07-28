@@ -44,6 +44,9 @@ model Product {
   salePrice          Decimal        @db.Decimal(10, 2)
   costPrice          Decimal?       @db.Decimal(10, 2)
   promotionalPrice   Decimal?       @db.Decimal(10, 2)
+  // Preco de varejo: aplicado quando a quantidade comprada atinge o minimo
+  retailPrice        Decimal?       @db.Decimal(10, 2)
+  retailMinQuantity  Int            @default(0)
   stockQuantity      Int            @default(0)
   minimumStock       Int            @default(0)
   status             String         @default("active")
@@ -99,6 +102,11 @@ model Category {
   slug        String    @unique
   description String    @default("")
   products    Product[]
+
+  // Subcategorias: uma categoria pode ter uma categoria pai
+  parentId String?
+  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryHierarchy")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

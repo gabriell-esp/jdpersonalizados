@@ -33,6 +33,8 @@ function mapProduct(product) {
     salePrice: Number(product.salePrice),
     costPrice: decimalToNumber(product.costPrice),
     promotionalPrice: decimalToNumber(product.promotionalPrice),
+    retailPrice: decimalToNumber(product.retailPrice),
+    retailMinQuantity: product.retailMinQuantity ?? 0,
     grossWeight: Number(product.weight),
     weight: Number(product.weight),
     length: decimalToNumber(product.length),
@@ -116,6 +118,10 @@ function parseProductBody(body) {
   const salePrice = Number(body.salePrice ?? body.price);
   const costPrice = body.costPrice !== "" && body.costPrice !== undefined ? Number(body.costPrice) : null;
   const promotionalPrice = body.promotionalPrice !== "" && body.promotionalPrice !== undefined ? Number(body.promotionalPrice) : null;
+  const retailPrice = body.retailPrice !== "" && body.retailPrice !== undefined && body.retailPrice !== null ? Number(body.retailPrice) : null;
+  const retailMinQuantity = body.retailMinQuantity !== "" && body.retailMinQuantity !== undefined && body.retailMinQuantity !== null
+    ? Math.trunc(Number(body.retailMinQuantity))
+    : 0;
   const weight = Number(body.weight ?? body.grossWeight);
   const stockQuantity = Number(body.stockQuantity ?? body.stock ?? 0);
   const minimumStock = Number(body.minimumStock ?? 0);
@@ -153,6 +159,8 @@ function parseProductBody(body) {
     salePrice,
     costPrice,
     promotionalPrice,
+    retailPrice,
+    retailMinQuantity,
     weight,
     stockQuantity,
     minimumStock,
@@ -173,6 +181,15 @@ function validateParsedProduct(parsed) {
   }
   if (parsed.costPrice !== null && (!Number.isFinite(parsed.costPrice) || parsed.costPrice < 0)) return "Preco de custo invalido.";
   if (parsed.promotionalPrice !== null && (!Number.isFinite(parsed.promotionalPrice) || parsed.promotionalPrice < 0)) return "Preco promocional invalido.";
+  if (parsed.retailPrice !== null && (!Number.isFinite(parsed.retailPrice) || parsed.retailPrice < 0)) return "Preco de varejo invalido.";
+  if (!Number.isFinite(parsed.retailMinQuantity) || parsed.retailMinQuantity < 0) return "Quantidade minima para varejo invalida.";
+  // Preco de varejo so faz sentido a partir de 2 unidades
+  if (parsed.retailPrice !== null && parsed.retailMinQuantity < 2) {
+    return "Informe a partir de quantas unidades o preco de varejo vale (minimo 2).";
+  }
+  if (parsed.retailPrice === null && parsed.retailMinQuantity > 0) {
+    return "Informe o preco de varejo ou deixe a quantidade minima em branco.";
+  }
   if (parsed.ncm.length !== 8) return "NCM deve conter 8 digitos.";
   return null;
 }
@@ -299,6 +316,8 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         salePrice: parsed.salePrice,
         costPrice: parsed.costPrice,
         promotionalPrice: parsed.promotionalPrice,
+        retailPrice: parsed.retailPrice,
+        retailMinQuantity: parsed.retailMinQuantity,
         stockQuantity: Number.isFinite(parsed.stockQuantity) ? parsed.stockQuantity : 0,
         minimumStock: Number.isFinite(parsed.minimumStock) ? parsed.minimumStock : 0,
         status: normalizeProductStatus(parsed.stockQuantity, body.status),
@@ -393,6 +412,8 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         salePrice: parsed.salePrice,
         costPrice: parsed.costPrice,
         promotionalPrice: parsed.promotionalPrice,
+        retailPrice: parsed.retailPrice,
+        retailMinQuantity: parsed.retailMinQuantity,
         stockQuantity: Number.isFinite(parsed.stockQuantity) ? parsed.stockQuantity : 0,
         minimumStock: Number.isFinite(parsed.minimumStock) ? parsed.minimumStock : 0,
         status: normalizeProductStatus(parsed.stockQuantity, body.status),

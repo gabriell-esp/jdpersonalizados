@@ -6,11 +6,64 @@ const { slugify } = require("../lib/slug");
 
 const router = express.Router();
 
+const categoryInclude = {
+  _count: { select: { products: true, children: true } },
+  parent: { select: { id: true, name: true } },
+};
+
 function mapCategory(category) {
   return {
     ...category,
     productCount: category._count?.products ?? 0,
+    subcategoryCount: category._count?.children ?? 0,
+    parentName: category.parent?.name || null,
   };
+}
+
+// Resolve a categoria pai informada. Regras: nao pode ser ela mesma, nao pode
+// ser uma subcategoria (a hierarquia tem no maximo dois niveis) e uma categoria
+// que ja tem subcategorias nao pode virar subcategoria de outra.
+async function resolveParentId(rawParentId, currentCategoryId = null) {
+  const parentId = String(rawParentId || "").trim();
+  if (!parentId) return null;
+
+  if (currentCategoryId && parentId === currentCategoryId) {
+    const error = new Error("Uma categoria nao pode ser subcategoria dela mesma.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const parent = await prisma.category.findUnique({
+    where: { id: parentId },
+    include: { _count: { select: { children: true } } },
+  });
+
+  if (!parent) {
+    const error = new Error("Categoria pai nao encontrada.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (parent.parentId) {
+    const error = new Error("So e possivel criar subcategoria dentro de uma categoria principal.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (currentCategoryId) {
+    const current = await prisma.category.findUnique({
+      where: { id: currentCategoryId },
+      include: { _count: { select: { children: true } } },
+    });
+
+    if (current?._count.children > 0) {
+      const error = new Error("Esta categoria ja possui subcategorias e nao pode virar subcategoria.");
+      error.statusCode = 400;
+      throw error;
+    }
+  }
+
+  return parent.id;
 }
 
 async function uniqueCategorySlug(name, currentCategoryId = null) {
@@ -30,12 +83,23 @@ async function uniqueCategorySlug(name, currentCategoryId = null) {
 router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
   const categories = await prisma.category.findMany({
     orderBy: { name: "asc" },
-    include: {
-      _count: { select: { products: true } },
-    },
+    include: categoryInclude,
   });
 
-  return res.json(categories.map(mapCategory));
+  // Cada categoria principal seguida das suas subcategorias
+  const mapped = categories.map(mapCategory);
+  const roots = mapped.filter((category) => !category.parentId);
+  const ordered = [];
+
+  for (const root of roots) {
+    ordered.push(root);
+    ordered.push(...mapped.filter((category) => category.parentId === root.id));
+  }
+
+  // Subcategorias orfas (pai removido) entram no fim para nao sumirem da tela
+  ordered.push(...mapped.filter((category) => !ordered.includes(category)));
+
+  return res.json(ordered);
 });
 
 router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
@@ -47,28 +111,36 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
       return res.status(400).json({ message: "Informe um nome de categoria com pelo menos 2 caracteres." });
     }
 
+    const parentId = await resolveParentId(req.body.parentId);
+
+    // O nome so precisa ser unico dentro do mesmo nivel: duas categorias
+    // diferentes podem ter uma subcategoria "Masculino", por exemplo.
     const existing = await prisma.category.findFirst({
-      where: { name: { equals: name, mode: "insensitive" } },
-      include: { _count: { select: { products: true } } },
+      where: { name: { equals: name, mode: "insensitive" }, parentId },
     });
 
     if (existing) {
-      return res.status(409).json({ message: "Ja existe uma categoria com esse nome." });
+      return res.status(409).json({
+        message: parentId
+          ? "Ja existe uma subcategoria com esse nome nesta categoria."
+          : "Ja existe uma categoria com esse nome.",
+      });
     }
 
     const category = await prisma.category.create({
       data: {
         name,
         description,
+        parentId,
         slug: await uniqueCategorySlug(name),
       },
-      include: {
-        _count: { select: { products: true } },
-      },
+      include: categoryInclude,
     });
 
     return res.status(201).json(mapCategory(category));
   } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+
     console.error(error);
     return res.status(500).json({ message: "Erro interno ao criar categoria." });
   }
@@ -86,15 +158,24 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
     const current = await prisma.category.findUnique({ where: { id: req.params.id } });
     if (!current) return res.status(404).json({ message: "Categoria nao encontrada." });
 
+    const parentId = req.body.parentId === undefined
+      ? current.parentId
+      : await resolveParentId(req.body.parentId, req.params.id);
+
     const existing = await prisma.category.findFirst({
       where: {
         id: { not: req.params.id },
         name: { equals: name, mode: "insensitive" },
+        parentId,
       },
     });
 
     if (existing) {
-      return res.status(409).json({ message: "Ja existe uma categoria com esse nome." });
+      return res.status(409).json({
+        message: parentId
+          ? "Ja existe uma subcategoria com esse nome nesta categoria."
+          : "Ja existe uma categoria com esse nome.",
+      });
     }
 
     const category = await prisma.category.update({
@@ -102,15 +183,16 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
       data: {
         name,
         description,
+        parentId,
         slug: await uniqueCategorySlug(name, req.params.id),
       },
-      include: {
-        _count: { select: { products: true } },
-      },
+      include: categoryInclude,
     });
 
     return res.json(mapCategory(category));
   } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+
     console.error(error);
     return res.status(500).json({ message: "Erro interno ao atualizar categoria." });
   }
@@ -120,13 +202,17 @@ router.delete("/:id", authMiddleware, roleMiddleware(["admin"]), async (req, res
   try {
     const category = await prisma.category.findUnique({
       where: { id: req.params.id },
-      include: { _count: { select: { products: true } } },
+      include: { _count: { select: { products: true, children: true } } },
     });
 
     if (!category) return res.status(404).json({ message: "Categoria nao encontrada." });
 
     if (category._count.products > 0) {
       return res.status(409).json({ message: "Nao e possivel excluir uma categoria vinculada a produtos." });
+    }
+
+    if (category._count.children > 0) {
+      return res.status(409).json({ message: "Exclua ou mova as subcategorias antes de excluir esta categoria." });
     }
 
     await prisma.category.delete({ where: { id: req.params.id } });

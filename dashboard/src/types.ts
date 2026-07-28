@@ -10,6 +10,8 @@ export interface Product {
   salePrice: number;
   costPrice?: number | null;
   promotionalPrice?: number | null;
+  retailPrice?: number | null;
+  retailMinQuantity?: number;
   grossWeight: number;
   weight: number;
   length?: number | null;
@@ -56,6 +58,9 @@ export interface Category {
   slug: string;
   description: string;
   productCount: number;
+  parentId?: string | null;
+  parentName?: string | null;
+  subcategoryCount?: number;
   createdAt: string;
   updatedAt: string;
 }
