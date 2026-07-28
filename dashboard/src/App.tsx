@@ -113,9 +113,21 @@ const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA'
 const colors = ['#FFC200', '#004488', '#00FFCC', '#FFFFFF', '#7C3AED', '#EF4444'];
 const sellerAllowedViews = ['products', 'product-list', 'categories', 'orders', 'invoices', 'chat', 'banners'];
 
-// Modulos liberados nesta fase do projeto. Os demais continuam no codigo,
-// mas ficam ocultos do menu ate serem finalizados e liberados aqui.
-const enabledViews = ['products', 'product-list', 'categories'];
+// Modulos visiveis no menu. Para esconder um modulo em producao enquanto
+// ele nao estiver finalizado, basta remove-lo desta lista.
+const enabledViews = [
+  'dashboard',
+  'products',
+  'product-list',
+  'categories',
+  'orders',
+  'invoices',
+  'users',
+  'chat',
+  'reports',
+  'settings',
+  'banners',
+];
 
 const defaultViewByRole: Record<AdminUser['role'], string> = {
   admin: 'products',
