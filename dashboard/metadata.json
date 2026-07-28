@@ -1,0 +1,6 @@
+{
+  "name": "Dashboard Admin",
+  "description": "Painel interno para acompanhamento de pedidos, estoque e indicadores operacionais.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

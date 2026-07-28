@@ -1,0 +1,58 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Outfit:wght@300;400;500;600;700;800;900&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Outfit", sans-serif;
+  --font-serif: "Georgia", serif;
+  
+  --color-brand-primary: #ffffff;
+  --color-brand-accent: #FFC200; /* Yellow from image */
+  --color-brand-bg: #001529; /* Darker navy for background */
+  --color-brand-surface: #002244; /* Light navy from image for surfaces */
+  --color-brand-border: rgba(255, 194, 0, 0.15);
+}
+
+@layer base {
+  body {
+    @apply bg-brand-bg text-gray-100 antialiased;
+    font-family: var(--font-sans);
+  }
+  
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    @apply tracking-tighter uppercase;
+  }
+}
+
+@layer utilities {
+  .glass {
+    background: rgba(0, 34, 68, 0.4);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 194, 0, 0.1);
+  }
+  
+  .neon-glow {
+    box-shadow: 0 0 20px rgba(255, 194, 0, 0.2);
+  }
+
+  .neon-text {
+    @apply text-brand-accent;
+    text-shadow: 0 0 15px rgba(255, 194, 0, 0.4);
+  }
+
+  .neon-border {
+    border: 1px solid rgba(255, 194, 0, 0.5);
+    box-shadow: 0 0 15px rgba(255, 194, 0, 0.2);
+  }
+
+  .product-gradient {
+    background: radial-gradient(circle at center, #002244 0%, #001529 100%);
+  }
+
+  .engrave-preview {
+    font-family: var(--font-serif);
+    color: rgba(255, 255, 255, 0.4);
+    mix-blend-mode: overlay;
+  }
+}

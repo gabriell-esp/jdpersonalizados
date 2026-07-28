@@ -1,0 +1,209 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  username  String?  @unique
+  email     String?  @unique
+  password  String?
+  role      String   @default("client")
+  isActive  Boolean  @default(false)
+  acceptedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model UserInvite {
+  id             String    @id @default(uuid())
+  token          String    @unique
+  role           String
+  createdById    String?
+  acceptedUserId String?
+  expiresAt      DateTime
+  usedAt         DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Product {
+  id                 String         @id @default(uuid())
+  sku                String         @unique
+  name               String
+  slug               String         @unique
+  shortDescription   String         @default("")
+  longDescription    String         @default("")
+  salePrice          Decimal        @db.Decimal(10, 2)
+  costPrice          Decimal?       @db.Decimal(10, 2)
+  promotionalPrice   Decimal?       @db.Decimal(10, 2)
+  stockQuantity      Int            @default(0)
+  minimumStock       Int            @default(0)
+  status             String         @default("active")
+  weight             Decimal        @default(0) @db.Decimal(10, 3)
+  length             Decimal?       @db.Decimal(10, 2)
+  width              Decimal?       @db.Decimal(10, 2)
+  height             Decimal?       @db.Decimal(10, 2)
+  unit               String         @default("UN")
+  ncm                String
+  gtin               String?
+  cest               String?
+  origin             String         @default("0")
+  metaTitle          String         @default("")
+  metaDescription    String         @default("")
+  tags               String[]       @default([])
+  mainImageUrl       String?
+  isPersonalizable   Boolean        @default(false)
+  ibptNationalTax    Decimal?       @db.Decimal(10, 4)
+  ibptImportedTax    Decimal?       @db.Decimal(10, 4)
+  ibptStateTax       Decimal?       @db.Decimal(10, 4)
+  ibptMunicipalTax   Decimal?       @db.Decimal(10, 4)
+  ibptSource         String?
+  ibptVersion        String?
+  ibptValidFrom      DateTime?
+  ibptValidUntil     DateTime?
+  ibptFetchedAt      DateTime?
+  ibptRaw            Json?
+  variations         Json?
+  categoryId         String?
+  category           Category?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  images             ProductImage[]
+  personalizationArts ProductPersonalizationArt[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ProductPersonalizationArt {
+  id        String  @id @default(uuid())
+  productId String
+  name      String
+  url       String
+  position  Int     @default(0)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Category {
+  id          String    @id @default(uuid())
+  name        String
+  slug        String    @unique
+  description String    @default("")
+  products    Product[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ProductImage {
+  id        String  @id @default(uuid())
+  productId String
+  url       String
+  alt       String  @default("")
+  position  Int     @default(0)
+  isMain    Boolean @default(false)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Order {
+  id           String   @id @default(uuid())
+  customerName String
+  address      String
+  phone        String
+  items        Json
+  total        Decimal  @db.Decimal(10, 2)
+  status       String   @default("pending")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Invoice {
+  id                String   @id @default(uuid())
+  reference         String   @unique
+  type              String   @default("nfe")
+  status            String   @default("draft")
+  number            String?
+  series            String?
+  accessKey         String?
+  issuerCnpj        String?
+  recipientName     String?
+  recipientDocument String?
+  total             Decimal? @db.Decimal(10, 2)
+  issuedAt          DateTime?
+  authorizedAt      DateTime?
+  cancelledAt       DateTime?
+  danfeUrl          String?
+  xmlUrl            String?
+  focusResponse     Json?
+  orderId           String?
+  createdById       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model EmailConfig {
+  id           String   @id @default(uuid())
+  senderName   String   @default("")
+  senderEmail  String   @default("")
+  smtpHost     String   @default("")
+  smtpPort     Int      @default(587)
+  smtpUser     String   @default("")
+  smtpPassword String   @default("")
+  smtpSecure   Boolean  @default(false)
+  imapHost     String?
+  imapPort     Int?
+  imapUser     String?
+  imapPassword String?
+  imapSecure   Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model MarketingConfig {
+  id              String   @id @default(uuid())
+  facebookPixelId String   @default("")
+  pixelEnabled    Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model CompanyConfig {
+  id             String  @id @default(uuid())
+  legalName      String  @default("")
+  tradeName      String  @default("")
+  cnpj           String  @default("")
+  stateRegistration String @default("")
+  municipalRegistration String @default("")
+  email          String  @default("")
+  phone          String  @default("")
+  cep            String  @default("")
+  address        String  @default("")
+  number         String  @default("")
+  complement     String  @default("")
+  district       String  @default("")
+  city           String  @default("")
+  uf             String  @default("")
+  ibptToken      String  @default("")
+  ibptApiBaseUrl String  @default("http://iws.ibpt.org.br")
+  cosmosToken    String  @default("")
+  cosmosApiBaseUrl String @default("https://api.cosmos.bluesoft.com.br")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

@@ -1,0 +1,906 @@
+import React, { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { ShoppingCart, User, Menu, X, ChevronRight, Github, Instagram, Twitter, Search, Package, Star, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, CreditCard, Home } from 'lucide-react';
+import { cn } from './lib/utils';
+import { Product, CartItem } from './types';
+import confetti from 'canvas-confetti';
+import companyLogo from './assets/brand/logo-jd.png';
+
+type MarketingConfig = {
+  facebookPixelId?: string;
+  pixelEnabled?: boolean;
+};
+
+const assetUrl = (url?: string | null) => {
+  if (!url) return '';
+  // Caminhos relativos (/uploads/...) passam pelo proxy do proprio site.
+  return url.startsWith('http') || url.startsWith('data:') ? url : url;
+};
+
+// --- Shared Components ---
+
+const Button = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'outline' | 'ghost' }>(
+  ({ className, variant = 'primary', ...props }, ref) => {
+    const variants = {
+      primary: 'bg-brand-accent text-[#001529] hover:bg-brand-accent/90 shadow-[0_0_30px_rgba(255,194,0,0.3)]',
+      secondary: 'bg-white text-black hover:bg-white/90',
+      outline: 'border border-brand-accent/30 hover:border-brand-accent/100 text-brand-accent glass',
+      ghost: 'hover:bg-white/10 text-white',
+    };
+    return (
+      <button
+        ref={ref}
+        className={cn(
+          'px-6 py-4 rounded-xl font-black uppercase text-sm transition-all active:scale-95 disabled:opacity-50 disabled:pointer-events-none flex items-center justify-center gap-2 cursor-pointer',
+          variants[variant],
+          className
+        )}
+        {...props}
+      />
+    );
+  }
+);
+
+const SectionHeading = ({ title, subtitle, centered = false }: { title: string; subtitle?: string; centered?: boolean }) => (
+  <div className={cn('mb-12', centered && 'text-center')}>
+    <motion.h2 
+      initial={{ opacity: 0, y: 20 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true }}
+      className="text-4xl md:text-5xl font-bold mb-4"
+    >
+      {title}
+    </motion.h2>
+    {subtitle && (
+      <motion.p 
+        initial={{ opacity: 0, y: 20 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true }}
+        transition={{ delay: 0.1 }}
+        className="text-gray-400 text-lg max-w-2xl mx-auto"
+      >
+        {subtitle}
+      </motion.p>
+    )}
+  </div>
+);
+
+const FacebookPixel = () => {
+  const [config, setConfig] = useState<MarketingConfig | null>(null);
+
+  useEffect(() => {
+    fetch('/api/marketing-config')
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => setConfig(data))
+      .catch(() => setConfig(null));
+  }, []);
+
+  useEffect(() => {
+    if (!config?.pixelEnabled || !config.facebookPixelId || window.fbq) return;
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+    document.head.appendChild(script);
+
+    const fbq: NonNullable<Window['fbq']> = function (...args: unknown[]) {
+      fbq.callMethod ? fbq.callMethod(...args) : fbq.queue.push(args);
+    };
+    fbq.push = fbq;
+    fbq.loaded = true;
+    fbq.version = '2.0';
+    fbq.queue = [];
+    window.fbq = fbq;
+    window.fbq('init', config.facebookPixelId);
+    window.fbq('track', 'PageView');
+
+    return () => {
+      document.head.removeChild(script);
+    };
+  }, [config]);
+
+  useEffect(() => {
+    if (config?.pixelEnabled && config.facebookPixelId && window.fbq) {
+      window.fbq('track', 'PageView');
+    }
+  }, [config, window.location.pathname]);
+
+  return null;
+};
+
+declare global {
+  interface Window {
+    fbq?: {
+      (...args: unknown[]): void;
+      callMethod?: (...args: unknown[]) => void;
+      push: unknown;
+      loaded: boolean;
+      version: string;
+      queue: unknown[];
+    };
+  }
+}
+
+// --- Navbar ---
+
+const Navbar = ({ cartCount, onOpenCart, onNavigate, currentPage }: { cartCount: number; onOpenCart: () => void; onNavigate: (page: string) => void; currentPage: string }) => {
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const handleScroll = () => setScrolled(window.scrollY > 20);
+    window.addEventListener('scroll', handleScroll);
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  return (
+    <nav className={cn(
+      'fixed top-0 left-0 right-0 z-50 transition-all duration-500 py-4 px-6 md:px-12 flex items-center justify-between',
+      scrolled ? 'bg-black/50 backdrop-blur-md border-b border-white/10 py-3' : 'bg-transparent'
+    )}>
+      <div 
+        className="cursor-pointer"
+        onClick={() => onNavigate('home')}
+      >
+        <img src={companyLogo} alt="JD Personalizacoes" className="h-14 w-auto object-contain" />
+      </div>
+
+      <div className="hidden md:flex items-center gap-8 text-sm font-medium">
+        {['Cuias', 'Stanley Series', 'Bombas', 'Corporativo'].map((item) => (
+          <a 
+            key={item} 
+            href="#" 
+            className={cn(
+              "hover:text-white transition-colors uppercase tracking-widest text-[10px] font-bold",
+              item === 'Stanley Series' ? "neon-text" : "text-white/60"
+            )}
+          >
+            {item}
+          </a>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-4">
+        <button className="p-2 hover:bg-white/10 rounded-full transition-colors">
+          <Search size={20} />
+        </button>
+        <button 
+          onClick={onOpenCart}
+          className="p-2 hover:bg-white/10 rounded-full transition-colors relative"
+        >
+          <ShoppingCart size={20} />
+          {cartCount > 0 && (
+            <span className="absolute -top-1 -right-1 bg-brand-accent text-brand-bg text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center">
+              {cartCount}
+            </span>
+          )}
+        </button>
+      </div>
+    </nav>
+  );
+};
+
+// --- Hero ---
+
+const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
+  <section className="relative min-h-screen flex items-center pt-20 overflow-hidden">
+    {/* Abstract Background */}
+    <div className="absolute inset-0 z-0">
+      <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-brand-accent/10 blur-[120px] rounded-full" />
+      <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] bg-brand-accent/5 blur-[100px] rounded-full" />
+    </div>
+
+    <div className="container mx-auto px-6 relative z-10">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+        <motion.div
+           initial={{ opacity: 0, x: -50 }}
+           animate={{ opacity: 1, x: 0 }}
+           transition={{ duration: 0.8, ease: "easeOut" }}
+        >
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-brand-accent/30 bg-brand-accent/5 text-brand-accent text-xs font-bold uppercase tracking-widest mb-6">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-accent opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-accent"></span>
+            </span>
+            Nova Coleção 2024
+          </div>
+          <h1 className="text-6xl md:text-8xl font-black mb-8 leading-[0.9] uppercase">
+            Sua Essência <br />
+            <span className="text-brand-accent">Personalizada</span>
+          </h1>
+          <p className="text-gray-400 text-lg md:text-xl mb-10 max-w-xl leading-relaxed">
+            Produtos premium desenvolvidos para quem não abre mão da exclusividade. Grave seu nome, sua marca ou sua história em itens que duram uma vida toda.
+          </p>
+          <div className="flex flex-wrap gap-4">
+            <Button onClick={onShopNow}>
+              Explorar Catálogo <ArrowRight size={18} />
+            </Button>
+            <Button variant="outline">Ver Mockup Real</Button>
+          </div>
+        </motion.div>
+
+        <motion.div 
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 1, ease: 'easeOut' }}
+          className="relative aspect-square"
+        >
+          <div className="absolute inset-0 bg-gradient-to-tr from-brand-accent/20 to-transparent rounded-full blur-3xl opacity-30" />
+          <img 
+            src="https://images.unsplash.com/photo-1544991587-b842c27f8574?auto=format&fit=crop&q=80&w=1000" 
+            alt="Premium Cuia"
+            className="w-full h-full object-contain relative z-10 drop-shadow-[0_20px_50px_rgba(0,255,170,0.3)]"
+            referrerPolicy="no-referrer"
+          />
+          {/* Floating Price Tag */}
+          <motion.div 
+            animate={{ y: [0, -10, 0] }}
+            transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
+            className="absolute top-1/4 right-0 glass px-6 py-4 rounded-2xl z-20"
+          >
+            <div className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">Cuias Premium</div>
+            <div className="text-2xl font-bold">R$ 189,90</div>
+          </motion.div>
+        </motion.div>
+      </div>
+    </div>
+  </section>
+);
+
+// --- Product Listing ---
+
+const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }> = ({ product, onSelect }) => (
+  <motion.div 
+    whileHover={{ y: -10 }}
+    className="group relative glass rounded-[2rem] overflow-hidden"
+    onClick={() => onSelect(product)}
+  >
+    <div className="aspect-[4/5] overflow-hidden bg-white/5 relative">
+      <img 
+        src={assetUrl(product.images[0])} 
+        alt={product.name}
+        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+        referrerPolicy="no-referrer"
+      />
+      <div className="absolute inset-0 bg-gradient-to-t from-brand-bg/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-6">
+        <Button className="w-full">{product.isPersonalizable ? 'Personalizar' : 'Ver produto'}</Button>
+      </div>
+      <div className="absolute top-4 right-4 bg-brand-accent/20 backdrop-blur-md px-3 py-1 rounded-full text-[10px] font-bold text-brand-accent uppercase border border-brand-accent/30">
+        Pronta Entrega
+      </div>
+    </div>
+    <div className="p-6">
+      <div className="flex justify-between items-start mb-2">
+        <h3 className="text-xl font-bold">{product.name}</h3>
+        <span className="text-lg font-bold text-brand-accent">R$ {product.price.toFixed(2)}</span>
+      </div>
+      <p className="text-gray-400 text-sm line-clamp-2">{product.description}</p>
+    </div>
+  </motion.div>
+);
+
+// --- Personalizer ---
+
+const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAddToCart: (item: CartItem) => void; onBack: () => void }) => {
+  const [text, setText] = useState('');
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const predefinedArts = product.predefinedPersonalizationArts || product.personalizationArts || [];
+  const [selectedPredefinedArt, setSelectedPredefinedArt] = useState(predefinedArts[0] || null);
+  const [color, setColor] = useState(product.variations?.colors?.[0] || '');
+  const [scale, setScale] = useState(1);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const [isDragOver, setIsDragOver] = useState(false);
+  const previewArtUrl = imageUrl || assetUrl(selectedPredefinedArt?.url);
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => setImageUrl(event.target?.result as string);
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleFinish = () => {
+    onAddToCart({
+      ...product,
+      quantity: 1,
+      selectedColor: color,
+      personalization: {
+        text: product.isPersonalizable ? text : undefined,
+        imageUrl: product.isPersonalizable ? previewArtUrl || undefined : undefined,
+        predefinedArtName: product.isPersonalizable ? selectedPredefinedArt?.name : undefined,
+        imagePosition: { ...position, scale }
+      }
+    });
+  };
+
+  return (
+    <div className="min-h-screen pt-32 pb-20 container mx-auto px-6">
+      <Button variant="ghost" onClick={onBack} className="mb-8 pl-0 text-white/40 hover:text-white">
+        <ChevronLeft size={16} /> Voltar para o Catálogo
+      </Button>
+
+      <div className="grid lg:grid-cols-12 gap-12">
+        {/* Preview Panel */}
+        <div className="lg:col-span-7 sticky top-32">
+          <div className="product-gradient rounded-[3rem] border border-white/10 p-12 aspect-square flex items-center justify-center relative overflow-hidden group">
+            {/* The "Product" Mockup Background */}
+             <div className="absolute inset-0 bg-brand-accent/5 blur-[120px] rounded-full opacity-50" />
+             <img 
+               src={assetUrl(product.images[0])} 
+               alt="Mockup Base" 
+               className="w-full h-full object-contain pointer-events-none opacity-90 drop-shadow-[0_35px_35px_rgba(0,0,0,0.8)]"
+               referrerPolicy="no-referrer"
+             />
+
+             {/* Personalization Layer */}
+             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div 
+                  style={{ 
+                    transform: `translate(${position.x}px, ${position.y}px) scale(${scale}) rotate(-5deg)`,
+                    position: 'relative',
+                    width: '200px',
+                    height: '200px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    pointerEvents: 'auto'
+                  }}
+                  className="cursor-move"
+                >
+                  {product.isPersonalizable && previewArtUrl && (
+                    <img 
+                      src={previewArtUrl} 
+                      className="w-full h-full object-contain drop-shadow-lg opacity-40 mix-blend-overlay" 
+                      draggable={false}
+                      alt="User Design"
+                    />
+                  )}
+                  {product.isPersonalizable && text && (
+                    <p className="engrave-preview text-2xl font-bold uppercase tracking-widest leading-none text-center select-none break-all">
+                      {text}
+                    </p>
+                  )}
+                </div>
+             </div>
+
+             <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-4">
+                <div className="glass px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest text-white/40">Visualização Digital</div>
+             </div>
+          </div>
+        </div>
+
+        {/* Controls Panel */}
+        <section className="lg:col-span-5 glass p-8 rounded-3xl flex flex-col gap-8">
+          <div className="space-y-2">
+            <h1 className="text-3xl font-black uppercase leading-tight mb-2">{product.name}</h1>
+            <div className="flex justify-between items-end">
+               <div className="text-[10px] uppercase font-bold text-white/40">Preço Total</div>
+               <div className="text-3xl font-black">R$ {product.price.toFixed(2)}</div>
+            </div>
+          </div>
+
+          <div className="space-y-6">
+            {product.variations?.colors && (
+              <div>
+                <label className="text-[10px] uppercase font-bold text-white/40 block mb-3">Selecione a Cor</label>
+                <div className="flex gap-2">
+                  {product.variations.colors.map(c => (
+                    <button
+                      key={c}
+                      onClick={() => setColor(c)}
+                      className={cn(
+                        'w-8 h-8 rounded-full transition-all border-2 flex items-center justify-center',
+                        color === c ? 'border-brand-accent scale-110' : 'border-transparent'
+                      )}
+                      style={{ backgroundColor: c.toLowerCase() }}
+                    >
+                      {color === c && <CheckCircle2 className={c === 'White' || c === 'Silver' ? 'text-black' : 'text-white'} size={12} />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {product.isPersonalizable && (
+              <>
+                {predefinedArts.length > 0 && (
+                  <div className="space-y-3">
+                    <label className="text-[10px] uppercase font-bold text-white/40 block">Artes disponiveis</label>
+                    <div className="grid grid-cols-3 gap-3">
+                      {predefinedArts.map((art) => (
+                        <button
+                          key={art.id || art.url}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPredefinedArt(art);
+                            setImageUrl(null);
+                          }}
+                          className={cn(
+                            'aspect-square overflow-hidden rounded-xl border bg-white/5 transition',
+                            selectedPredefinedArt?.url === art.url && !imageUrl ? 'border-brand-accent' : 'border-white/10 hover:border-brand-accent/50',
+                          )}
+                        >
+                          <img src={assetUrl(art.url)} alt={art.name} className="h-full w-full object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+            <div className="space-y-3">
+              <label className="text-[10px] uppercase font-bold text-white/40 block">Texto para Gravação</label>
+              <input 
+                type="text" 
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="Ex: Nome ou Frase"
+                className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-sm focus:outline-none focus:border-brand-accent transition-colors"
+                maxLength={20}
+              />
+            </div>
+
+            <div className="space-y-3">
+              <label className="text-[10px] uppercase font-bold text-white/40 block">Upload de Logotipo</label>
+              <div 
+                className={cn(
+                  'w-full border-2 border-dashed border-white/10 rounded-xl p-6 flex flex-col items-center justify-center gap-2 transition-all cursor-pointer bg-white/2',
+                  isDragOver ? 'border-brand-accent bg-brand-accent/5' : 'hover:bg-white/5'
+                )}
+                onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+                onDragLeave={() => setIsDragOver(false)}
+                onDrop={(e) => { e.preventDefault(); setIsDragOver(false); handleImageUpload({ target: { files: e.dataTransfer.files } } as any); }}
+                onClick={() => document.getElementById('file-upload')?.click()}
+              >
+                <Upload className="text-white/20 w-6 h-6" />
+                <span className="text-[10px] text-white/40 font-bold uppercase">Clique para selecionar arquivo</span>
+                <input id="file-upload" type="file" hidden accept="image/*" onChange={handleImageUpload} />
+              </div>
+              {imageUrl && (
+                <div className="flex items-center gap-4 mt-4 glass p-3 rounded-xl border-brand-accent/20">
+                  <div className="w-10 h-10 rounded overflow-hidden">
+                    <img src={imageUrl} className="w-full h-full object-cover" />
+                  </div>
+                  <div className="flex-1 text-[10px] font-bold uppercase text-white/60">Sua arte carregada</div>
+                  <button onClick={() => setImageUrl(null)} className="p-2 hover:text-brand-accent transition-colors">
+                    <Trash2 size={16} />
+                  </button>
+                </div>
+              )}
+            </div>
+              </>
+            )}
+
+            {product.isPersonalizable && (previewArtUrl || text) && (
+              <div className="space-y-4 pt-4 border-t border-white/10">
+                <label className="text-[10px] uppercase font-bold text-white/40 block">Ajuste da Arte</label>
+                <div className="flex items-center gap-4 text-[10px] font-bold text-white/40 uppercase">
+                  <span>Escala</span>
+                  <input 
+                    type="range" min="0.5" max="2" step="0.1" 
+                    value={scale} 
+                    onChange={(e) => setScale(parseFloat(e.target.value))}
+                    className="flex-1 accent-brand-accent"
+                  />
+                </div>
+                <div className="flex items-center gap-4 text-[10px] font-bold text-white/40 uppercase">
+                  <span>Posição X</span>
+                  <input 
+                    type="range" min="-150" max="150" step="1" 
+                    value={position.x} 
+                    onChange={(e) => setPosition({ ...position, x: parseInt(e.target.value) })}
+                    className="flex-1 accent-brand-accent"
+                  />
+                </div>
+                <div className="flex items-center gap-4 text-[10px] font-bold text-white/40 uppercase">
+                  <span>Posição Y</span>
+                  <input 
+                    type="range" min="-150" max="150" step="1" 
+                    value={position.y} 
+                    onChange={(e) => setPosition({ ...position, y: parseInt(e.target.value) })}
+                    className="flex-1 accent-brand-accent"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-auto space-y-4">
+            <Button className="w-full h-16 shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
+              Comprar Agora <ShoppingCart size={20} />
+            </Button>
+            <div className="flex items-center justify-center gap-2 text-[10px] text-white/30 uppercase tracking-widest font-bold">
+              <CreditCard size={12} /> Checkout Seguro & Criptografado
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
+
+// --- Cart ---
+
+const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartItem[]; onRemove: (id: string) => void; onUpdateQuantity: (id: string, q: number) => void; onCheckout: () => void }) => {
+  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="px-8 pt-8 pb-4 flex items-center justify-between">
+        <h2 className="text-2xl font-bold uppercase">Meu Carrinho</h2>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-8 space-y-6">
+        {items.length === 0 ? (
+          <div className="h-full flex flex-col items-center justify-center text-gray-500 gap-4">
+            <ShoppingCart size={48} strokeWidth={1} />
+            <p>Seu carrinho está vazio</p>
+          </div>
+        ) : (
+          items.map((item, idx) => (
+            <div key={`${item.id}-${idx}`} className="flex gap-4 glass p-4 rounded-2xl group">
+              <div className="w-24 h-24 rounded-xl overflow-hidden bg-white/5">
+                <img src={assetUrl(item.images[0])} className="w-full h-full object-cover" />
+              </div>
+              <div className="flex-1">
+                <div className="flex justify-between items-start">
+                  <h4 className="font-bold">{item.name}</h4>
+                  <button onClick={() => onRemove(item.id)} className="text-gray-500 hover:text-red-400 p-1">
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">
+                  Cor: {item.selectedColor || 'N/A'}
+                </div>
+                {item.personalization?.text && (
+                  <div className="text-[10px] text-brand-accent mt-1 uppercase font-bold">
+                    Gravação: {item.personalization.text}
+                  </div>
+                )}
+                {item.personalization?.predefinedArtName && (
+                  <div className="text-[10px] text-brand-accent mt-1 uppercase font-bold">
+                    Arte: {item.personalization.predefinedArtName}
+                  </div>
+                )}
+                <div className="flex justify-between items-center mt-3">
+                   <div className="flex items-center gap-3 bg-white/5 px-2 py-1 rounded-lg">
+                      <button onClick={() => onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))} className="hover:text-brand-accent">-</button>
+                      <span className="text-xs font-bold w-4 text-center">{item.quantity}</span>
+                      <button onClick={() => onUpdateQuantity(item.id, item.quantity + 1)} className="hover:text-brand-accent">+</button>
+                   </div>
+                   <div className="font-bold">R$ {(item.price * item.quantity).toFixed(2)}</div>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="p-8 border-t border-white/10 space-y-6">
+        <div className="flex justify-between items-center text-xl font-bold">
+          <span>Total</span>
+          <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
+        </div>
+        <Button className="w-full h-14" disabled={items.length === 0} onClick={onCheckout}>
+          Finalizar Compra <ChevronRight size={18} />
+        </Button>
+      </div>
+    </div>
+  );
+};
+
+// --- Checkout ---
+
+type CheckoutFormData = {
+  name: string;
+  email: string;
+  phone: string;
+  address: string;
+  city: string;
+  zip: string;
+};
+
+const Checkout = ({ items, onComplete, onBack }: { items: CartItem[]; onComplete: (formData: CheckoutFormData) => void; onBack: () => void }) => {
+  const [formData, setFormData] = useState({ name: '', email: '', phone: '', address: '', city: '', zip: '' });
+  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onComplete(formData);
+  };
+
+  return (
+    <div className="min-h-screen pt-32 pb-20 container mx-auto px-6 max-w-4xl">
+      <SectionHeading title="Checkout" subtitle="Complete seus dados para finalizar o pedido premium." centered />
+      
+      <div className="grid md:grid-cols-2 gap-12">
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="space-y-4">
+            <h3 className="text-lg font-bold uppercase tracking-widest mb-4">Informações de Entrega</h3>
+            <input 
+              required 
+              placeholder="Nome Completo" 
+              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
+              value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})}
+            />
+            <input 
+              required type="email" 
+              placeholder="E-mail" 
+              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
+              value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})}
+            />
+            <input 
+              required placeholder="Telefone / WhatsApp" 
+              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
+              value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})}
+            />
+            <input 
+              required placeholder="Endereço Completo" 
+              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
+              value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})}
+            />
+            <div className="grid grid-cols-2 gap-4">
+              <input 
+                required placeholder="Cidade" 
+                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
+                value={formData.city} onChange={e => setFormData({...formData, city: e.target.value})}
+              />
+              <input 
+                required placeholder="CEP" 
+                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
+                value={formData.zip} onChange={e => setFormData({...formData, zip: e.target.value})}
+              />
+            </div>
+          </div>
+
+          <div className="pt-8">
+            <h3 className="text-lg font-bold uppercase tracking-widest mb-4">Pagamento</h3>
+             <div className="glass p-6 rounded-2xl border-brand-accent/30 bg-brand-accent/5">
+                <div className="flex items-center gap-3 text-brand-accent mb-2">
+                  <CreditCard size={20} />
+                  <span className="font-bold">Cartao ou PIX</span>
+                </div>
+                <p className="text-sm text-gray-400">Você será redirecionado para o ambiente seguro após clicar em finalizar.</p>
+             </div>
+          </div>
+
+          <Button type="submit" className="w-full h-14">Confirmar Pedido</Button>
+        </form>
+
+        <div className="space-y-6">
+          <div className="glass p-8 rounded-[2rem] sticky top-32">
+             <h3 className="text-lg font-bold uppercase tracking-widest mb-6">Resumo do Pedido</h3>
+             <div className="space-y-4 mb-6 max-h-[300px] overflow-y-auto">
+                {items.map((item, idx) => (
+                  <div key={idx} className="flex justify-between text-sm">
+                    <span className="text-gray-400">{item.quantity}x {item.name}</span>
+                    <span className="font-bold">R$ {(item.price * item.quantity).toFixed(2)}</span>
+                  </div>
+                ))}
+             </div>
+             <div className="pt-6 border-t border-white/10 space-y-2">
+                <div className="flex justify-between text-gray-400 text-sm">
+                  <span>Frete</span>
+                  <span className="text-brand-accent font-bold">GRÁTIS</span>
+                </div>
+                <div className="flex justify-between text-2xl font-bold pt-2">
+                   <span>Total</span>
+                   <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
+                </div>
+             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// --- Footer ---
+
+const Footer = () => (
+  <footer className="pt-20 pb-10 border-t border-white/10">
+    <div className="container mx-auto px-6">
+      <div className="grid md:grid-cols-4 gap-12 mb-20">
+        <div className="col-span-1 md:col-span-2">
+           <img src={companyLogo} alt="JD Personalizacoes" className="mb-6 h-24 w-auto object-contain" />
+           <p className="text-white/40 max-w-sm mb-8">Redefinindo o conceito de exclusividade através de brindes e produtos personalizados de alto padrão com precisão cirúrgica.</p>
+           <div className="flex gap-4">
+              {[Instagram, Github, Twitter].map((Icon, idx) => (
+                <a key={idx} href="#" className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:border-brand-accent hover:bg-brand-accent/5 transition-all group">
+                  <Icon size={18} className="group-hover:text-brand-accent transition-colors" />
+                </a>
+              ))}
+           </div>
+        </div>
+        <div>
+          <h4 className="font-bold uppercase tracking-widest text-sm mb-6">Links Úteis</h4>
+          <ul className="space-y-4 text-gray-500 text-sm">
+            <li><a href="#" className="hover:text-white transition-colors">Termos de Uso</a></li>
+            <li><a href="#" className="hover:text-white transition-colors">Privacidade</a></li>
+            <li><a href="#" className="hover:text-white transition-colors">Trocas e Devoluções</a></li>
+            <li><a href="#" className="hover:text-white transition-colors">Trabalhe Conosco</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4 className="font-bold uppercase tracking-widest text-sm mb-6">Contato</h4>
+          <ul className="space-y-4 text-gray-500 text-sm">
+            <li>Email: contato@jdpersonalizacoes.com</li>
+            <li>WhatsApp: (51) 99999-9999</li>
+            <li>Endereço: Av. Premium, 1000 - RS</li>
+          </ul>
+        </div>
+      </div>
+      <div className="flex flex-col md:flex-row justify-between items-center pt-8 border-t border-white/5 text-[10px] uppercase font-bold tracking-widest text-gray-600 gap-4">
+        <div>© 2024 JD Personalizacoes. Todos os direitos reservados.</div>
+        <div className="flex gap-8">
+           <span>Pagamento Seguro</span>
+           <span>Frete Premium</span>
+           <span>Privacidade Garantida</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+);
+
+// --- Main App ---
+
+export default function App() {
+  const [currentPage, setCurrentPage] = useState('home');
+  const [cartOpen, setCartOpen] = useState(false);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+
+  useEffect(() => {
+    fetch('/api/products').then(res => res.json()).then(setProducts);
+    
+    const savedCart = localStorage.getItem('lux_cart');
+    if (savedCart) setCart(JSON.parse(savedCart));
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('lux_cart', JSON.stringify(cart));
+  }, [cart]);
+
+  const addToCart = (item: CartItem) => {
+    setCart([...cart, item]);
+    setCartOpen(true);
+    setCurrentPage('home');
+    setSelectedProduct(null);
+  };
+
+  const removeFromCart = (id: string) => {
+    setCart(cart.filter(item => item.id !== id));
+  };
+
+  const updateQuantity = (id: string, q: number) => {
+    setCart(cart.map(item => item.id === id ? { ...item, quantity: q } : item));
+  };
+
+  const handleCheckoutComplete = async (checkoutData: CheckoutFormData) => {
+    const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const order = {
+      customerName: checkoutData.name,
+      address: `${checkoutData.address}, ${checkoutData.city} - ${checkoutData.zip}`,
+      phone: checkoutData.phone,
+      items: cart,
+      total,
+      status: 'pending'
+    };
+
+    try {
+      await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(order)
+      });
+      
+      confetti({
+        particleCount: 150,
+        spread: 70,
+        origin: { y: 0.6 },
+        colors: ['#FFC200', '#ffffff', '#002244']
+      });
+
+      setCart([]);
+      setCurrentPage('home');
+      alert('Pedido realizado com sucesso! Em breve entraremos em contato.');
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  return (
+    <div className="bg-brand-bg text-white selection:bg-brand-accent selection:text-brand-bg">
+      <FacebookPixel />
+      <Navbar 
+        cartCount={cart.length} 
+        onOpenCart={() => setCartOpen(true)} 
+        onNavigate={setCurrentPage}
+        currentPage={currentPage}
+      />
+
+      <AnimatePresence mode="wait">
+        {currentPage === 'home' && !selectedProduct && (
+          <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <Hero onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })} />
+            
+            <section id="shop" className="py-24 container mx-auto px-6">
+              <SectionHeading 
+                title="Destaques da Semana" 
+                subtitle="Nossas peças mais desejadas, selecionadas curadoria premium para você."
+              />
+              <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-8">
+                {products.map(p => (
+                  <ProductCard key={p.id} product={p} onSelect={setSelectedProduct} />
+                ))}
+              </div>
+            </section>
+
+            {/* Why Us / Social Proof */}
+            <section className="py-24 bg-white/5">
+               <div className="container mx-auto px-6 grid md:grid-cols-3 gap-12 text-center text-gray-400 text-sm uppercase tracking-widest font-bold">
+                  <div className="space-y-4">
+                     <div className="text-brand-accent text-3xl font-black mb-2">10k+</div>
+                     <p>Clientes Satisfeitos</p>
+                  </div>
+                  <div className="space-y-4">
+                     <div className="text-brand-accent text-3xl font-black mb-2">48h</div>
+                     <p>Produção Ágil</p>
+                  </div>
+                  <div className="space-y-4">
+                     <div className="text-brand-accent text-3xl font-black mb-2">100%</div>
+                     <p>Qualidade Garantida</p>
+                  </div>
+               </div>
+            </section>
+            
+            <Footer />
+          </motion.div>
+        )}
+
+        {selectedProduct && (
+          <motion.div key="personalize" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <Personalizer 
+              product={selectedProduct} 
+              onBack={() => setSelectedProduct(null)} 
+              onAddToCart={addToCart}
+            />
+          </motion.div>
+        )}
+
+        {currentPage === 'checkout' && (
+          <motion.div key="checkout" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <Checkout items={cart} onBack={() => setCurrentPage('home')} onComplete={handleCheckoutComplete} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Cart Drawer */}
+      <AnimatePresence>
+        {cartOpen && (
+          <>
+            <motion.div 
+              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              onClick={() => setCartOpen(false)}
+              className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[60]"
+            />
+            <motion.div 
+              initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className="fixed top-0 right-0 h-full w-full max-w-md bg-brand-bg border-l border-white/10 z-[70] shadow-2xl"
+            >
+              <Cart 
+                items={cart} 
+                onRemove={removeFromCart} 
+                onUpdateQuantity={updateQuantity} 
+                onCheckout={() => { setCartOpen(false); setCurrentPage('checkout'); }}
+              />
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

@@ -1,0 +1,134 @@
+export interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  slug: string;
+  shortDescription: string;
+  longDescription: string;
+  description: string;
+  price: number;
+  salePrice: number;
+  costPrice?: number | null;
+  promotionalPrice?: number | null;
+  grossWeight: number;
+  weight: number;
+  length?: number | null;
+  width?: number | null;
+  height?: number | null;
+  unit: string;
+  ncm: string;
+  gtin?: string | null;
+  cest?: string | null;
+  origin: string;
+  category: string;
+  categoryName?: string;
+  images: string[];
+  mainImageUrl?: string | null;
+  imageGallery?: ProductImage[];
+  isPersonalizable?: boolean;
+  personalizationArts?: ProductPersonalizationArt[];
+  predefinedPersonalizationArts?: ProductPersonalizationArt[];
+  variations?: {
+    colors?: string[];
+    types?: string[];
+  };
+  stock: number;
+  stockQuantity: number;
+  minimumStock: number;
+  status: 'active' | 'inactive' | 'out_of_stock';
+  metaTitle?: string;
+  metaDescription?: string;
+  tags?: string[];
+  ibptNationalTax?: number | null;
+  ibptImportedTax?: number | null;
+  ibptStateTax?: number | null;
+  ibptMunicipalTax?: number | null;
+  ibptSource?: string | null;
+  ibptVersion?: string | null;
+  ibptValidFrom?: string | null;
+  ibptValidUntil?: string | null;
+  ibptFetchedAt?: string | null;
+}
+
+export interface Category {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  productCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProductPersonalizationArt {
+  id?: string;
+  name: string;
+  url: string;
+  position?: number;
+}
+
+export interface ProductImage {
+  id?: string;
+  originalName?: string;
+  fileName?: string;
+  url: string;
+  alt?: string;
+  position?: number;
+  isMain?: boolean;
+}
+
+export interface CartItem extends Product {
+  quantity: number;
+  selectedColor?: string;
+  selectedType?: string;
+  personalization?: {
+    text?: string;
+    imageUrl?: string;
+    imagePosition?: { x: number; y: number; scale: number };
+  };
+}
+
+export interface Order {
+  id: string;
+  createdAt: string;
+  customerName: string;
+  address: string;
+  phone: string;
+  items: CartItem[];
+  total: number;
+  status: 'pending' | 'shipped' | 'delivered';
+}
+
+export interface Invoice {
+  id: string;
+  reference: string;
+  type: 'nfe' | 'nfce' | 'nfse';
+  status: string;
+  number?: string | null;
+  series?: string | null;
+  accessKey?: string | null;
+  issuerCnpj?: string | null;
+  recipientName?: string | null;
+  recipientDocument?: string | null;
+  total?: number | null;
+  issuedAt?: string | null;
+  authorizedAt?: string | null;
+  cancelledAt?: string | null;
+  danfeUrl?: string | null;
+  xmlUrl?: string | null;
+  orderId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUser {
+  id: string;
+  createdAt: string;
+  name: string;
+  username?: string;
+  email?: string | null;
+  role: 'admin' | 'seller';
+  isActive: boolean;
+  inviteSentAt?: string;
+  acceptedAt?: string;
+}

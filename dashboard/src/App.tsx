@@ -1,0 +1,4351 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  BarChart,
+  Bell,
+  Barcode,
+  CheckCircle2,
+  ChevronRight,
+  CreditCard,
+  Eye,
+  EyeOff,
+  FileText,
+  Image as ImageIcon,
+  Inbox,
+  KeyRound,
+  LayoutDashboard,
+  LockKeyhole,
+  LogIn,
+  LogOut,
+  Mail,
+  MessageSquare,
+  Package,
+  PackageSearch,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  Server,
+  Save,
+  Settings,
+  ShieldCheck,
+  ShoppingCart,
+  Star,
+  Sun,
+  Trash2,
+  Upload,
+  User,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  Area,
+  AreaChart,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { cn } from './lib/utils';
+import { AdminUser, Category, Invoice, Order, Product } from './types';
+import companyLogo from './assets/brand/logo-jd.png';
+
+const currency = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+});
+
+const statusLabels: Record<Order['status'], string> = {
+  pending: 'Pendente',
+  shipped: 'Enviado',
+  delivered: 'Entregue',
+};
+
+const roleLabels: Record<AdminUser['role'], string> = {
+  admin: 'Administrador',
+  seller: 'Funcionario',
+};
+
+const AdminButton = React.forwardRef<
+  HTMLButtonElement,
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'outline' }
+>(({ className, variant = 'primary', ...props }, ref) => {
+  const variants = {
+    primary: 'bg-brand-accent text-brand-bg hover:bg-brand-accent/90 shadow-[0_0_30px_rgba(255,194,0,0.3)]',
+    outline: 'border border-brand-accent/30 hover:border-brand-accent/100 text-brand-accent glass',
+  };
+
+  return (
+    <button
+      ref={ref}
+      className={cn(
+        'flex cursor-pointer items-center justify-center gap-2 rounded-xl px-6 py-3 text-xs font-black uppercase transition-all active:scale-95',
+        variants[variant],
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+
+AdminButton.displayName = 'AdminButton';
+
+const menuItems = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'PRINCIPAL' },
+  { id: 'products', label: 'Cadastrar Produto', icon: Package, group: 'GERENCIAMENTO' },
+  { id: 'product-list', label: 'Lista de Produtos', icon: PackageSearch, group: 'GERENCIAMENTO' },
+  { id: 'categories', label: 'Categorias', icon: Inbox, group: 'GERENCIAMENTO' },
+  { id: 'orders', label: 'Pedidos', icon: ShoppingCart, group: 'GERENCIAMENTO' },
+  { id: 'invoices', label: 'Notas Fiscais', icon: FileText, group: 'GERENCIAMENTO' },
+  { id: 'users', label: 'Usuarios', icon: Users, group: 'GERENCIAMENTO' },
+  { id: 'chat', label: 'Chat', icon: MessageSquare, group: 'GERENCIAMENTO' },
+  { id: 'reports', label: 'Relatorios', icon: BarChart, group: 'CONTABIL & RELATORIOS' },
+  { id: 'settings', label: 'Configuracoes', icon: Settings, group: 'SISTEMA' },
+  { id: 'banners', label: 'Gestao de Banners', icon: ImageIcon, group: 'PERSONALIZACAO' },
+];
+
+const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO'];
+const colors = ['#FFC200', '#004488', '#00FFCC', '#FFFFFF', '#7C3AED', '#EF4444'];
+const sellerAllowedViews = ['products', 'product-list', 'categories', 'orders', 'invoices', 'chat', 'banners'];
+
+// Modulos liberados nesta fase do projeto. Os demais continuam no codigo,
+// mas ficam ocultos do menu ate serem finalizados e liberados aqui.
+const enabledViews = ['products', 'product-list', 'categories'];
+
+const defaultViewByRole: Record<AdminUser['role'], string> = {
+  admin: 'products',
+  seller: 'products',
+};
+
+function canAccessView(role: AdminUser['role'] | undefined, view: string) {
+  if (!enabledViews.includes(view)) return false;
+  if (role === 'admin') return true;
+  if (role === 'seller') return sellerAllowedViews.includes(view);
+  return view === 'products';
+}
+
+function getAllowedMenuItems(user: AdminUser | null) {
+  return menuItems.filter((item) => canAccessView(user?.role, item.id));
+}
+
+type ProductFormState = {
+  sku: string;
+  name: string;
+  salePrice: string;
+  costPrice: string;
+  promotionalPrice: string;
+  stockQuantity: string;
+  minimumStock: string;
+  status: Product['status'];
+  weight: string;
+  length: string;
+  width: string;
+  height: string;
+  unit: string;
+  ncm: string;
+  gtin: string;
+  cest: string;
+  origin: string;
+  categoryId: string;
+  shortDescription: string;
+  longDescription: string;
+  metaTitle: string;
+  metaDescription: string;
+  tags: string;
+  isPersonalizable: boolean;
+};
+
+type UploadedProductImage = {
+  originalName: string;
+  fileName: string;
+  url: string;
+  size: number;
+  mimeType: string;
+};
+
+type NcmSuggestion = {
+  codigo?: string;
+  code?: string;
+  ncm?: string;
+  descricao?: string;
+  description?: string;
+  contexto?: string;
+};
+
+type UserFormState = {
+  role: AdminUser['role'];
+};
+
+type InviteAcceptFormState = {
+  name: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+};
+
+type EmailSettingsFormState = {
+  fromName: string;
+  fromEmail: string;
+  smtpHost: string;
+  smtpPort: string;
+  smtpUser: string;
+  smtpPassword: string;
+  smtpSecure: boolean;
+  imapHost: string;
+  imapPort: string;
+  imapUser: string;
+  imapPassword: string;
+  imapSecure: boolean;
+};
+
+type EmailConfigPayload = {
+  senderName: string;
+  senderEmail: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPassword: string;
+  smtpSecure: boolean;
+  imapHost: string;
+  imapPort: number | null;
+  imapUser: string;
+  imapPassword: string;
+  imapSecure: boolean;
+};
+
+type EmailConfigResponse = Partial<EmailConfigPayload> & {
+  id?: string;
+  message?: string;
+  config?: Partial<EmailConfigPayload>;
+};
+
+type FeedbackPopup = {
+  type: 'success' | 'error';
+  message: string;
+};
+
+type MarketingSettingsFormState = {
+  facebookPixelId: string;
+  pixelEnabled: boolean;
+};
+
+type MarketingConfigResponse = Partial<MarketingSettingsFormState> & {
+  message?: string;
+  config?: Partial<MarketingSettingsFormState>;
+};
+
+type CompanySettingsFormState = {
+  legalName: string;
+  tradeName: string;
+  cnpj: string;
+  stateRegistration: string;
+  municipalRegistration: string;
+  email: string;
+  phone: string;
+  cep: string;
+  address: string;
+  number: string;
+  complement: string;
+  district: string;
+  city: string;
+  uf: string;
+  ibptToken: string;
+  ibptApiBaseUrl: string;
+  cosmosToken: string;
+  cosmosApiBaseUrl: string;
+};
+
+type CompanyConfigResponse = Partial<CompanySettingsFormState> & {
+  message?: string;
+  config?: Partial<CompanySettingsFormState>;
+};
+
+type InviteResponse = {
+  message?: string;
+  inviteLink?: string;
+  invite?: {
+    id: string;
+    role: AdminUser['role'];
+    expiresAt: string;
+    createdAt: string;
+  };
+};
+
+type InviteDetailsResponse = {
+  message?: string;
+  role?: AdminUser['role'];
+  expiresAt?: string;
+};
+
+type InviteAcceptResponse = {
+  message?: string;
+  user?: AdminUser;
+};
+
+type UpdateUserRoleResponse = {
+  message?: string;
+  user?: AdminUser;
+};
+
+type DeleteUserResponse = {
+  message?: string;
+};
+
+const getAuthToken = () => window.localStorage.getItem('token') || window.localStorage.getItem('admin_auth_token') || '';
+const getStoredAdminUser = () => {
+  const rawUser = window.localStorage.getItem('admin_user');
+  if (!rawUser) return null;
+
+  try {
+    return JSON.parse(rawUser) as AdminUser;
+  } catch {
+    window.localStorage.removeItem('admin_user');
+    return null;
+  }
+};
+
+const clearStoredAuthToken = () => {
+  window.localStorage.removeItem('token');
+  window.localStorage.removeItem('admin_auth_token');
+  window.localStorage.removeItem('admin_user');
+};
+
+async function createInvite(payload: UserFormState) {
+  const token = getAuthToken();
+  const response = await fetch('/users/invites', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as InviteResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Erro ao criar convite.');
+  }
+
+  return data;
+}
+
+async function listUsers() {
+  const token = getAuthToken();
+  const response = await fetch('/users', {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = (await response.json().catch(() => ([]))) as AdminUser[] | { message?: string };
+
+  if (!response.ok) {
+    throw new Error(!Array.isArray(data) && data.message ? data.message : 'Erro ao listar usuarios.');
+  }
+
+  return Array.isArray(data) ? data : [];
+}
+
+async function updateUserRole(userId: string, role: AdminUser['role']) {
+  const token = getAuthToken();
+  const response = await fetch(`/users/${userId}/role`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ role }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as UpdateUserRoleResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Erro ao atualizar cargo.');
+  }
+
+  return data;
+}
+
+async function deleteUser(userId: string) {
+  const token = getAuthToken();
+  const response = await fetch(`/users/${userId}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = (await response.json().catch(() => ({}))) as DeleteUserResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Erro ao excluir usuario.');
+  }
+
+  return data;
+}
+
+const initialProductForm: ProductFormState = {
+  sku: '',
+  name: '',
+  salePrice: '',
+  costPrice: '',
+  promotionalPrice: '',
+  stockQuantity: '0',
+  minimumStock: '0',
+  status: 'inactive',
+  weight: '',
+  length: '',
+  width: '',
+  height: '',
+  unit: 'UN',
+  ncm: '',
+  gtin: '',
+  cest: '',
+  origin: '0',
+  categoryId: '',
+  shortDescription: '',
+  longDescription: '',
+  metaTitle: '',
+  metaDescription: '',
+  tags: '',
+  isPersonalizable: false,
+};
+
+const units = ['UN', 'KG', 'G', 'LT', 'ML', 'CX', 'PC'];
+
+const initialUserForm: UserFormState = {
+  role: 'seller',
+};
+
+const initialInviteAcceptForm: InviteAcceptFormState = {
+  name: '',
+  email: '',
+  password: '',
+  confirmPassword: '',
+};
+
+const initialEmailSettingsForm: EmailSettingsFormState = {
+  fromName: '',
+  fromEmail: '',
+  smtpHost: '',
+  smtpPort: '587',
+  smtpUser: '',
+  smtpPassword: '',
+  smtpSecure: false,
+  imapHost: '',
+  imapPort: '993',
+  imapUser: '',
+  imapPassword: '',
+  imapSecure: true,
+};
+
+const initialMarketingSettingsForm: MarketingSettingsFormState = {
+  facebookPixelId: '',
+  pixelEnabled: false,
+};
+
+const initialCompanySettingsForm: CompanySettingsFormState = {
+  legalName: '',
+  tradeName: '',
+  cnpj: '',
+  stateRegistration: '',
+  municipalRegistration: '',
+  email: '',
+  phone: '',
+  cep: '',
+  address: '',
+  number: '',
+  complement: '',
+  district: '',
+  city: '',
+  uf: 'RS',
+  ibptToken: '',
+  ibptApiBaseUrl: 'http://iws.ibpt.org.br',
+  cosmosToken: '',
+  cosmosApiBaseUrl: 'https://api.cosmos.bluesoft.com.br',
+};
+
+const mapEmailConfigToForm = (config?: Partial<EmailConfigPayload> | null): EmailSettingsFormState => ({
+  ...initialEmailSettingsForm,
+  fromName: config?.senderName ?? '',
+  fromEmail: config?.senderEmail ?? '',
+  smtpHost: config?.smtpHost ?? '',
+  smtpPort: config?.smtpPort ? String(config.smtpPort) : initialEmailSettingsForm.smtpPort,
+  smtpUser: config?.smtpUser ?? '',
+  smtpPassword: '',
+  smtpSecure: config?.smtpSecure ?? initialEmailSettingsForm.smtpSecure,
+  imapHost: config?.imapHost ?? '',
+  imapPort: config?.imapPort ? String(config.imapPort) : initialEmailSettingsForm.imapPort,
+  imapUser: config?.imapUser ?? '',
+  imapPassword: '',
+  imapSecure: config?.imapSecure ?? initialEmailSettingsForm.imapSecure,
+});
+
+const mapEmailFormToPayload = (form: EmailSettingsFormState): EmailConfigPayload => ({
+  senderName: form.fromName.trim(),
+  senderEmail: form.fromEmail.trim(),
+  smtpHost: form.smtpHost.trim(),
+  smtpPort: Number(form.smtpPort),
+  smtpUser: form.smtpUser.trim(),
+  smtpPassword: form.smtpPassword,
+  smtpSecure: form.smtpSecure,
+  imapHost: form.imapHost.trim(),
+  imapPort: form.imapPort ? Number(form.imapPort) : null,
+  imapUser: form.imapUser.trim(),
+  imapPassword: form.imapPassword,
+  imapSecure: form.imapSecure,
+});
+
+async function loadEmailConfig() {
+  const token = getAuthToken();
+  const response = await fetch('/email-config', {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const data = (await response.json().catch(() => ({}))) as EmailConfigResponse | null;
+
+  if (!response.ok) {
+    throw new Error(data?.message || 'Nao foi possivel carregar as configuracoes.');
+  }
+
+  return data;
+}
+
+async function saveEmailConfig(formData: EmailConfigPayload) {
+  const token = getAuthToken();
+  const response = await fetch('/email-config', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(formData),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as EmailConfigResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Erro ao salvar configuracao.');
+  }
+
+  return data;
+}
+
+async function loadMarketingConfig() {
+  const response = await fetch('/api/marketing-config', {
+    headers: {
+      Authorization: `Bearer ${getAuthToken()}`,
+    },
+  });
+
+  const data = (await response.json().catch(() => ({}))) as MarketingConfigResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Nao foi possivel carregar marketing.');
+  }
+
+  return data.config || data;
+}
+
+async function saveMarketingConfig(formData: MarketingSettingsFormState) {
+  const response = await fetch('/api/marketing-config', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getAuthToken()}`,
+    },
+    body: JSON.stringify(formData),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as MarketingConfigResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Nao foi possivel salvar marketing.');
+  }
+
+  return data;
+}
+
+async function loadCompanyConfig() {
+  const response = await fetch('/api/company-config', {
+    headers: {
+      Authorization: `Bearer ${getAuthToken()}`,
+    },
+  });
+
+  const data = (await response.json().catch(() => ({}))) as CompanyConfigResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Nao foi possivel carregar empresa.');
+  }
+
+  return data.config || data;
+}
+
+async function saveCompanyConfig(formData: CompanySettingsFormState) {
+  const response = await fetch('/api/company-config', {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getAuthToken()}`,
+    },
+    body: JSON.stringify(formData),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as CompanyConfigResponse;
+
+  if (!response.ok) {
+    throw new Error(data.message || 'Nao foi possivel salvar empresa.');
+  }
+
+  return data;
+}
+
+function AdminSidebar({
+  activeView,
+  setView,
+  onLogout,
+  currentUser,
+}: {
+  activeView: string;
+  setView: (view: string) => void;
+  onLogout: () => void;
+  currentUser: AdminUser | null;
+}) {
+  const displayName = currentUser?.name || 'Operador';
+  const allowedMenuItems = getAllowedMenuItems(currentUser);
+  const initials = displayName
+    .split(/\s+/)
+    .map((part) => part[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+
+  return (
+    <aside className="fixed left-0 top-0 z-[100] hidden h-screen w-72 flex-col border-r border-white/10 bg-brand-bg lg:flex">
+      <div className="border-b border-white/5 p-8">
+        <img src={companyLogo} alt="JD Personalizacoes" className="mb-3 h-20 w-auto object-contain" />
+        <div className="text-[10px] font-bold uppercase tracking-widest text-white/20">Admin Panel v2.0</div>
+      </div>
+
+      <div className="scrollbar-hide flex-1 space-y-8 overflow-y-auto px-4 py-6">
+        {groups.map((group) => {
+          const groupItems = allowedMenuItems.filter((item) => item.group === group);
+          if (groupItems.length === 0) return null;
+
+          return (
+            <div key={group} className="space-y-1">
+              <h4 className="mb-4 px-4 text-[10px] font-black uppercase tracking-[0.2em] text-white/20">{group}</h4>
+              {groupItems.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => setView(item.id)}
+                  className={cn(
+                    'mb-1 flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-all',
+                    activeView === item.id
+                      ? 'bg-brand-accent text-brand-bg shadow-[0_0_20px_rgba(255,194,0,0.2)]'
+                      : 'text-white/40 hover:bg-white/5 hover:text-white',
+                  )}
+                >
+                  <item.icon size={18} />
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="border-t border-white/5 p-6">
+        <div className="glass flex items-center gap-3 rounded-2xl p-4">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-accent/20 font-bold text-brand-accent">
+            {initials || 'JD'}
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-bold uppercase tracking-tight">{displayName}</div>
+            <div className="text-[10px] text-white/40">{currentUser ? roleLabels[currentUser.role] : 'Operacao interna'}</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-white/40 transition hover:border-brand-accent/50 hover:text-brand-accent"
+        >
+          <LogOut size={14} />
+          Sair
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function StatCard({
+  title,
+  value,
+  change,
+  trend = 'up',
+  icon: Icon,
+}: {
+  title: string;
+  value: string;
+  change: string;
+  trend?: 'up' | 'down';
+  icon: React.ElementType;
+}) {
+  return (
+    <div className="glass space-y-4 rounded-[2rem] p-8">
+      <div className="flex items-start justify-between">
+        <div className={cn('flex h-12 w-12 items-center justify-center rounded-2xl text-brand-bg', trend === 'up' ? 'bg-brand-accent' : 'bg-white')}>
+          <Icon size={24} />
+        </div>
+        <div className={cn('rounded-full px-2 py-1 text-xs font-bold', trend === 'up' ? 'bg-green-500/10 text-green-500' : 'bg-red-500/10 text-red-500')}>
+          {trend === 'up' ? '+' : '-'}
+          {change}% {trend === 'up' ? '↗' : '↘'}
+        </div>
+      </div>
+      <div>
+        <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-white/40">{title}</div>
+        <div className="text-3xl font-black">{value}</div>
+      </div>
+    </div>
+  );
+}
+
+function ModulePlaceholder({ activeView, onBack }: { activeView: string; onBack: () => void }) {
+  return (
+    <div className="glass flex flex-col items-center justify-center gap-4 rounded-[3rem] py-40">
+      <Package size={48} className="text-brand-accent/20" />
+      <h3 className="text-xl font-black uppercase italic text-white/40">Modulo {activeView} em desenvolvimento</h3>
+      <AdminButton variant="outline" onClick={onBack}>
+        Voltar ao inicio
+      </AdminButton>
+    </div>
+  );
+}
+
+function InvoiceManagement({ invoices, onInvoiceUpdated }: { invoices: Invoice[]; onInvoiceUpdated: (invoice: Invoice) => void }) {
+  const [isRefreshing, setIsRefreshing] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+
+  const refreshInvoice = async (invoice: Invoice) => {
+    setIsRefreshing(invoice.id);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/invoices/${invoice.id}/refresh`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+      });
+      const data = (await response.json().catch(() => ({}))) as Invoice & { message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel atualizar a nota fiscal.');
+      }
+
+      onInvoiceUpdated(data);
+      setMessage('Nota fiscal atualizada com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel atualizar a nota fiscal.');
+    } finally {
+      setIsRefreshing(null);
+    }
+  };
+
+  return (
+    <motion.div
+      key="invoices"
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="space-y-8"
+    >
+      <section className="glass rounded-[2rem] p-6 lg:p-8">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <FileText size={16} /> Fiscal
+            </div>
+            <h1 className="text-3xl font-black uppercase tracking-tight">Notas Fiscais</h1>
+          </div>
+          <div className="max-w-xl text-sm leading-relaxed text-white/50">
+            As notas exibidas aqui sao registros reais retornados pela Focus NFe e armazenados pelo backend.
+          </div>
+        </div>
+      </section>
+
+      {message && <div className="glass rounded-2xl border border-brand-accent/20 p-4 text-xs font-bold uppercase text-brand-accent">{message}</div>}
+
+      {invoices.length === 0 ? (
+        <section className="glass flex min-h-[360px] flex-col items-center justify-center rounded-[3rem] p-8 text-center">
+          <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-accent/10 text-brand-accent">
+            <FileText size={30} />
+          </div>
+          <h2 className="text-2xl font-black uppercase tracking-tight">Nenhuma nota fiscal encontrada</h2>
+          <p className="mt-4 max-w-lg text-sm font-medium leading-relaxed text-white/45">
+            Quando uma NF-e, NFC-e ou NFS-e real for emitida ou sincronizada pela API, ela aparecera nesta gestao.
+          </p>
+        </section>
+      ) : (
+        <section className="glass overflow-hidden rounded-[2rem]">
+          <div className="hidden grid-cols-[120px_1fr_130px_150px_120px_160px] gap-4 border-b border-white/5 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white/30 lg:grid">
+            <div>Tipo</div>
+            <div>Referencia</div>
+            <div>Status</div>
+            <div>Total</div>
+            <div>Numero</div>
+            <div className="text-right">Acoes</div>
+          </div>
+
+          <div className="divide-y divide-white/5">
+            {invoices.map((invoice) => (
+              <div key={invoice.id} className="grid gap-4 px-5 py-4 lg:grid-cols-[120px_1fr_130px_150px_120px_160px] lg:items-center">
+                <div className="text-xs font-black uppercase text-brand-accent">{invoice.type}</div>
+                <div>
+                  <div className="break-all text-sm font-black uppercase">{invoice.reference}</div>
+                  <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/30">
+                    {invoice.issuedAt ? new Intl.DateTimeFormat('pt-BR').format(new Date(invoice.issuedAt)) : 'Sem emissao registrada'}
+                  </div>
+                </div>
+                <div className="w-fit rounded-full border border-white/10 px-3 py-1 text-[10px] font-black uppercase text-white/45">{invoice.status}</div>
+                <div className="text-sm font-black text-white/70">{invoice.total !== null && invoice.total !== undefined ? currency.format(invoice.total) : '-'}</div>
+                <div className="text-sm font-bold text-white/45">{invoice.number || '-'}</div>
+                <div className="flex flex-wrap gap-2 lg:justify-end">
+                  {invoice.danfeUrl && (
+                    <a
+                      href={invoice.danfeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex h-9 items-center justify-center rounded-xl border border-brand-accent/25 px-3 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent"
+                    >
+                      DANFE
+                    </a>
+                  )}
+                  {invoice.xmlUrl && (
+                    <a
+                      href={invoice.xmlUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex h-9 items-center justify-center rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-white/25 hover:text-white"
+                    >
+                      XML
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => refreshInvoice(invoice)}
+                    disabled={isRefreshing === invoice.id}
+                    className="flex h-9 items-center justify-center rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isRefreshing === invoice.id ? 'Atualizando' : 'Atualizar'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </motion.div>
+  );
+}
+
+function CategoryManagement({
+  categories,
+  currentUser,
+  onCategoriesReloaded,
+  onCategorySaved,
+  onCategoryDeleted,
+}: {
+  categories: Category[];
+  currentUser: AdminUser | null;
+  onCategoriesReloaded: (categories: Category[]) => void;
+  onCategorySaved: (category: Category, mode: 'create' | 'edit') => void;
+  onCategoryDeleted: (categoryId: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [categoryPendingDelete, setCategoryPendingDelete] = useState<Category | null>(null);
+  const [categoryQuery, setCategoryQuery] = useState('');
+  const [isReloading, setIsReloading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [message, setMessage] = useState('');
+  const canDeleteCategories = currentUser?.role === 'admin';
+  const visibleCategories = categories.filter((category) => {
+    const query = categoryQuery.trim().toLowerCase();
+    if (!query) return true;
+    return [category.name, category.slug, category.description].some((field) => String(field || '').toLowerCase().includes(query));
+  });
+
+  const resetForm = () => {
+    setEditingCategory(null);
+    setName('');
+    setDescription('');
+  };
+
+  const editCategory = (category: Category) => {
+    setEditingCategory(category);
+    setName(category.name);
+    setDescription(category.description || '');
+    setMessage(`Editando ${category.name}.`);
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const response = await fetch(editingCategory ? `/api/categories/${editingCategory.id}` : '/api/categories', {
+        method: editingCategory ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+        body: JSON.stringify({ name, description }),
+      });
+      const data = (await response.json().catch(() => ({}))) as Category & { message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel salvar a categoria.');
+      }
+
+      onCategorySaved(data, editingCategory ? 'edit' : 'create');
+      resetForm();
+      setMessage(editingCategory ? 'Categoria atualizada com sucesso.' : 'Categoria criada com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar a categoria.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const deleteCategory = async () => {
+    if (!categoryPendingDelete) return;
+    setIsDeleting(true);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/categories/${categoryPendingDelete.id}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+      });
+      const data = (await response.json().catch(() => ({}))) as { message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel excluir a categoria.');
+      }
+
+      onCategoryDeleted(categoryPendingDelete.id);
+      setCategoryPendingDelete(null);
+      setMessage(data.message || 'Categoria excluida com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel excluir a categoria.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const reloadCategories = async () => {
+    setIsReloading(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/categories', {
+        headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+      });
+      const data = (await response.json().catch(() => ({}))) as Category[] | { message?: string };
+
+      if (!response.ok || !Array.isArray(data)) {
+        throw new Error(!Array.isArray(data) && data.message ? data.message : 'Nao foi possivel atualizar as categorias.');
+      }
+
+      onCategoriesReloaded(data);
+      setMessage('Categorias atualizadas.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel atualizar as categorias.');
+    } finally {
+      setIsReloading(false);
+    }
+  };
+
+  return (
+    <>
+      <motion.div
+        key="categories"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="grid gap-8 xl:grid-cols-[0.9fr_1.4fr]"
+      >
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="mb-8">
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <Inbox size={16} /> Categorias
+            </div>
+            <h1 className="text-3xl font-black uppercase tracking-tight">{editingCategory ? 'Editar categoria' : 'Nova categoria'}</h1>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome</span>
+              <input
+                required
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Ex: Camisetas, Canecas..."
+              />
+            </label>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao</span>
+              <textarea
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                className="min-h-28 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Uso interno para organizar o catalogo"
+              />
+            </label>
+
+            <div className="flex flex-col gap-3 sm:flex-row">
+              {editingCategory && (
+                <AdminButton type="button" variant="outline" onClick={resetForm} className="h-12 flex-1">
+                  <X size={16} /> Cancelar
+                </AdminButton>
+              )}
+              <AdminButton type="submit" disabled={isSaving} className="h-12 flex-1 disabled:cursor-not-allowed disabled:opacity-50">
+                <Save size={16} />
+                {isSaving ? 'Salvando' : editingCategory ? 'Atualizar' : 'Criar categoria'}
+              </AdminButton>
+            </div>
+
+            {message && <div className="text-xs font-bold uppercase leading-relaxed text-white/40">{message}</div>}
+          </form>
+        </section>
+
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                <Package size={16} /> Catalogo
+              </div>
+              <h2 className="text-3xl font-black uppercase tracking-tight">Categorias criadas</h2>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <label className="relative block min-w-0 sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={16} />
+                <input
+                  value={categoryQuery}
+                  onChange={(event) => setCategoryQuery(event.target.value)}
+                  placeholder="Buscar categoria"
+                  className="h-11 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-xs font-bold uppercase text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={reloadCategories}
+                disabled={isReloading}
+                className="flex h-11 items-center justify-center rounded-xl border border-brand-accent/30 px-4 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isReloading ? 'Atualizando' : 'Atualizar'}
+              </button>
+              <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3 text-center">
+                <div className="text-lg font-black">{categories.length}</div>
+                <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Total</div>
+              </div>
+            </div>
+          </div>
+
+          {categories.length === 0 ? (
+            <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-8 text-sm font-bold uppercase text-white/30">
+              Nenhuma categoria criada ainda
+            </div>
+          ) : visibleCategories.length === 0 ? (
+            <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-8 text-sm font-bold uppercase text-white/30">
+              Nenhuma categoria encontrada para a busca
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {visibleCategories.map((category) => (
+                <div key={category.id} className="grid gap-4 rounded-2xl border border-white/5 bg-white/[0.03] p-4 md:grid-cols-[1fr_auto] md:items-center">
+                  <div>
+                    <div className="text-sm font-black uppercase">{category.name}</div>
+                    <div className="mt-1 text-xs font-medium leading-relaxed text-white/35">{category.description || 'Sem descricao'}</div>
+                    <div className="mt-2 text-[10px] font-black uppercase tracking-widest text-white/25">{category.productCount} produtos vinculados</div>
+                  </div>
+                  <div className="flex flex-wrap gap-2 md:justify-end">
+                    <button
+                      type="button"
+                      onClick={() => editCategory(category)}
+                      className="flex h-9 items-center justify-center gap-2 rounded-xl border border-brand-accent/25 bg-brand-accent/10 px-3 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent/60 hover:bg-brand-accent/20"
+                    >
+                      <Pencil size={14} /> Editar
+                    </button>
+                    {canDeleteCategories && (
+                      <button
+                        type="button"
+                        onClick={() => setCategoryPendingDelete(category)}
+                        disabled={category.productCount > 0}
+                        className="flex h-9 items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-3 text-[10px] font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        title={category.productCount > 0 ? 'Categorias vinculadas a produtos nao podem ser excluidas' : 'Excluir categoria'}
+                      >
+                        <Trash2 size={14} /> Excluir
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </motion.div>
+
+      <AnimatePresence>
+        {categoryPendingDelete && (
+          <motion.div
+            className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.section
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              className="glass w-full max-w-md rounded-[2rem] border border-red-400/20 p-6"
+            >
+              <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/15 text-red-200">
+                <Trash2 size={22} />
+              </div>
+              <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-red-200/70">Confirmar exclusao</div>
+              <h3 className="text-2xl font-black uppercase tracking-tight">Excluir categoria?</h3>
+              <p className="mt-4 text-sm font-medium leading-relaxed text-white/45">
+                A categoria <span className="font-black text-white">{categoryPendingDelete.name}</span> sera removida do catalogo.
+              </p>
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setCategoryPendingDelete(null)}
+                  disabled={isDeleting}
+                  className="flex h-12 items-center justify-center rounded-xl border border-white/10 px-4 text-xs font-black uppercase tracking-widest text-white/50 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteCategory}
+                  disabled={isDeleting}
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-4 text-xs font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/60 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 size={16} />
+                  {isDeleting ? 'Excluindo' : 'Excluir'}
+                </button>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+function ProductManagement({
+  mode,
+  products,
+  categories,
+  currentUser,
+  onCategorySaved,
+  onProductSaved,
+  onProductDeleted,
+  editRequest,
+  onEditRequestConsumed,
+  onRequestEdit,
+  onGoToRegister,
+}: {
+  mode: 'register' | 'list';
+  products: Product[];
+  categories: Category[];
+  currentUser: AdminUser | null;
+  onCategorySaved: (category: Category, mode: 'create' | 'edit') => void;
+  onProductSaved: (product: Product, mode: 'create' | 'edit') => void;
+  onProductDeleted: (productId: string) => void;
+  editRequest?: Product | null;
+  onEditRequestConsumed?: () => void;
+  onRequestEdit?: (product: Product) => void;
+  onGoToRegister?: () => void;
+}) {
+  const [form, setForm] = useState<ProductFormState>(initialProductForm);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [ncmSuggestions, setNcmSuggestions] = useState<NcmSuggestion[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSearchingNcm, setIsSearchingNcm] = useState(false);
+  const [isAutoFillingNcm, setIsAutoFillingNcm] = useState(false);
+  const [isAutoFillingCest, setIsAutoFillingCest] = useState(false);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [isUploadingPersonalizationArts, setIsUploadingPersonalizationArts] = useState(false);
+  const [uploadedImages, setUploadedImages] = useState<UploadedProductImage[]>([]);
+  const [personalizationArtImages, setPersonalizationArtImages] = useState<UploadedProductImage[]>([]);
+  const [mainImageUrl, setMainImageUrl] = useState('');
+  const [isNcmManuallyEdited, setIsNcmManuallyEdited] = useState(false);
+  const [productPendingDelete, setProductPendingDelete] = useState<Product | null>(null);
+  const [isDeletingProduct, setIsDeletingProduct] = useState(false);
+  const [stockStatusWarning, setStockStatusWarning] = useState(false);
+  const [isCreatingCategoryInline, setIsCreatingCategoryInline] = useState(false);
+  const [inlineCategoryName, setInlineCategoryName] = useState('');
+  const [inlineCategoryDescription, setInlineCategoryDescription] = useState('');
+  const [isSavingInlineCategory, setIsSavingInlineCategory] = useState(false);
+  const [message, setMessage] = useState('');
+  const [listQuery, setListQuery] = useState('');
+  const canDeleteProducts = currentUser?.role === 'admin';
+  const stockQuantityValue = Number(form.stockQuantity || 0);
+  const hasStockAvailable = Number.isFinite(stockQuantityValue) && stockQuantityValue >= 1;
+  const visibleListProducts = products.filter((product) => {
+    const query = listQuery.trim().toLowerCase();
+    if (!query) return true;
+    return (
+      product.name.toLowerCase().includes(query) ||
+      (product.sku || '').toLowerCase().includes(query) ||
+      String(product.categoryName || product.category || '').toLowerCase().includes(query)
+    );
+  });
+
+  const skipNcmSearchRef = useRef(false);
+
+  useEffect(() => {
+    const normalizedNcm = form.ncm.replace(/\D/g, '');
+
+    // NCM definido por autofill/selecao/edicao: nao reabrir a busca por cima
+    if (skipNcmSearchRef.current) {
+      skipNcmSearchRef.current = false;
+      return;
+    }
+
+    if (normalizedNcm.length < 2) {
+      setNcmSuggestions([]);
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      setIsSearchingNcm(true);
+      fetch(`/api/ncm/search?q=${encodeURIComponent(normalizedNcm)}`)
+        .then((response) => (response.ok ? response.json() : []))
+        .then((data) => {
+          setNcmSuggestions(Array.isArray(data) ? data.slice(0, 8) : []);
+        })
+        .catch(() => setNcmSuggestions([]))
+        .finally(() => setIsSearchingNcm(false));
+    }, 350);
+
+    return () => window.clearTimeout(timeout);
+  }, [form.ncm]);
+
+  const updateField = <K extends keyof ProductFormState>(field: K, value: ProductFormState[K]) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const handleStockQuantityChange = (value: string) => {
+    const stock = Number(value || 0);
+    setForm((current) => ({
+      ...current,
+      stockQuantity: value,
+      status: Number.isFinite(stock) && stock >= 1 ? current.status : 'inactive',
+    }));
+  };
+
+  const handleStatusChange = (status: Product['status']) => {
+    if (status === 'active' && !hasStockAvailable) {
+      setStockStatusWarning(true);
+      setForm((current) => ({ ...current, status: 'inactive' }));
+      return;
+    }
+
+    setForm((current) => ({ ...current, status: status === 'active' ? 'active' : 'inactive' }));
+  };
+
+  useEffect(() => {
+    const normalizedNcm = form.ncm.replace(/\D/g, '');
+
+    if (normalizedNcm.length !== 8) {
+      if (form.cest) updateField('cest', '');
+      return;
+    }
+
+    let isCurrent = true;
+    setIsAutoFillingCest(true);
+
+    fetch(`/api/ncm/cest?ncm=${encodeURIComponent(normalizedNcm)}`)
+      .then(async (response) => {
+        const data = (await response.json().catch(() => ({}))) as { cest?: string; message?: string };
+
+        if (!response.ok) {
+          throw new Error(data.message || 'CEST nao encontrado para este NCM.');
+        }
+
+        if (isCurrent && data.cest) {
+          updateField('cest', data.cest.replace(/\D/g, '').slice(0, 7));
+          setMessage('CEST preenchido automaticamente pela Bluesoft Cosmos. Confira antes de salvar.');
+        }
+      })
+      .catch(() => {
+        if (isCurrent) updateField('cest', '');
+      })
+      .finally(() => {
+        if (isCurrent) setIsAutoFillingCest(false);
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [form.ncm]);
+
+  const selectNcm = (suggestion: NcmSuggestion) => {
+    const code = suggestion.codigo || suggestion.code || suggestion.ncm || '';
+    skipNcmSearchRef.current = true;
+    setForm((current) => ({ ...current, ncm: code.replace(/\D/g, '') }));
+    setNcmSuggestions([]);
+  };
+
+  const autoFillNcmFromName = async () => {
+    const productName = form.name.trim();
+
+    if (productName.length < 3 || isNcmManuallyEdited) return;
+
+    setIsAutoFillingNcm(true);
+
+    try {
+      const response = await fetch(`/api/ncm/search?q=${encodeURIComponent(productName)}`);
+      const suggestions = (await response.json().catch(() => [])) as NcmSuggestion[];
+      const firstSuggestion = Array.isArray(suggestions) ? suggestions[0] : null;
+      const code = firstSuggestion?.codigo || firstSuggestion?.code || firstSuggestion?.ncm || '';
+
+      if (code) {
+        skipNcmSearchRef.current = true;
+        setForm((current) => ({ ...current, ncm: code.replace(/\D/g, '').slice(0, 8) }));
+        setNcmSuggestions(suggestions.slice(0, 8));
+        setMessage('NCM preenchido automaticamente pelo nome do produto. Toque em outra opcao da lista se preferir.');
+      }
+    } catch {
+      setMessage('Nao foi possivel sugerir o NCM pelo nome do produto.');
+    } finally {
+      setIsAutoFillingNcm(false);
+    }
+  };
+
+  const handleImageUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const fileInput = event.currentTarget;
+    const files = Array.from(fileInput.files || []) as File[];
+    if (files.length === 0) return;
+
+    const formData = new FormData();
+    files.forEach((file) => formData.append('images', file));
+    setIsUploadingImages(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/uploads/products', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+        body: formData,
+      });
+      const data = (await response.json().catch(() => ({}))) as { files?: UploadedProductImage[]; message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel enviar as imagens.');
+      }
+
+      const nextImages = [...uploadedImages, ...(data.files || [])];
+      setUploadedImages(nextImages);
+      setMainImageUrl((current) => current || nextImages[0]?.url || '');
+      fileInput.value = '';
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel enviar as imagens.');
+    } finally {
+      setIsUploadingImages(false);
+    }
+  };
+
+  const removeUploadedImage = (url: string) => {
+    const nextImages = uploadedImages.filter((image) => image.url !== url);
+    setUploadedImages(nextImages);
+    setMainImageUrl((current) => (current === url ? nextImages[0]?.url || '' : current));
+  };
+
+  const handlePersonalizationArtUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const fileInput = event.currentTarget;
+    const files = Array.from(fileInput.files || []) as File[];
+    if (files.length === 0) return;
+
+    const formData = new FormData();
+    files.forEach((file) => formData.append('images', file));
+    setIsUploadingPersonalizationArts(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/uploads/products', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+        body: formData,
+      });
+      const data = (await response.json().catch(() => ({}))) as { files?: UploadedProductImage[]; message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel enviar as artes.');
+      }
+
+      setPersonalizationArtImages((current) => [...current, ...(data.files || [])]);
+      fileInput.value = '';
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel enviar as artes.');
+    } finally {
+      setIsUploadingPersonalizationArts(false);
+    }
+  };
+
+  const removePersonalizationArt = (url: string) => {
+    setPersonalizationArtImages((current) => current.filter((image) => image.url !== url));
+  };
+
+  const resetProductForm = () => {
+    setForm(initialProductForm);
+    setEditingProduct(null);
+    setIsNcmManuallyEdited(false);
+    setUploadedImages([]);
+    setPersonalizationArtImages([]);
+    setMainImageUrl('');
+    setNcmSuggestions([]);
+    setMessage('');
+  };
+
+  const editProduct = (product: Product) => {
+    if (mode === 'list') {
+      // A edicao acontece na tela de cadastro; envia o produto para la.
+      onRequestEdit?.(product);
+      return;
+    }
+
+    setEditingProduct(product);
+    setIsNcmManuallyEdited(true);
+    skipNcmSearchRef.current = true;
+    setForm({
+      sku: product.sku || '',
+      name: product.name || '',
+      salePrice: String(product.salePrice || product.price || ''),
+      costPrice: product.costPrice !== null && product.costPrice !== undefined ? String(product.costPrice) : '',
+      promotionalPrice: product.promotionalPrice !== null && product.promotionalPrice !== undefined ? String(product.promotionalPrice) : '',
+      stockQuantity: String(product.stockQuantity ?? product.stock ?? 0),
+      minimumStock: String(product.minimumStock ?? 0),
+      status: (product.stockQuantity ?? product.stock ?? 0) >= 1 && product.status === 'active' ? 'active' : 'inactive',
+      weight: String(product.weight || product.grossWeight || ''),
+      length: product.length !== null && product.length !== undefined ? String(product.length) : '',
+      width: product.width !== null && product.width !== undefined ? String(product.width) : '',
+      height: product.height !== null && product.height !== undefined ? String(product.height) : '',
+      unit: product.unit || 'UN',
+      ncm: product.ncm || '',
+      gtin: product.gtin || '',
+      cest: product.cest || '',
+      origin: product.origin || '0',
+      categoryId: categories.find((category) => category.name === (product.categoryName || product.category))?.id || '',
+      shortDescription: product.shortDescription || '',
+      longDescription: product.longDescription || product.description || '',
+      metaTitle: product.metaTitle || '',
+      metaDescription: product.metaDescription || '',
+      tags: (product.tags || []).join(', '),
+      isPersonalizable: Boolean(product.isPersonalizable),
+    });
+    const productImages = (product.imageGallery && product.imageGallery.length > 0 ? product.imageGallery : product.images.map((url) => ({ alt: '', url }))).map(
+      (image, index) => ({
+        originalName: image.alt || `Imagem ${index + 1}`,
+        fileName: image.url.split('/').pop() || image.url,
+        url: image.url,
+        size: 0,
+        mimeType: 'image/*',
+      }),
+    );
+    const artImages = (product.predefinedPersonalizationArts || product.personalizationArts || []).map((art, index) => ({
+      originalName: art.name || `Arte ${index + 1}`,
+      fileName: art.url.split('/').pop() || art.url,
+      url: art.url,
+      size: 0,
+      mimeType: 'image/*',
+    }));
+    setUploadedImages(productImages);
+    setPersonalizationArtImages(artImages);
+    setMainImageUrl(product.mainImageUrl || productImages[0]?.url || '');
+    setMessage(`Editando ${product.name}.`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    if (mode === 'register' && editRequest) {
+      editProduct(editRequest);
+      onEditRequestConsumed?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, editRequest]);
+
+  const deleteProduct = async () => {
+    if (!productPendingDelete) return;
+
+    setIsDeletingProduct(true);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/products/${productPendingDelete.id}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+      });
+      const data = (await response.json().catch(() => ({}))) as { message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel excluir o produto.');
+      }
+
+      onProductDeleted(productPendingDelete.id);
+      if (editingProduct?.id === productPendingDelete.id) resetProductForm();
+      setProductPendingDelete(null);
+      setMessage(data.message || 'Produto excluido com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel excluir o produto.');
+    } finally {
+      setIsDeletingProduct(false);
+    }
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    const payload = {
+      ...form,
+      salePrice: Number(form.salePrice),
+      costPrice: form.costPrice ? Number(form.costPrice) : undefined,
+      promotionalPrice: form.promotionalPrice ? Number(form.promotionalPrice) : undefined,
+      stockQuantity: Number(form.stockQuantity || 0),
+      minimumStock: Number(form.minimumStock || 0),
+      status: Number(form.stockQuantity || 0) >= 1 && form.status === 'active' ? 'active' : 'inactive',
+      weight: Number(form.weight),
+      length: form.length ? Number(form.length) : undefined,
+      width: form.width ? Number(form.width) : undefined,
+      height: form.height ? Number(form.height) : undefined,
+      ncm: form.ncm.replace(/\D/g, ''),
+      gtin: form.gtin.replace(/\D/g, ''),
+      cest: form.cest.replace(/\D/g, ''),
+      categoryId: form.categoryId,
+      mainImageUrl: mainImageUrl || uploadedImages[0]?.url || '',
+      images: uploadedImages.map((image) => image.url),
+      personalizationArts: form.isPersonalizable
+        ? personalizationArtImages.map((image, index) => ({
+            name: image.originalName || `Arte ${index + 1}`,
+            url: image.url,
+          }))
+        : [],
+      tags: form.tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    };
+
+    try {
+      const response = await fetch(editingProduct ? `/api/products/${editingProduct.id}` : '/api/products', {
+        method: editingProduct ? 'PUT' : 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({ message: 'Nao foi possivel salvar o produto.' }));
+        throw new Error(error.message);
+      }
+
+      const product = (await response.json()) as Product;
+      onProductSaved(product, editingProduct ? 'edit' : 'create');
+      resetProductForm();
+      setMessage(editingProduct ? 'Produto atualizado com sucesso.' : 'Produto cadastrado com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar o produto.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const createInlineCategory = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSavingInlineCategory(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/categories', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+        body: JSON.stringify({
+          name: inlineCategoryName,
+          description: inlineCategoryDescription,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as Category & { message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel criar a categoria.');
+      }
+
+      onCategorySaved(data, 'create');
+      updateField('categoryId', data.id);
+      setInlineCategoryName('');
+      setInlineCategoryDescription('');
+      setIsCreatingCategoryInline(false);
+      setMessage('Categoria criada e selecionada para o produto.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel criar a categoria.');
+    } finally {
+      setIsSavingInlineCategory(false);
+    }
+  };
+
+  return (
+    <>
+    <AnimatePresence mode="wait">
+      <motion.div
+        key="products"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -12 }}
+        className="space-y-8"
+      >
+        {mode === 'register' && (
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                <Barcode size={16} /> Cadastro fiscal
+              </div>
+              <h1 className="text-3xl font-black uppercase tracking-tight">Cadastrar Produto</h1>
+              {editingProduct && (
+                <div className="mt-2 text-[10px] font-black uppercase tracking-widest text-brand-accent">
+                  Editando {editingProduct.name}
+                </div>
+              )}
+            </div>
+            <div className="max-w-xl text-sm leading-relaxed text-white/50">
+              O NCM consulta o backend em <span className="font-bold text-white/70">/api/ncm/search</span>. Quando a API IBPT estiver configurada no servidor, as sugestoes aparecem aqui.
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="grid gap-5 lg:grid-cols-12">
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">SKU</span>
+              <input
+                required
+                value={form.sku}
+                onChange={(event) => updateField('sku', event.target.value.toUpperCase())}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="COD-001"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-5">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do produto</span>
+              <input
+                required
+                value={form.name}
+                onChange={(event) => {
+                  updateField('name', event.target.value);
+                  if (!isNcmManuallyEdited) {
+                    updateField('ncm', '');
+                    setNcmSuggestions([]);
+                  }
+                }}
+                onBlur={autoFillNcmFromName}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Nome comercial"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de venda</span>
+              <input
+                required
+                min="0"
+                step="0.01"
+                type="number"
+                value={form.salePrice}
+                onChange={(event) => updateField('salePrice', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de custo</span>
+              <input
+                min="0"
+                step="0.01"
+                type="number"
+                value={form.costPrice}
+                onChange={(event) => updateField('costPrice', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco promocional</span>
+              <input
+                min="0"
+                step="0.01"
+                type="number"
+                value={form.promotionalPrice}
+                onChange={(event) => updateField('promotionalPrice', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Unidade</span>
+              <select
+                value={form.unit}
+                onChange={(event) => updateField('unit', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              >
+                {units.map((unit) => (
+                  <option key={unit} value={unit}>
+                    {unit}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-2 lg:col-span-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Estoque</span>
+              <input
+                min="0"
+                type="number"
+                value={form.stockQuantity}
+                onChange={(event) => handleStockQuantityChange(event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Estoque minimo</span>
+              <input
+                min="0"
+                type="number"
+                value={form.minimumStock}
+                onChange={(event) => updateField('minimumStock', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Status</span>
+              <select
+                value={form.status}
+                onChange={(event) => handleStatusChange(event.target.value as Product['status'])}
+                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              >
+                <option value="active" disabled={!hasStockAvailable}>Ativo</option>
+                <option value="inactive">Inativo</option>
+              </select>
+              {!hasStockAvailable && (
+                <p className="text-[10px] font-bold uppercase leading-relaxed text-red-200/70">
+                  Produtos sem estoque permanecem inativos.
+                </p>
+              )}
+            </label>
+
+            <label className="relative space-y-2 lg:col-span-4">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">NCM</span>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                <input
+                  required
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={form.ncm}
+                  onChange={(event) => {
+                    setIsNcmManuallyEdited(true);
+                    updateField('ncm', event.target.value.replace(/\D/g, '').slice(0, 8));
+                  }}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="8 digitos"
+                />
+              </div>
+              {(isSearchingNcm || ncmSuggestions.length > 0) && (
+                <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-56 overflow-y-auto overflow-x-hidden rounded-xl border border-brand-accent/20 bg-[#07111d] shadow-2xl">
+                  {isSearchingNcm || isAutoFillingNcm ? (
+                    <div className="px-4 py-3 text-xs font-bold uppercase text-white/40">Buscando NCM...</div>
+                  ) : (
+                    ncmSuggestions.map((suggestion) => {
+                      const code = suggestion.codigo || suggestion.code || suggestion.ncm || '';
+                      const description = suggestion.descricao || suggestion.description || 'NCM sugerido';
+                      return (
+                        <button
+                          key={`${code}-${description}`}
+                          type="button"
+                          onClick={() => selectNcm(suggestion)}
+                          className="block w-full px-4 py-3 text-left text-xs transition hover:bg-white/5"
+                        >
+                          <span className="font-black text-brand-accent">{code}</span>
+                          <span className="ml-2 text-white/50">{description}</span>
+                          {suggestion.contexto && (
+                            <span className="mt-1 block truncate text-[10px] leading-relaxed text-white/30">{suggestion.contexto}</span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Origem</span>
+              <select
+                value={form.origin}
+                onChange={(event) => updateField('origin', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              >
+                <option value="0">0 - Nacional</option>
+                <option value="1">1 - Importado direto</option>
+                <option value="2">2 - Importado mercado interno</option>
+                <option value="3">3 - Nacional, conteudo importado &gt; 40%</option>
+                <option value="4">4 - Nacional conforme PPB</option>
+                <option value="5">5 - Nacional, conteudo importado &lt;= 40%</option>
+                <option value="6">6 - Importado sem similar nacional</option>
+                <option value="7">7 - Nacional, conteudo importado &gt; 70%</option>
+                <option value="8">8 - Nacional, conteudo importado &gt; 70%</option>
+              </select>
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">GTIN/EAN</span>
+              <input
+                value={form.gtin}
+                onChange={(event) => updateField('gtin', event.target.value.replace(/\D/g, '').slice(0, 14))}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">CEST</span>
+              <div className="relative">
+                <input
+                  value={form.cest}
+                  onChange={(event) => updateField('cest', event.target.value.replace(/\D/g, '').slice(0, 7))}
+                  className={cn(
+                    'h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent',
+                    isAutoFillingCest && 'pr-24',
+                  )}
+                />
+                {isAutoFillingCest && (
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black uppercase tracking-widest text-brand-accent">
+                    Buscando
+                  </span>
+                )}
+              </div>
+            </label>
+
+            <div className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Categoria</span>
+              <div className="flex gap-2">
+                <select
+                  required
+                  value={form.categoryId}
+                  onChange={(event) => updateField('categoryId', event.target.value)}
+                  className="h-12 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                >
+                  <option value="">Selecione</option>
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setIsCreatingCategoryInline((current) => !current)}
+                  title="Criar categoria sem sair do cadastro"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-brand-accent/30 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
+                >
+                  <Plus size={18} />
+                </button>
+              </div>
+              {categories.length === 0 && (
+                <p className="text-[10px] font-bold uppercase leading-relaxed text-white/35">
+                  Crie uma categoria para liberar o cadastro do produto.
+                </p>
+              )}
+            </div>
+
+            <AnimatePresence>
+              {isCreatingCategoryInline && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="rounded-2xl border border-brand-accent/20 bg-brand-accent/[0.06] p-4 lg:col-span-12"
+                >
+                  <form onSubmit={createInlineCategory} className="grid gap-3 md:grid-cols-[1fr_1.4fr_auto_auto] md:items-end">
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nova categoria</span>
+                      <input
+                        required
+                        value={inlineCategoryName}
+                        onChange={(event) => setInlineCategoryName(event.target.value)}
+                        className="h-11 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                        placeholder="Nome"
+                      />
+                    </label>
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao</span>
+                      <input
+                        value={inlineCategoryDescription}
+                        onChange={(event) => setInlineCategoryDescription(event.target.value)}
+                        className="h-11 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                        placeholder="Opcional"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsCreatingCategoryInline(false)}
+                      className="flex h-11 items-center justify-center rounded-xl border border-white/10 px-4 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-white/25 hover:text-white"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingInlineCategory}
+                      className="flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-accent px-4 text-[10px] font-black uppercase tracking-widest text-brand-bg transition hover:bg-brand-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Save size={14} />
+                      {isSavingInlineCategory ? 'Criando' : 'Criar'}
+                    </button>
+                  </form>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Peso (kg)</span>
+              <input
+                required
+                min="0"
+                step="0.001"
+                type="number"
+                value={form.weight}
+                onChange={(event) => updateField('weight', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            {(['length', 'width', 'height'] as const).map((field) => (
+              <label key={field} className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                  {field === 'length' ? 'Comprimento' : field === 'width' ? 'Largura' : 'Altura'} (cm)
+                </span>
+                <input
+                  min="0"
+                  step="0.01"
+                  type="number"
+                  value={form[field]}
+                  onChange={(event) => updateField(field, event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+            ))}
+
+            <div className="space-y-4 lg:col-span-12">
+              <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Personalizacao</div>
+                    <div className="mt-1 text-xs font-medium text-white/35">Defina se o cliente podera escolher arte, texto ou enviar arquivo na compra.</div>
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition hover:border-brand-accent/40">
+                    <input
+                      type="checkbox"
+                      checked={form.isPersonalizable}
+                      onChange={(event) => {
+                        updateField('isPersonalizable', event.target.checked);
+                        if (!event.target.checked) setPersonalizationArtImages([]);
+                      }}
+                      className="h-4 w-4 accent-brand-accent"
+                    />
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/60">Produto personalizavel</span>
+                  </label>
+                </div>
+
+                {form.isPersonalizable && (
+                  <div className="mt-5 space-y-4 border-t border-white/5 pt-5">
+                    <label className="flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-brand-accent/30 bg-brand-accent/[0.04] px-4 py-5 text-center transition hover:border-brand-accent/70 hover:bg-brand-accent/[0.08]">
+                      <ImageIcon className="mb-3 text-brand-accent" size={24} />
+                      <span className="text-xs font-black uppercase tracking-widest text-white/60">
+                        {isUploadingPersonalizationArts ? 'Enviando artes...' : 'Selecionar artes pre-estabelecidas'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        disabled={isUploadingPersonalizationArts}
+                        onChange={handlePersonalizationArtUpload}
+                        className="sr-only"
+                      />
+                    </label>
+
+                    {personalizationArtImages.length > 0 && (
+                      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                        {personalizationArtImages.map((image, index) => (
+                          <div key={image.url} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
+                            <div className="aspect-square bg-black/20">
+                              <img src={image.url} alt={image.originalName} className="h-full w-full object-cover" />
+                            </div>
+                            <div className="space-y-3 p-4">
+                              <div className="truncate text-[10px] font-black uppercase tracking-widest text-white/50">
+                                Arte {index + 1}: {image.originalName}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removePersonalizationArt(image.url)}
+                                className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 text-[10px] font-black uppercase text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
+                              >
+                                <Trash2 size={14} />
+                                Remover
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-4 lg:col-span-12">
+              <div className="flex flex-col gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                <div>
+                  <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Imagens do produto</div>
+                  <div className="mt-1 text-xs font-medium text-white/35">Envie uma ou mais imagens e selecione qual sera a principal.</div>
+                </div>
+                <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-brand-accent/30 bg-brand-accent/[0.04] px-4 py-6 text-center transition hover:border-brand-accent/70 hover:bg-brand-accent/[0.08]">
+                  <Upload className="mb-3 text-brand-accent" size={24} />
+                  <span className="text-xs font-black uppercase tracking-widest text-white/60">
+                    {isUploadingImages ? 'Enviando imagens...' : 'Selecionar imagens'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={isUploadingImages}
+                    onChange={handleImageUpload}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {uploadedImages.length > 0 && (
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {uploadedImages.map((image) => (
+                    <div key={image.url} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
+                      <div className="aspect-square bg-black/20">
+                        <img src={image.url} alt={image.originalName} className="h-full w-full object-cover" />
+                      </div>
+                      <div className="space-y-3 p-4">
+                        <label className="flex items-center gap-3 text-[10px] font-black uppercase tracking-widest text-white/50">
+                          <input
+                            type="radio"
+                            name="main-product-image"
+                            checked={mainImageUrl === image.url}
+                            onChange={() => setMainImageUrl(image.url)}
+                            className="h-4 w-4 accent-brand-accent"
+                          />
+                          Imagem principal
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeUploadedImage(image.url)}
+                          className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 text-[10px] font-black uppercase text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
+                        >
+                          <Trash2 size={14} />
+                          Remover
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <label className="space-y-2 lg:col-span-6">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao curta</span>
+              <textarea
+                value={form.shortDescription}
+                onChange={(event) => updateField('shortDescription', event.target.value)}
+                className="min-h-24 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-6">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao longa</span>
+              <textarea
+                value={form.longDescription}
+                onChange={(event) => updateField('longDescription', event.target.value)}
+                className="min-h-24 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-4">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Meta title</span>
+              <input
+                value={form.metaTitle}
+                onChange={(event) => updateField('metaTitle', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-5">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Meta description</span>
+              <input
+                value={form.metaDescription}
+                onChange={(event) => updateField('metaDescription', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Tags</span>
+              <input
+                value={form.tags}
+                onChange={(event) => updateField('tags', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                placeholder="tag1, tag2"
+              />
+            </label>
+
+            <div className="flex flex-col justify-end gap-3 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
+              {message && <div className="text-xs font-bold uppercase leading-relaxed text-white/40">{message}</div>}
+              <div className="flex flex-col gap-3 sm:flex-row">
+                {editingProduct && (
+                  <AdminButton type="button" variant="outline" onClick={resetProductForm} className="h-12">
+                    <X size={16} />
+                    Cancelar edicao
+                  </AdminButton>
+                )}
+                <AdminButton type="submit" disabled={isSaving} className="h-12 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Save size={16} />
+                  {isSaving ? 'Salvando' : editingProduct ? 'Atualizar' : 'Salvar'}
+                </AdminButton>
+              </div>
+            </div>
+          </form>
+        </section>
+        )}
+
+        {mode === 'list' && (
+        <>
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                <PackageSearch size={16} /> Catalogo
+              </div>
+              <h1 className="text-3xl font-black uppercase tracking-tight">Lista de Produtos</h1>
+              <div className="mt-2 text-[10px] font-black uppercase tracking-widest text-white/40">
+                {visibleListProducts.length} de {products.length} produto{products.length === 1 ? '' : 's'}
+              </div>
+            </div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                <input
+                  value={listQuery}
+                  onChange={(event) => setListQuery(event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent sm:w-72"
+                  placeholder="Buscar por nome, SKU ou categoria"
+                />
+              </div>
+              <AdminButton
+                type="button"
+                className="h-12"
+                onClick={() => {
+                  resetProductForm();
+                  onGoToRegister?.();
+                }}
+              >
+                <Plus size={16} />
+                Cadastrar produto
+              </AdminButton>
+            </div>
+          </div>
+          {message && <div className="mt-4 text-xs font-bold uppercase leading-relaxed text-white/40">{message}</div>}
+        </section>
+
+        <section className="grid gap-4">
+          {visibleListProducts.length === 0 && (
+            <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-8 text-center text-xs font-black uppercase tracking-widest text-white/35">
+              {products.length === 0 ? 'Nenhum produto cadastrado ainda.' : 'Nenhum produto encontrado para esta busca.'}
+            </div>
+          )}
+          {visibleListProducts.map((product) => (
+            <div key={product.id} className="grid gap-4 rounded-2xl border border-white/5 bg-white/[0.03] p-5 md:grid-cols-[1fr_auto] md:items-center">
+              <div>
+                <div className="text-sm font-black uppercase">{product.name}</div>
+                <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-black uppercase tracking-widest text-white/40">
+                  <span>{product.unit}</span>
+                  <span>NCM {product.ncm || 'pendente'}</span>
+                  <span>{product.weight || product.grossWeight || 0} kg</span>
+                  <span>Origem {product.origin}</span>
+                  <span>{product.status}</span>
+                  <span>{product.ibptFetchedAt ? `IBPT ${product.ibptVersion || 'atualizado'}` : 'IBPT pendente'}</span>
+                </div>
+              </div>
+              <div className="space-y-3 text-left md:text-right">
+                <div className="text-sm font-black text-brand-accent">{currency.format(product.promotionalPrice || product.salePrice || product.price)}</div>
+                <div className="mt-1 text-[10px] font-bold uppercase text-white/30">{product.stockQuantity ?? product.stock} em estoque</div>
+                <div className="flex flex-wrap gap-2 md:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => editProduct(product)}
+                    className="flex h-9 items-center justify-center gap-2 rounded-xl border border-brand-accent/25 bg-brand-accent/10 px-3 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent/60 hover:bg-brand-accent/20"
+                  >
+                    <Pencil size={14} />
+                    Editar
+                  </button>
+                  {canDeleteProducts && (
+                    <button
+                      type="button"
+                      onClick={() => setProductPendingDelete(product)}
+                      className="flex h-9 items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-3 text-[10px] font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
+                    >
+                      <Trash2 size={14} />
+                      Excluir
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </section>
+        </>
+        )}
+      </motion.div>
+    </AnimatePresence>
+
+    <AnimatePresence>
+      {productPendingDelete && (
+        <motion.div
+          className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+        >
+          <motion.section
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            className="glass w-full max-w-md rounded-[2rem] border border-red-400/20 p-6"
+          >
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/15 text-red-200">
+              <Trash2 size={22} />
+            </div>
+            <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-red-200/70">Confirmar exclusao</div>
+            <h3 className="text-2xl font-black uppercase tracking-tight">Excluir produto?</h3>
+            <p className="mt-4 text-sm font-medium leading-relaxed text-white/45">
+              O produto <span className="font-black text-white">{productPendingDelete.name}</span> sera removido do catalogo.
+              Essa acao nao pode ser desfeita.
+            </p>
+
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setProductPendingDelete(null)}
+                disabled={isDeletingProduct}
+                className="flex h-12 items-center justify-center rounded-xl border border-white/10 px-4 text-xs font-black uppercase tracking-widest text-white/50 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={deleteProduct}
+                disabled={isDeletingProduct}
+                className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-4 text-xs font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/60 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 size={16} />
+                {isDeletingProduct ? 'Excluindo' : 'Excluir'}
+              </button>
+            </div>
+          </motion.section>
+        </motion.div>
+      )}
+    </AnimatePresence>
+
+    <AnimatePresence>
+      {stockStatusWarning && (
+        <motion.div
+          className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+        >
+          <motion.section
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            className="glass w-full max-w-md rounded-[2rem] border border-brand-accent/20 p-6"
+          >
+            <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-accent/15 text-brand-accent">
+              <Package size={22} />
+            </div>
+            <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent/70">Estoque necessario</div>
+            <h3 className="text-2xl font-black uppercase tracking-tight">Produto sem estoque</h3>
+            <p className="mt-4 text-sm font-medium leading-relaxed text-white/45">
+              Para ativar este produto, informe pelo menos 1 unidade em estoque. Enquanto o estoque estiver zerado,
+              ele permanecera inativo.
+            </p>
+
+            <div className="mt-6">
+              <button
+                type="button"
+                onClick={() => setStockStatusWarning(false)}
+                className="flex h-12 w-full items-center justify-center rounded-xl bg-brand-accent px-4 text-xs font-black uppercase tracking-widest text-brand-bg transition hover:bg-brand-accent/90"
+              >
+                Entendi
+              </button>
+            </div>
+          </motion.section>
+        </motion.div>
+      )}
+    </AnimatePresence>
+    </>
+  );
+}
+
+function UserManagement({
+  users,
+  onUserUpdated,
+  onUserDeleted,
+}: {
+  users: AdminUser[];
+  onUserUpdated: (user: AdminUser) => void;
+  onUserDeleted: (userId: string) => void;
+}) {
+  const [form, setForm] = useState<UserFormState>(initialUserForm);
+  const [inviteLink, setInviteLink] = useState('');
+  const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
+  const [editingRole, setEditingRole] = useState<AdminUser['role']>('seller');
+  const [userPendingDelete, setUserPendingDelete] = useState<AdminUser | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [copyToast, setCopyToast] = useState('');
+
+  useEffect(() => {
+    if (!copyToast) return;
+    const timeout = window.setTimeout(() => setCopyToast(''), 2800);
+    return () => window.clearTimeout(timeout);
+  }, [copyToast]);
+
+  const updateField = <K extends keyof UserFormState>(field: K, value: UserFormState[K]) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const openUserEditor = (user: AdminUser) => {
+    setEditingUser(user);
+    setEditingRole(user.role);
+  };
+
+  const closeUserEditor = () => {
+    setEditingUser(null);
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const data = await createInvite(form);
+
+      setForm(initialUserForm);
+      setInviteLink(data.inviteLink || '');
+      setMessage(data.message || 'Convite criado com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel cadastrar o usuario.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleUserUpdate = async () => {
+    if (!editingUser) return;
+    setIsEditing(true);
+    setMessage('');
+
+    try {
+      const data = await updateUserRole(editingUser.id, editingRole);
+      onUserUpdated(data.user || { ...editingUser, role: editingRole });
+      closeUserEditor();
+      setMessage(data.message || 'Cargo atualizado com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Erro ao atualizar cargo.');
+    } finally {
+      setIsEditing(false);
+    }
+  };
+
+  const handleUserDelete = async () => {
+    if (!userPendingDelete) return;
+
+    setIsDeleting(true);
+    setMessage('');
+
+    try {
+      const data = await deleteUser(userPendingDelete.id);
+      onUserDeleted(userPendingDelete.id);
+      if (editingUser?.id === userPendingDelete.id) {
+        closeUserEditor();
+      }
+      setUserPendingDelete(null);
+      setMessage(data.message || 'Usuario excluido com sucesso.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Erro ao excluir usuario.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleCopyInviteLink = async () => {
+    if (!inviteLink) return;
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteLink);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = inviteLink;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+
+      setCopyToast('Link de convite copiado.');
+    } catch {
+      setCopyToast('Nao foi possivel copiar o link.');
+    }
+  };
+
+  return (
+    <>
+      <motion.div
+        key="users"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="grid gap-8 xl:grid-cols-[0.95fr_1.35fr]"
+      >
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="mb-8">
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <UserPlus size={16} /> Novo acesso
+            </div>
+            <h1 className="text-3xl font-black uppercase tracking-tight">Gerar convite</h1>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nivel de acesso</span>
+              <select
+                value={form.role}
+                onChange={(event) => updateField('role', event.target.value as AdminUser['role'])}
+                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+              >
+                {Object.entries(roleLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-4 text-xs font-medium leading-relaxed text-white/45">
+              O administrador gera um link seguro. A pessoa convidada preenche nome, email e senha em um formulario padrao do sistema.
+            </div>
+
+            <AdminButton type="submit" disabled={isSaving} className="h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
+              <Save size={16} />
+              {isSaving ? 'Gerando' : 'Gerar link de convite'}
+            </AdminButton>
+
+            {message && <div className="text-xs font-bold uppercase leading-relaxed text-white/40">{message}</div>}
+            {inviteLink && (
+              <div className="space-y-3 rounded-2xl border border-brand-accent/20 bg-brand-accent/[0.06] p-4">
+                <div className="break-all text-xs font-bold leading-relaxed text-brand-accent">{inviteLink}</div>
+                <button
+                  type="button"
+                  onClick={handleCopyInviteLink}
+                  className="h-10 w-full rounded-xl border border-brand-accent/30 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/10"
+                >
+                  Copiar link
+                </button>
+              </div>
+            )}
+          </form>
+        </section>
+
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                <ShieldCheck size={16} /> Gestao de acesso
+              </div>
+              <h2 className="text-3xl font-black uppercase tracking-tight">Usuarios criados</h2>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3 text-center">
+              <div className="text-lg font-black">{users.length}</div>
+              <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Total</div>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
+            <div className="hidden grid-cols-[1fr_180px_48px] gap-4 border-b border-white/5 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-white/30 md:grid">
+              <div>Nome</div>
+              <div>Cargo</div>
+              <div className="text-right">Editar</div>
+            </div>
+
+            {users.length === 0 ? (
+              <div className="p-6 text-xs font-bold uppercase text-white/25">Nenhum usuario criado ainda</div>
+            ) : (
+              <div className="divide-y divide-white/5">
+                {users.map((user) => (
+                  <div key={user.id} className="grid gap-4 px-5 py-4 md:grid-cols-[1fr_180px_48px] md:items-center">
+                    <div>
+                      <div className="text-sm font-black uppercase">{user.name}</div>
+                      <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/25 md:hidden">{roleLabels[user.role]}</div>
+                    </div>
+                    <div className="hidden md:block">
+                      <span className="rounded-full border border-white/10 px-3 py-1 text-[10px] font-black uppercase text-white/45">
+                        {roleLabels[user.role]}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openUserEditor(user)}
+                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-accent/20 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10 md:justify-self-end"
+                      aria-label={`Editar ${user.name}`}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </motion.div>
+
+      <AnimatePresence>
+        {editingUser && (
+          <motion.div
+            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 px-4 py-8 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.section
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              className="glass w-full max-w-lg overflow-hidden rounded-[2rem]"
+            >
+              <div className="flex items-start justify-between border-b border-white/5 p-6">
+                <div>
+                  <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                    <Pencil size={15} /> Editar usuario
+                  </div>
+                  <h3 className="text-2xl font-black uppercase tracking-tight">{editingUser.name}</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeUserEditor}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/40 transition hover:border-white/25 hover:text-white"
+                  aria-label="Fechar edicao"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="space-y-6 p-6">
+                <label className="block space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Cargo</span>
+                  <select
+                    value={editingRole}
+                    onChange={(event) => setEditingRole(event.target.value as AdminUser['role'])}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                  >
+                    {Object.entries(roleLabels).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <AdminButton type="button" onClick={handleUserUpdate} disabled={isEditing} className="h-12 disabled:cursor-not-allowed disabled:opacity-50">
+                    <Save size={16} />
+                    {isEditing ? 'Salvando' : 'Salvar cargo'}
+                  </AdminButton>
+                  <button
+                    type="button"
+                    onClick={() => setUserPendingDelete(editingUser)}
+                    disabled={isEditing}
+                    className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-4 text-xs font-black uppercase text-red-200 transition hover:border-red-400/60 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Trash2 size={16} />
+                    Excluir usuario
+                  </button>
+                </div>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {userPendingDelete && (
+          <motion.div
+            className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.section
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              className="glass w-full max-w-md rounded-[2rem] border border-red-400/20 p-6"
+            >
+              <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/15 text-red-200">
+                <Trash2 size={22} />
+              </div>
+              <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-red-200/70">Confirmar exclusao</div>
+              <h3 className="text-2xl font-black uppercase tracking-tight">Excluir funcionario?</h3>
+              <p className="mt-4 text-sm font-medium leading-relaxed text-white/45">
+                O acesso de <span className="font-black text-white">{userPendingDelete.name}</span> sera removido do sistema.
+              </p>
+
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setUserPendingDelete(null)}
+                  disabled={isDeleting}
+                  className="flex h-12 items-center justify-center rounded-xl border border-white/10 px-4 text-xs font-black uppercase tracking-widest text-white/50 transition hover:border-white/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUserDelete}
+                  disabled={isDeleting}
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-4 text-xs font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/60 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 size={16} />
+                  {isDeleting ? 'Excluindo' : 'Excluir'}
+                </button>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {copyToast && (
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            className="fixed bottom-6 right-6 z-[260] flex max-w-sm items-start gap-3 rounded-2xl border border-brand-accent/25 bg-brand-accent/15 p-4 pr-5 text-brand-accent shadow-[0_20px_70px_rgba(255,194,0,0.2)] backdrop-blur-xl"
+          >
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand-accent text-brand-bg">
+              <CheckCircle2 size={16} />
+            </div>
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent/70">Link copiado</div>
+              <div className="mt-1 text-sm font-bold leading-relaxed">{copyToast}</div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}
+
+function SettingsManagement() {
+  const [activeModule, setActiveModule] = useState<string | null>(null);
+  const [form, setForm] = useState<EmailSettingsFormState>(initialEmailSettingsForm);
+  const [marketingForm, setMarketingForm] = useState<MarketingSettingsFormState>(initialMarketingSettingsForm);
+  const [companyForm, setCompanyForm] = useState<CompanySettingsFormState>(initialCompanySettingsForm);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [feedbackPopup, setFeedbackPopup] = useState<FeedbackPopup | null>(null);
+
+  const modules: {
+    id: string;
+    title: string;
+    description: string;
+    icon: React.ElementType;
+    enabled: boolean;
+  }[] = [
+    {
+      id: 'company',
+      title: 'Empresa',
+      description: 'CNPJ, endereco fiscal e parametros IBPT.',
+      icon: FileText,
+      enabled: true,
+    },
+    {
+      id: 'email',
+      title: 'Servidor de email',
+      description: 'Envio e recebimento via SMTP e IMAP.',
+      icon: Mail,
+      enabled: true,
+    },
+    {
+      id: 'security',
+      title: 'Seguranca',
+      description: 'Politicas de acesso e sessoes.',
+      icon: ShieldCheck,
+      enabled: false,
+    },
+    {
+      id: 'integrations',
+      title: 'Marketing',
+      description: 'Pixel da Meta e rastreamento do site.',
+      icon: Server,
+      enabled: true,
+    },
+    {
+      id: 'notifications',
+      title: 'Notificacoes',
+      description: 'Alertas internos e preferencias.',
+      icon: Bell,
+      enabled: false,
+    },
+  ];
+
+  useEffect(() => {
+    loadEmailConfig()
+      .then((data) => {
+        setForm(mapEmailConfigToForm(data));
+      })
+      .catch((error) => {
+        setMessage(error instanceof Error ? error.message : 'Nao foi possivel carregar as configuracoes.');
+      })
+      .finally(() => setIsLoading(false));
+
+    loadMarketingConfig()
+      .then((data) => {
+        setMarketingForm({
+          facebookPixelId: data.facebookPixelId || '',
+          pixelEnabled: Boolean(data.pixelEnabled),
+        });
+      })
+      .catch(() => undefined);
+
+    loadCompanyConfig()
+      .then((data) => {
+        setCompanyForm({
+          ...initialCompanySettingsForm,
+          ...data,
+          uf: data.uf || initialCompanySettingsForm.uf,
+          ibptApiBaseUrl: data.ibptApiBaseUrl || initialCompanySettingsForm.ibptApiBaseUrl,
+          cosmosApiBaseUrl: data.cosmosApiBaseUrl || initialCompanySettingsForm.cosmosApiBaseUrl,
+        });
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const updateField = <K extends keyof EmailSettingsFormState>(field: K, value: EmailSettingsFormState[K]) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const updateMarketingField = <K extends keyof MarketingSettingsFormState>(field: K, value: MarketingSettingsFormState[K]) => {
+    setMarketingForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const updateCompanyField = <K extends keyof CompanySettingsFormState>(field: K, value: CompanySettingsFormState[K]) => {
+    setCompanyForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const showFeedbackPopup = (type: FeedbackPopup['type'], popupMessage: string) => {
+    setFeedbackPopup({ type, message: popupMessage });
+    window.setTimeout(() => setFeedbackPopup(null), 4000);
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const data = await saveEmailConfig(mapEmailFormToPayload(form));
+      const successMessage = data.message || 'Configuracoes de email salvas com sucesso.';
+      setForm(mapEmailConfigToForm(data.config));
+      setMessage(successMessage);
+      showFeedbackPopup('success', successMessage);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Nao foi possivel salvar as configuracoes.';
+      setMessage(errorMessage);
+      showFeedbackPopup('error', errorMessage);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleMarketingSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const data = await saveMarketingConfig(marketingForm);
+      const config = data.config || data;
+      setMarketingForm({
+        facebookPixelId: config.facebookPixelId || '',
+        pixelEnabled: Boolean(config.pixelEnabled),
+      });
+      const successMessage = data.message || 'Configuracoes de marketing salvas com sucesso.';
+      setMessage(successMessage);
+      showFeedbackPopup('success', successMessage);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Nao foi possivel salvar marketing.';
+      setMessage(errorMessage);
+      showFeedbackPopup('error', errorMessage);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleCompanySubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const data = await saveCompanyConfig(companyForm);
+      setCompanyForm({
+        ...initialCompanySettingsForm,
+        ...(data.config || data),
+      });
+      const successMessage = data.message || 'Informacoes da empresa salvas com sucesso.';
+      setMessage(successMessage);
+      showFeedbackPopup('success', successMessage);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Nao foi possivel salvar empresa.';
+      setMessage(errorMessage);
+      showFeedbackPopup('error', errorMessage);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <AnimatePresence>
+        {feedbackPopup && (
+          <motion.div
+            key={`${feedbackPopup.type}-${feedbackPopup.message}`}
+            initial={{ opacity: 0, y: -18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -18, scale: 0.98 }}
+            className={cn(
+              'fixed right-6 top-6 z-[200] flex w-[min(24rem,calc(100vw-3rem))] items-start gap-3 rounded-2xl border p-4 shadow-2xl backdrop-blur-xl',
+              feedbackPopup.type === 'success'
+                ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-100'
+                : 'border-red-400/35 bg-red-500/15 text-red-100',
+            )}
+          >
+            <div
+              className={cn(
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl',
+                feedbackPopup.type === 'success' ? 'bg-emerald-400/20 text-emerald-200' : 'bg-red-400/20 text-red-200',
+              )}
+            >
+              {feedbackPopup.type === 'success' ? <CheckCircle2 size={18} /> : <X size={18} />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-black uppercase tracking-widest opacity-70">
+                {feedbackPopup.type === 'success' ? 'Confirmado' : 'Erro'}
+              </div>
+              <div className="mt-1 text-sm font-bold leading-relaxed">{feedbackPopup.message}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedbackPopup(null)}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-current/55 transition hover:bg-white/10 hover:text-current"
+              aria-label="Fechar aviso"
+            >
+              <X size={16} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="settings"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -12 }}
+          className="space-y-8"
+        >
+        {!activeModule && (
+          <section className="glass rounded-[2rem] p-6 lg:p-8">
+            <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <Settings size={16} /> Central do sistema
+                </div>
+                <h1 className="text-3xl font-black uppercase tracking-tight">Configuracoes</h1>
+              </div>
+              <div className="max-w-xl text-sm leading-relaxed text-white/50">
+                Cada modulo concentra uma parte do comportamento interno do sistema, mantendo a configuracao organizada e facil de evoluir.
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {modules.map((module) => (
+                <button
+                  key={module.id}
+                  type="button"
+                  disabled={!module.enabled}
+                  onClick={() => setActiveModule(module.id)}
+                  className={cn(
+                    'group min-h-44 rounded-2xl border p-5 text-left transition-all',
+                    activeModule === module.id
+                      ? 'border-brand-accent/60 bg-brand-accent/[0.08] shadow-[0_0_32px_rgba(255,194,0,0.16)]'
+                      : 'border-white/5 bg-white/[0.03] hover:border-brand-accent/30 hover:bg-white/[0.05]',
+                    !module.enabled && 'cursor-not-allowed opacity-45',
+                  )}
+                >
+                  <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-accent/10 text-brand-accent transition group-hover:bg-brand-accent group-hover:text-brand-bg">
+                    <module.icon size={22} />
+                  </div>
+                  <div className="text-sm font-black uppercase tracking-tight">{module.title}</div>
+                  <div className="mt-2 text-xs font-medium leading-relaxed text-white/40">{module.description}</div>
+                  {!module.enabled && <div className="mt-4 text-[9px] font-black uppercase tracking-widest text-white/25">Em breve</div>}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {activeModule === 'company' && (
+          <section className="glass rounded-[2rem] p-6 lg:p-8">
+            <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule(null)}
+                  className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+                >
+                  <ArrowLeft size={14} />
+                  Voltar aos modulos
+                </button>
+                <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <FileText size={16} /> Dados fiscais
+                </div>
+                <h2 className="text-3xl font-black uppercase tracking-tight">Informacoes da empresa</h2>
+              </div>
+              <div className="max-w-xl text-sm leading-relaxed text-white/50">
+                Estes dados alimentam emissao fiscal, calculo de tributos aproximados e integracoes como De Olho no Imposto.
+              </div>
+            </div>
+
+            <form onSubmit={handleCompanySubmit} className="grid gap-5 lg:grid-cols-12">
+              <label className="space-y-2 lg:col-span-6">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Razao social</span>
+                <input
+                  value={companyForm.legalName}
+                  onChange={(event) => updateCompanyField('legalName', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-6">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome fantasia</span>
+                <input
+                  value={companyForm.tradeName}
+                  onChange={(event) => updateCompanyField('tradeName', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">CNPJ</span>
+                <input
+                  inputMode="numeric"
+                  value={companyForm.cnpj}
+                  onChange={(event) => updateCompanyField('cnpj', event.target.value.replace(/\D/g, '').slice(0, 14))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Inscricao estadual</span>
+                <input
+                  value={companyForm.stateRegistration}
+                  onChange={(event) => updateCompanyField('stateRegistration', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Inscricao municipal</span>
+                <input
+                  value={companyForm.municipalRegistration}
+                  onChange={(event) => updateCompanyField('municipalRegistration', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-4">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Email</span>
+                <input
+                  type="email"
+                  value={companyForm.email}
+                  onChange={(event) => updateCompanyField('email', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Telefone</span>
+                <input
+                  inputMode="numeric"
+                  value={companyForm.phone}
+                  onChange={(event) => updateCompanyField('phone', event.target.value.replace(/\D/g, '').slice(0, 13))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">CEP</span>
+                <input
+                  inputMode="numeric"
+                  value={companyForm.cep}
+                  onChange={(event) => updateCompanyField('cep', event.target.value.replace(/\D/g, '').slice(0, 8))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">UF</span>
+                <input
+                  maxLength={2}
+                  value={companyForm.uf}
+                  onChange={(event) => updateCompanyField('uf', event.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Endereco</span>
+                <input
+                  value={companyForm.address}
+                  onChange={(event) => updateCompanyField('address', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Numero</span>
+                <input
+                  value={companyForm.number}
+                  onChange={(event) => updateCompanyField('number', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-3">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Bairro</span>
+                <input
+                  value={companyForm.district}
+                  onChange={(event) => updateCompanyField('district', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-4">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Cidade</span>
+                <input
+                  value={companyForm.city}
+                  onChange={(event) => updateCompanyField('city', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Complemento</span>
+                <input
+                  value={companyForm.complement}
+                  onChange={(event) => updateCompanyField('complement', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+
+              <div className="lg:col-span-12">
+                <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <Barcode size={15} /> De Olho no Imposto
+                </div>
+                <div className="grid gap-5 lg:grid-cols-12">
+                  <label className="space-y-2 lg:col-span-8">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Token IBPT</span>
+                    <input
+                      value={companyForm.ibptToken}
+                      onChange={(event) => updateCompanyField('ibptToken', event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                    />
+                  </label>
+                  <label className="space-y-2 lg:col-span-4">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">URL da API IBPT</span>
+                    <input
+                      value={companyForm.ibptApiBaseUrl}
+                      onChange={(event) => updateCompanyField('ibptApiBaseUrl', event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="lg:col-span-12">
+                <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <Barcode size={15} /> Bluesoft Cosmos
+                </div>
+                <div className="grid gap-5 lg:grid-cols-12">
+                  <label className="space-y-2 lg:col-span-8">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Token Cosmos</span>
+                    <input
+                      value={companyForm.cosmosToken}
+                      onChange={(event) => updateCompanyField('cosmosToken', event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                    />
+                  </label>
+                  <label className="space-y-2 lg:col-span-4">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">URL da API Cosmos</span>
+                    <input
+                      value={companyForm.cosmosApiBaseUrl}
+                      onChange={(event) => updateCompanyField('cosmosApiBaseUrl', event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 border-t border-white/5 pt-6 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
+                <div className="text-xs font-bold uppercase leading-relaxed text-white/35">
+                  {message || 'CNPJ, UF, IBPT e Cosmos sao usados para atualizar tributos e CEST dos produtos automaticamente.'}
+                </div>
+                <AdminButton type="submit" disabled={isSaving} className="h-12 min-w-44 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Save size={16} />
+                  {isSaving ? 'Salvando' : 'Salvar empresa'}
+                </AdminButton>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {activeModule === 'email' && (
+          <section className="glass rounded-[2rem] p-6 lg:p-8">
+            <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule(null)}
+                  className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+                >
+                  <ArrowLeft size={14} />
+                  Voltar aos modulos
+                </button>
+                <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <Mail size={16} /> Email do sistema
+                </div>
+                <h2 className="text-3xl font-black uppercase tracking-tight">Servidor de email</h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-center">
+                <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
+                  <Send className="mx-auto mb-2 text-brand-accent" size={18} />
+                  <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Envio SMTP</div>
+                </div>
+                <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
+                  <Inbox className="mx-auto mb-2 text-brand-accent" size={18} />
+                  <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Entrada IMAP</div>
+                </div>
+              </div>
+            </div>
+
+            {isLoading ? (
+              <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-6 text-xs font-black uppercase tracking-widest text-white/35">
+                Carregando configuracoes...
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-12">
+                <label className="space-y-2 lg:col-span-6">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do remetente</span>
+                  <input
+                    value={form.fromName}
+                    onChange={(event) => updateField('fromName', event.target.value)}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    placeholder="JD Personalizacoes"
+                  />
+                </label>
+
+                <label className="space-y-2 lg:col-span-6">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Email principal</span>
+                  <input
+                    type="email"
+                    value={form.fromEmail}
+                    onChange={(event) => updateField('fromEmail', event.target.value)}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    placeholder="sistema@empresa.com"
+                  />
+                </label>
+
+                <div className="lg:col-span-12">
+                  <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                    <Send size={15} /> Dados de envio
+                  </div>
+                  <div className="grid gap-5 lg:grid-cols-12">
+                    <label className="space-y-2 lg:col-span-5">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Servidor SMTP</span>
+                      <input
+                        value={form.smtpHost}
+                        onChange={(event) => updateField('smtpHost', event.target.value)}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="smtp.seudominio.com"
+                      />
+                    </label>
+                    <label className="space-y-2 lg:col-span-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Porta</span>
+                      <input
+                        inputMode="numeric"
+                        value={form.smtpPort}
+                        onChange={(event) => updateField('smtpPort', event.target.value.replace(/\D/g, ''))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                      />
+                    </label>
+                    <label className="space-y-2 lg:col-span-5">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario SMTP</span>
+                      <input
+                        value={form.smtpUser}
+                        onChange={(event) => updateField('smtpUser', event.target.value)}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="usuario"
+                      />
+                    </label>
+                    <label className="space-y-2 lg:col-span-6">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha SMTP</span>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                        <input
+                          type="password"
+                          value={form.smtpPassword}
+                          onChange={(event) => updateField('smtpPassword', event.target.value)}
+                          className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                          placeholder="Senha ou app password"
+                        />
+                      </div>
+                    </label>
+                    <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
+                      <input
+                        type="checkbox"
+                        checked={form.smtpSecure}
+                        onChange={(event) => updateField('smtpSecure', event.target.checked)}
+                        className="h-4 w-4 accent-brand-accent"
+                      />
+                      <span className="text-xs font-black uppercase tracking-widest text-white/45">Usar conexao segura no SMTP</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-12">
+                  <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                    <Inbox size={15} /> Dados de recebimento
+                  </div>
+                  <div className="grid gap-5 lg:grid-cols-12">
+                    <label className="space-y-2 lg:col-span-5">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Servidor IMAP</span>
+                      <input
+                        value={form.imapHost}
+                        onChange={(event) => updateField('imapHost', event.target.value)}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="imap.seudominio.com"
+                      />
+                    </label>
+                    <label className="space-y-2 lg:col-span-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Porta</span>
+                      <input
+                        inputMode="numeric"
+                        value={form.imapPort}
+                        onChange={(event) => updateField('imapPort', event.target.value.replace(/\D/g, ''))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                      />
+                    </label>
+                    <label className="space-y-2 lg:col-span-5">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario IMAP</span>
+                      <input
+                        value={form.imapUser}
+                        onChange={(event) => updateField('imapUser', event.target.value)}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="usuario"
+                      />
+                    </label>
+                    <label className="space-y-2 lg:col-span-6">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha IMAP</span>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                        <input
+                          type="password"
+                          value={form.imapPassword}
+                          onChange={(event) => updateField('imapPassword', event.target.value)}
+                          className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                          placeholder="Senha ou app password"
+                        />
+                      </div>
+                    </label>
+                    <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
+                      <input
+                        type="checkbox"
+                        checked={form.imapSecure}
+                        onChange={(event) => updateField('imapSecure', event.target.checked)}
+                        className="h-4 w-4 accent-brand-accent"
+                      />
+                      <span className="text-xs font-black uppercase tracking-widest text-white/45">Usar conexao segura no IMAP</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 border-t border-white/5 pt-6 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
+                  {message ? (
+                    <div className="text-xs font-bold uppercase leading-relaxed text-white/45">{message}</div>
+                  ) : (
+                    <div className="text-xs font-bold uppercase leading-relaxed text-white/30">Preencha os dados usados pelo sistema para enviar e receber emails.</div>
+                  )}
+                  <AdminButton type="submit" disabled={isSaving} className="h-12 min-w-44 disabled:cursor-not-allowed disabled:opacity-50">
+                    <Save size={16} />
+                    {isSaving ? 'Salvando' : 'Salvar email'}
+                  </AdminButton>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+
+        {activeModule === 'integrations' && (
+          <section className="glass rounded-[2rem] p-6 lg:p-8">
+            <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setActiveModule(null)}
+                  className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+                >
+                  <ArrowLeft size={14} />
+                  Voltar aos modulos
+                </button>
+                <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <Server size={16} /> Marketing
+                </div>
+                <h2 className="text-3xl font-black uppercase tracking-tight">Pixel da Meta</h2>
+              </div>
+              <div className="max-w-xl text-sm leading-relaxed text-white/50">
+                O Pixel informado aqui e carregado automaticamente em todas as paginas do site publico.
+              </div>
+            </div>
+
+            <form onSubmit={handleMarketingSubmit} className="grid gap-6 lg:grid-cols-12">
+              <label className="space-y-2 lg:col-span-6">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Facebook Pixel ID</span>
+                <input
+                  inputMode="numeric"
+                  value={marketingForm.facebookPixelId}
+                  onChange={(event) => updateMarketingField('facebookPixelId', event.target.value.replace(/\D/g, ''))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="123456789012345"
+                />
+              </label>
+
+              <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
+                <input
+                  type="checkbox"
+                  checked={marketingForm.pixelEnabled}
+                  onChange={(event) => updateMarketingField('pixelEnabled', event.target.checked)}
+                  className="h-4 w-4 accent-brand-accent"
+                />
+                <span className="text-xs font-black uppercase tracking-widest text-white/45">Ativar pixel no site</span>
+              </label>
+
+              <div className="flex flex-col gap-3 border-t border-white/5 pt-6 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
+                <div className="text-xs font-bold uppercase leading-relaxed text-white/35">
+                  {message || 'Use apenas o ID numerico do Pixel. O script e gerado pelo site automaticamente.'}
+                </div>
+                <AdminButton type="submit" disabled={isSaving} className="h-12 min-w-44 disabled:cursor-not-allowed disabled:opacity-50">
+                  <Save size={16} />
+                  {isSaving ? 'Salvando' : 'Salvar marketing'}
+                </AdminButton>
+              </div>
+            </form>
+          </section>
+        )}
+        </motion.div>
+      </AnimatePresence>
+    </>
+  );
+}
+
+type LoginResponse = {
+  message?: string;
+  token?: string;
+  user?: AdminUser;
+};
+
+function InviteAcceptPage() {
+  const inviteToken = new URLSearchParams(window.location.search).get('token') || '';
+  const [form, setForm] = useState<InviteAcceptFormState>(initialInviteAcceptForm);
+  const [inviteDetails, setInviteDetails] = useState<InviteDetailsResponse | null>(null);
+  const [isLoadingInvite, setIsLoadingInvite] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [message, setMessage] = useState('');
+  const [isSuccess, setIsSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!inviteToken) {
+      setMessage('Link de convite invalido.');
+      setIsLoadingInvite(false);
+      return;
+    }
+
+    fetch(`/auth/invite/${inviteToken}`)
+      .then(async (response) => {
+        const data = (await response.json().catch(() => ({}))) as InviteDetailsResponse;
+        if (!response.ok) throw new Error(data.message || 'Convite invalido.');
+        setInviteDetails(data);
+      })
+      .catch((error) => {
+        setMessage(error instanceof Error ? error.message : 'Convite invalido.');
+      })
+      .finally(() => setIsLoadingInvite(false));
+  }, [inviteToken]);
+
+  const updateField = <K extends keyof InviteAcceptFormState>(field: K, value: InviteAcceptFormState[K]) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const showInviteMessage = (text: string, success = false) => {
+    setMessage(text);
+    setIsSuccess(success);
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setMessage('');
+    setIsSuccess(false);
+
+    if (!inviteToken || !inviteDetails?.role) {
+      showInviteMessage('Link de convite invalido ou expirado.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (!form.name.trim() || !form.email.trim() || !form.password.trim()) {
+      showInviteMessage('Preencha nome, email e senha para concluir o cadastro.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (form.password.length < 8) {
+      showInviteMessage('A senha deve ter pelo menos 8 caracteres.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (form.password !== form.confirmPassword) {
+      showInviteMessage('As senhas informadas nao conferem.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    try {
+      const response = await fetch(`/auth/invite/${inviteToken}/accept`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          email: form.email.trim(),
+          password: form.password,
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as InviteAcceptResponse;
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel concluir o cadastro.');
+      }
+
+      setForm(initialInviteAcceptForm);
+      showInviteMessage(data.message || 'Cadastro concluido com sucesso.', true);
+      window.setTimeout(() => {
+        window.location.href = '/';
+      }, 1800);
+    } catch (error) {
+      showInviteMessage(error instanceof Error ? error.message : 'Nao foi possivel concluir o cadastro.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#050505] px-6 py-10 font-sans text-white">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,194,0,0.12),transparent_30%),radial-gradient(circle_at_80%_10%,rgba(0,255,204,0.08),transparent_24%),linear-gradient(135deg,rgba(0,21,41,0.96),rgba(0,0,0,0.92))]" />
+      <div className="absolute inset-x-0 bottom-0 h-px bg-brand-accent/30" />
+
+      <motion.section
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="glass relative z-10 grid w-full max-w-5xl overflow-hidden rounded-[3rem] lg:grid-cols-[1fr_440px]"
+      >
+        <div className="relative hidden min-h-[600px] overflow-hidden bg-brand-bg/60 p-10 lg:block">
+          <div className="absolute inset-0 opacity-20">
+            <div className="absolute left-10 top-16 h-40 w-40 rounded-full border border-brand-accent/40" />
+            <div className="absolute bottom-14 right-12 h-56 w-56 rounded-full border border-white/20" />
+            <div className="absolute left-24 top-48 h-1 w-72 rotate-[-18deg] bg-brand-accent/50" />
+          </div>
+          <div className="relative flex h-full flex-col justify-between">
+            <div>
+              <img src={companyLogo} alt="JD Personalizacoes" className="mb-3 h-24 w-auto object-contain" />
+              <div className="text-[10px] font-bold uppercase tracking-widest text-white/25">Admin Panel v2.0</div>
+            </div>
+
+            <div>
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-accent text-brand-bg">
+                <UserPlus size={28} />
+              </div>
+              <h1 className="max-w-md text-5xl font-black uppercase leading-none">Convite de acesso</h1>
+              <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/45">
+                Preencha seus dados para entrar na operacao interna com uma conta segura.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              {[
+                { label: 'Usuario', icon: Users },
+                { label: 'Senha', icon: KeyRound },
+                { label: 'Acesso', icon: ShieldCheck },
+              ].map((item) => (
+                <div key={item.label} className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                  <div className="mb-3 flex h-8 w-8 items-center justify-center rounded-xl bg-brand-accent/10 text-brand-accent">
+                    <item.icon size={16} strokeWidth={2} />
+                  </div>
+                  <div className="text-[9px] font-black uppercase tracking-widest text-white/30">{item.label}</div>
+                  <div className="mt-2 h-1.5 rounded-full bg-brand-accent/70" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-5 p-6 sm:p-10">
+          <div>
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-accent/15 text-brand-accent lg:hidden">
+              <UserPlus size={24} />
+            </div>
+            <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">Convite interno</div>
+            <h2 className="text-3xl font-black uppercase tracking-tight">Criar conta</h2>
+            <p className="mt-3 text-sm leading-relaxed text-white/45">
+              {isLoadingInvite
+                ? 'Validando convite...'
+                : inviteDetails?.role
+                  ? `Acesso como ${roleLabels[inviteDetails.role]}.`
+                  : 'Nao foi possivel validar este convite.'}
+            </p>
+          </div>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome completo</span>
+            <div className="relative">
+              <User className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                required
+                value={form.name}
+                onChange={(event) => updateField('name', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Seu nome"
+              />
+            </div>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Email</span>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                required
+                type="email"
+                value={form.email}
+                onChange={(event) => updateField('email', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="seu@email.com"
+              />
+            </div>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nova senha</span>
+            <div className="relative">
+              <LockKeyhole className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                required
+                type={showPassword ? 'text' : 'password'}
+                value={form.password}
+                onChange={(event) => updateField('password', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-12 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Nova senha"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((current) => !current)}
+                className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-white/35 transition hover:bg-white/5 hover:text-white"
+                aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+              >
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Confirmar senha</span>
+            <div className="relative">
+              <KeyRound className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                required
+                type={showConfirmPassword ? 'text' : 'password'}
+                value={form.confirmPassword}
+                onChange={(event) => updateField('confirmPassword', event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-12 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Repita a senha"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((current) => !current)}
+                className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-white/35 transition hover:bg-white/5 hover:text-white"
+                aria-label={showConfirmPassword ? 'Ocultar confirmacao' : 'Mostrar confirmacao'}
+              >
+                {showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
+          </label>
+
+          <AdminButton type="submit" disabled={isSubmitting || isSuccess || isLoadingInvite || !inviteDetails?.role} className="h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
+            {isSuccess ? <CheckCircle2 size={16} /> : <ShieldCheck size={16} />}
+            {isSubmitting ? 'Criando' : isSuccess ? 'Conta criada' : 'Criar conta'}
+          </AdminButton>
+
+          {isSuccess && (
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = '/';
+              }}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-brand-accent/30 text-xs font-black uppercase text-brand-accent transition hover:border-brand-accent"
+            >
+              <LogIn size={16} />
+              Ir para login
+            </button>
+          )}
+        </form>
+      </motion.section>
+
+      <AnimatePresence>
+        {message && (
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            className={cn(
+              'fixed bottom-6 right-6 z-50 flex max-w-sm items-start gap-3 rounded-2xl p-4 pr-5 shadow-[0_20px_70px_rgba(0,0,0,0.25)] backdrop-blur-xl',
+              isSuccess
+                ? 'border border-green-400/25 bg-green-500/15 text-green-100'
+                : 'border border-red-400/25 bg-red-500/15 text-red-100',
+            )}
+          >
+            <div className={cn('mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white', isSuccess ? 'bg-green-500' : 'bg-red-500')}>
+              {isSuccess ? <CheckCircle2 size={16} /> : <LockKeyhole size={16} />}
+            </div>
+            <div>
+              <div className={cn('text-[10px] font-black uppercase tracking-[0.2em]', isSuccess ? 'text-green-200/70' : 'text-red-200/70')}>
+                {isSuccess ? 'Cadastro concluido' : 'Aviso do convite'}
+              </div>
+              <div className="mt-1 text-sm font-bold leading-relaxed">{message}</div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const showLoginError = (text: string) => {
+    setMessage(text);
+    window.setTimeout(() => {
+      setMessage((current) => (current === text ? '' : current));
+    }, 4500);
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSubmitting(true);
+    setMessage('');
+
+    if (!email.trim() || !password.trim()) {
+      showLoginError('Informe usuario e senha para acessar.');
+      setIsSubmitting(false);
+      return;
+    }
+
+    try {
+      const response = await fetch('/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as LoginResponse;
+
+      if (!response.ok || !data.token) {
+        const isInvalidCredentials = response.status === 400 || response.status === 401;
+        throw new Error(isInvalidCredentials ? 'Usuario ou senha incorretos.' : data.message || 'Nao foi possivel entrar.');
+      }
+
+      onLogin(data.token, data.user);
+    } catch (error) {
+      showLoginError(error instanceof Error ? error.message : 'Nao foi possivel entrar.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#050505] px-6 py-10 font-sans text-white">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,194,0,0.12),transparent_30%),radial-gradient(circle_at_80%_10%,rgba(0,255,204,0.08),transparent_24%),linear-gradient(135deg,rgba(0,21,41,0.96),rgba(0,0,0,0.92))]" />
+      <div className="absolute inset-x-0 bottom-0 h-px bg-brand-accent/30" />
+
+      <motion.section
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="glass relative z-10 grid w-full max-w-5xl overflow-hidden rounded-[3rem] lg:grid-cols-[1fr_440px]"
+      >
+        <div className="relative hidden min-h-[560px] overflow-hidden bg-brand-bg/60 p-10 lg:block">
+          <div className="absolute inset-0 opacity-20">
+            <div className="absolute left-10 top-16 h-40 w-40 rounded-full border border-brand-accent/40" />
+            <div className="absolute bottom-14 right-12 h-56 w-56 rounded-full border border-white/20" />
+            <div className="absolute left-24 top-48 h-1 w-72 rotate-[-18deg] bg-brand-accent/50" />
+          </div>
+          <div className="relative flex h-full flex-col justify-between">
+            <div>
+              <img src={companyLogo} alt="JD Personalizacoes" className="mb-3 h-24 w-auto object-contain" />
+              <div className="text-[10px] font-bold uppercase tracking-widest text-white/25">Admin Panel v2.0</div>
+            </div>
+
+            <div>
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-accent text-brand-bg">
+                <ShieldCheck size={28} />
+              </div>
+              <h1 className="max-w-md text-5xl font-black uppercase leading-none">Acesso administrativo</h1>
+              <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/45">
+                Entre para acompanhar vendas, produtos, pedidos e operacao interna em tempo real.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              {[
+                { label: 'Estoque', icon: Package },
+                { label: 'Pedidos', icon: ShoppingCart },
+                { label: 'Usuarios', icon: Users },
+              ].map((item) => (
+                <div key={item.label} className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                  <div className="mb-3 flex h-8 w-8 items-center justify-center rounded-xl bg-brand-accent/10 text-brand-accent">
+                    <item.icon size={16} strokeWidth={2} />
+                  </div>
+                  <div className="text-[9px] font-black uppercase tracking-widest text-white/30">{item.label}</div>
+                  <div className="mt-2 h-1.5 rounded-full bg-brand-accent/70" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-6 p-6 sm:p-10">
+          <div>
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-accent/15 text-brand-accent lg:hidden">
+              <ShieldCheck size={24} />
+            </div>
+            <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">Login seguro</div>
+            <h2 className="text-3xl font-black uppercase tracking-tight">Entrar no painel</h2>
+          </div>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario ou email</span>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                required
+                type="text"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Nome do usuario"
+              />
+            </div>
+          </label>
+
+          <label className="block space-y-2">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha</span>
+            <div className="relative">
+              <LockKeyhole className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                required
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Sua senha"
+              />
+            </div>
+          </label>
+
+          <AdminButton type="submit" disabled={isSubmitting} className="h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
+            <LogIn size={16} />
+            {isSubmitting ? 'Entrando' : 'Acessar painel'}
+          </AdminButton>
+
+        </form>
+      </motion.section>
+
+      <AnimatePresence>
+        {message && (
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            className="fixed bottom-6 right-6 z-50 flex max-w-sm items-start gap-3 rounded-2xl border border-red-400/25 bg-red-500/15 p-4 pr-5 text-red-100 shadow-[0_20px_70px_rgba(239,68,68,0.25)] backdrop-blur-xl"
+          >
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-500 text-white">
+              <LockKeyhole size={16} />
+            </div>
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-[0.2em] text-red-200/70">Erro no login</div>
+              <div className="mt-1 text-sm font-bold leading-relaxed">{message}</div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export default function App() {
+  const isInviteRoute = window.location.pathname === '/invite';
+  const [authToken, setAuthToken] = useState(() => getAuthToken());
+  const [currentUser, setCurrentUser] = useState<AdminUser | null>(() => getStoredAdminUser());
+  const [isCheckingAuth, setIsCheckingAuth] = useState(() => Boolean(getAuthToken()));
+  const [activeView, setActiveView] = useState('dashboard');
+  const [productEditRequest, setProductEditRequest] = useState<Product | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (isInviteRoute) return;
+
+    if (!authToken) {
+      clearStoredAuthToken();
+      setCurrentUser(null);
+      setIsCheckingAuth(false);
+      return;
+    }
+
+    let isCurrent = true;
+    setIsCheckingAuth(true);
+
+    fetch('/auth/me', {
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error('Token invalido ou expirado.');
+        }
+        const data = (await response.json().catch(() => ({}))) as { user?: AdminUser };
+        if (data.user) {
+          setCurrentUser((current) => ({ ...current, ...data.user }) as AdminUser);
+          window.localStorage.setItem('admin_user', JSON.stringify(data.user));
+        }
+      })
+      .catch(() => {
+        if (!isCurrent) return;
+        clearStoredAuthToken();
+        setAuthToken('');
+        setActiveView('dashboard');
+        setProducts([]);
+        setCategories([]);
+        setOrders([]);
+        setInvoices([]);
+        setUsers([]);
+        setCurrentUser(null);
+      })
+      .finally(() => {
+        if (isCurrent) {
+          setIsCheckingAuth(false);
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [authToken, isInviteRoute]);
+
+  useEffect(() => {
+    if (!authToken || isCheckingAuth) return;
+
+    const requestOptions = {
+      headers: {
+        Authorization: `Bearer ${authToken}`,
+      },
+    };
+
+    const usersRequest = currentUser?.role === 'admin' ? listUsers() : Promise.resolve<AdminUser[]>([]);
+
+    Promise.all([
+      fetch('/api/products', requestOptions),
+      fetch('/api/categories', requestOptions),
+      fetch('/api/orders', requestOptions),
+      fetch('/api/invoices', requestOptions),
+      usersRequest,
+    ])
+      .then(async ([productsResponse, categoriesResponse, ordersResponse, invoicesResponse, listedUsers]) => {
+        setProducts(await productsResponse.json());
+        setCategories(await categoriesResponse.json());
+        setOrders(await ordersResponse.json());
+        setInvoices(await invoicesResponse.json());
+        setUsers(listedUsers);
+      })
+      .catch((error) => {
+        console.error('Nao foi possivel carregar a dashboard.', error);
+      });
+  }, [authToken, currentUser?.role, isCheckingAuth]);
+
+  useEffect(() => {
+    if (!currentUser || canAccessView(currentUser.role, activeView)) return;
+    setActiveView(defaultViewByRole[currentUser.role]);
+  }, [activeView, currentUser]);
+
+  const handleLogin = (token: string, user?: AdminUser) => {
+    window.localStorage.setItem('token', token);
+    window.localStorage.setItem('admin_auth_token', token);
+    if (user) {
+      window.localStorage.setItem('admin_user', JSON.stringify(user));
+      setCurrentUser(user);
+      setActiveView(defaultViewByRole[user.role]);
+    }
+    setAuthToken(token);
+  };
+
+  const handleLogout = () => {
+    clearStoredAuthToken();
+    setAuthToken('');
+    setActiveView('dashboard');
+    setProducts([]);
+    setCategories([]);
+    setOrders([]);
+    setInvoices([]);
+    setUsers([]);
+    setCurrentUser(null);
+  };
+
+  const totalRevenue = orders.reduce((sum, order) => sum + order.total, 0);
+  const pendingOrders = orders.filter((order) => order.status === 'pending').length;
+  const lowStock = products.filter((product) => product.stock <= 15).length;
+
+  const revenueChartData = useMemo(() => {
+    const totals = new Map<string, number>();
+
+    orders.forEach((order) => {
+      const date = new Date(order.createdAt);
+      const key = Number.isNaN(date.getTime())
+        ? 'Sem data'
+        : new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(date);
+
+      totals.set(key, (totals.get(key) || 0) + order.total);
+    });
+
+    return Array.from(totals, ([name, value]) => ({ name, value }));
+  }, [orders]);
+
+  const pieData = useMemo(() => {
+    const totals = products.reduce<Record<string, number>>((acc, product) => {
+      acc[product.category] = (acc[product.category] || 0) + product.stock;
+      return acc;
+    }, {});
+
+    return Object.entries(totals).map(([name, value]) => ({ name, value }));
+  }, [products]);
+
+  const visibleProducts = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    if (!normalizedQuery) return products.slice(0, 6);
+
+    return products
+      .filter((product) =>
+        [product.name, product.category, product.description].some((field) => field.toLowerCase().includes(normalizedQuery)),
+      )
+      .slice(0, 6);
+  }, [products, query]);
+  const visibleActiveView = currentUser && !canAccessView(currentUser.role, activeView) ? defaultViewByRole[currentUser.role] : activeView;
+  const handleCategorySaved = (category: Category, mode: 'create' | 'edit') => {
+    setCategories((current) => {
+      const next =
+        mode === 'create'
+          ? [...current, category]
+          : current.map((item) => (item.id === category.id ? { ...item, ...category } : item));
+
+      return next.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    });
+  };
+
+  const handleProductSaved = (product: Product, mode: 'create' | 'edit') => {
+    setProducts((current) => {
+      const nextProducts = mode === 'create' ? [product, ...current] : current.map((item) => (item.id === product.id ? product : item));
+      const counts = new Map<string, number>();
+
+      nextProducts.forEach((item) => {
+        if (item.categoryName) counts.set(item.categoryName, (counts.get(item.categoryName) || 0) + 1);
+      });
+
+      setCategories((currentCategories) => currentCategories.map((category) => ({ ...category, productCount: counts.get(category.name) || 0 })));
+      return nextProducts;
+    });
+  };
+
+  if (isInviteRoute) {
+    return <InviteAcceptPage />;
+  }
+
+  if (!authToken) {
+    return <LoginPage onLogin={handleLogin} />;
+  }
+
+  if (isCheckingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#050505] font-sans text-white">
+        <div className="text-xs font-black uppercase tracking-[0.2em] text-brand-accent">Validando acesso...</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen bg-[#050505] font-sans text-white">
+      <AdminSidebar activeView={visibleActiveView} setView={setActiveView} onLogout={handleLogout} currentUser={currentUser} />
+
+      <main className="flex-1 lg:ml-72">
+        <header className="sticky top-0 z-50 flex min-h-20 flex-col gap-4 border-b border-white/5 bg-black/50 px-6 py-4 backdrop-blur-md lg:flex-row lg:items-center lg:justify-between lg:px-12">
+          <div className="flex items-center gap-4 text-white/40">
+            <LayoutDashboard size={18} />
+            <ChevronRight size={14} />
+            <span className="text-sm font-bold uppercase tracking-widest text-white">{visibleActiveView}</span>
+          </div>
+
+          <div className="flex flex-col gap-4 md:flex-row md:items-center">
+            <label className="relative block w-full md:w-80">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Buscar produto"
+                className="h-10 w-full rounded-full border border-white/10 bg-white/5 pl-10 pr-4 text-xs font-bold uppercase text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+              />
+            </label>
+
+            <div className="flex gap-2">
+              <button className="glass rounded-full p-2 text-white/40 transition hover:text-white">
+                <Bell size={18} />
+              </button>
+              <button className="glass rounded-full p-2 text-white/40 transition hover:text-white">
+                <Sun size={18} />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-7xl space-y-12 p-6 lg:p-12">
+          {visibleActiveView === 'dashboard' ? (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key="dashboard"
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                className="space-y-12"
+              >
+                <div className="glass relative overflow-hidden rounded-[3rem] border-brand-accent/20 bg-brand-accent/[0.03] p-8 lg:p-10">
+                  <div className="absolute right-12 top-1/2 hidden -translate-y-1/2 opacity-10 lg:block">
+                    <Star size={200} />
+                  </div>
+                  <div className="relative z-10">
+                    <h1 className="mb-4 text-4xl font-black uppercase">Ola, Administrador</h1>
+                    <p className="mb-8 max-w-lg text-base normal-case leading-relaxed text-white/50">
+                      Monitore vendas, acompanhe pedidos e veja os principais sinais da operacao em tempo real.
+                    </p>
+                    <div className="flex flex-wrap gap-4">
+                      <AdminButton className="h-12 px-8">Assistente IA</AdminButton>
+                      <AdminButton variant="outline" className="h-12 px-8" onClick={() => setActiveView('products')}>
+                        Cadastrar Produtos
+                      </AdminButton>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
+                  <StatCard title="Pedidos" value={String(orders.length)} change="2.29" trend="up" icon={ShoppingCart} />
+                  <StatCard title="Receita Total" value={currency.format(totalRevenue)} change="2.19" trend="up" icon={CreditCard} />
+                  <StatCard title="Alertas de Estoque" value={String(lowStock)} change="3.19" trend={lowStock > 0 ? 'down' : 'up'} icon={BarChart} />
+                </div>
+
+                <div className="grid gap-8 lg:grid-cols-12">
+                  <div className="glass space-y-8 rounded-[3rem] p-6 lg:col-span-8 lg:p-10">
+                    <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                      <h2 className="text-xl font-black uppercase tracking-tight">Faturamento Semanal</h2>
+                      <div className="flex gap-4">
+                        <div className="flex items-center gap-2 text-[10px] font-bold uppercase text-white/40">
+                          <span className="h-2 w-2 rounded-full bg-brand-accent" /> Renda Total
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] font-bold uppercase text-white/40">
+                          <span className="h-2 w-2 rounded-full bg-white/20" /> Despesas
+                        </div>
+                      </div>
+                    </div>
+                    <div className="h-[300px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={revenueChartData}>
+                          <defs>
+                            <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#FFC200" stopOpacity={0.3} />
+                              <stop offset="95%" stopColor="#FFC200" stopOpacity={0} />
+                            </linearGradient>
+                          </defs>
+                          <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#666', fontSize: 10 }} dy={10} />
+                          <YAxis hide />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: '#121212',
+                              borderRadius: '16px',
+                              border: '1px solid rgba(255,194,0,0.2)',
+                              color: '#fff',
+                            }}
+                            itemStyle={{ color: '#FFC200' }}
+                            formatter={(value) => currency.format(Number(value))}
+                          />
+                          <Area type="monotone" dataKey="value" stroke="#FFC200" fillOpacity={1} fill="url(#colorValue)" strokeWidth={3} />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="grid grid-cols-2 gap-8 border-t border-white/5 pt-8">
+                      <div>
+                        <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-white/20">Renda Total</div>
+                        <div className="text-2xl font-black">{currency.format(totalRevenue)}</div>
+                      </div>
+                      <div>
+                        <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-white/20">Pedidos Pendentes</div>
+                        <div className="text-2xl font-black text-white/40">{pendingOrders}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="glass flex flex-col space-y-8 rounded-[3rem] p-6 lg:col-span-4 lg:p-10">
+                    <h2 className="text-xl font-black uppercase tracking-tight">Estoque por Categoria</h2>
+                    <div className="flex flex-1 items-center justify-center">
+                      <ResponsiveContainer width="100%" height={240}>
+                        <PieChart>
+                          <Pie data={pieData} cx="50%" cy="50%" innerRadius={60} outerRadius={82} paddingAngle={8} dataKey="value">
+                            {pieData.map((entry, index) => (
+                              <Cell key={entry.name} fill={colors[index % colors.length]} />
+                            ))}
+                          </Pie>
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="space-y-4">
+                      {pieData.map((item, index) => (
+                        <div key={item.name} className="flex items-center justify-between text-xs font-bold uppercase">
+                          <div className="flex items-center gap-3">
+                            <div className="h-2 w-2 rounded-full" style={{ backgroundColor: colors[index % colors.length] }} />
+                            <span className="text-white/40">{item.name}</span>
+                          </div>
+                          <span>{item.value} un.</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-8 lg:grid-cols-12">
+                  <section className="glass rounded-[3rem] p-6 lg:col-span-7 lg:p-8">
+                    <h2 className="mb-6 text-xl font-black uppercase">Pedidos Recentes</h2>
+                    <div className="space-y-3">
+                      {orders.length === 0 ? (
+                        <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-6 text-sm font-bold uppercase text-white/30">
+                          Nenhum pedido registrado ainda
+                        </div>
+                      ) : (
+                        orders.slice(0, 5).map((order) => (
+                          <div key={order.id} className="grid gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 text-sm md:grid-cols-[1fr_auto_auto] md:items-center">
+                            <div>
+                              <div className="font-bold uppercase">{order.customerName}</div>
+                              <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/30">{order.items.length} itens</div>
+                            </div>
+                            <div className="font-black text-brand-accent">{currency.format(order.total)}</div>
+                            <div className="rounded-full border border-white/10 px-3 py-1 text-[10px] font-black uppercase text-white/40">
+                              {statusLabels[order.status]}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </section>
+
+                  <section className="glass rounded-[3rem] p-6 lg:col-span-5 lg:p-8">
+                    <h2 className="mb-6 text-xl font-black uppercase">Produtos em Destaque</h2>
+                    <div className="space-y-3">
+                      {visibleProducts.map((product) => (
+                        <div key={product.id} className="flex items-center justify-between gap-4 rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                          <div>
+                            <div className="text-sm font-bold uppercase">{product.name}</div>
+                            <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/30">{product.category}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="text-sm font-black text-brand-accent">{currency.format(product.price)}</div>
+                            <div className="text-[10px] font-bold uppercase text-white/30">{product.stock} un.</div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              </motion.div>
+            </AnimatePresence>
+          ) : visibleActiveView === 'products' ? (
+            <ProductManagement
+              mode="register"
+              products={products}
+              categories={categories}
+              currentUser={currentUser}
+              onCategorySaved={handleCategorySaved}
+              onProductSaved={handleProductSaved}
+              onProductDeleted={(productId) => setProducts((current) => current.filter((product) => product.id !== productId))}
+              editRequest={productEditRequest}
+              onEditRequestConsumed={() => setProductEditRequest(null)}
+            />
+          ) : visibleActiveView === 'product-list' ? (
+            <ProductManagement
+              mode="list"
+              products={products}
+              categories={categories}
+              currentUser={currentUser}
+              onCategorySaved={handleCategorySaved}
+              onProductSaved={handleProductSaved}
+              onProductDeleted={(productId) => setProducts((current) => current.filter((product) => product.id !== productId))}
+              onRequestEdit={(product) => {
+                setProductEditRequest(product);
+                setActiveView('products');
+              }}
+              onGoToRegister={() => setActiveView('products')}
+            />
+          ) : visibleActiveView === 'categories' ? (
+            <CategoryManagement
+              categories={categories}
+              currentUser={currentUser}
+              onCategoriesReloaded={(nextCategories) => setCategories(nextCategories)}
+              onCategorySaved={handleCategorySaved}
+              onCategoryDeleted={(categoryId) => setCategories((current) => current.filter((category) => category.id !== categoryId))}
+            />
+          ) : visibleActiveView === 'invoices' ? (
+            <InvoiceManagement
+              invoices={invoices}
+              onInvoiceUpdated={(updatedInvoice) => setInvoices((current) => current.map((invoice) => (invoice.id === updatedInvoice.id ? updatedInvoice : invoice)))}
+            />
+          ) : visibleActiveView === 'users' ? (
+            <UserManagement
+              users={users}
+              onUserUpdated={(updatedUser) => setUsers((current) => current.map((user) => (user.id === updatedUser.id ? updatedUser : user)))}
+              onUserDeleted={(userId) => setUsers((current) => current.filter((user) => user.id !== userId))}
+            />
+          ) : visibleActiveView === 'settings' ? (
+            <SettingsManagement />
+          ) : (
+            <ModulePlaceholder activeView={visibleActiveView} onBack={() => setActiveView(currentUser ? defaultViewByRole[currentUser.role] : 'products')} />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

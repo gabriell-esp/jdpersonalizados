@@ -1,0 +1,21 @@
+# Dependencias
+node_modules/
+
+# Segredos - NUNCA comitar
+.env
+*.env.local
+
+# Dados de execucao
+back-end/uploads/
+*.log
+.codex-run-logs/
+
+# Builds
+dist/
+build/
+
+# Sistema/IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
