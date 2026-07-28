@@ -63,8 +63,12 @@ async function buildOrderItems(rawItems) {
       throw error;
     }
 
-    // Preco sempre vem do cadastro: promocional quando existir
-    const unitPrice = Number(product.promotionalPrice ?? product.salePrice);
+    // Preco sempre vem do cadastro. Ao atingir a quantidade minima o preco de
+    // varejo tem prioridade; fora isso vale o promocional e, por fim, o normal.
+    const retailPrice = product.retailPrice === null || product.retailPrice === undefined ? null : Number(product.retailPrice);
+    const retailMinQuantity = product.retailMinQuantity || 0;
+    const usesRetailPrice = retailPrice !== null && retailMinQuantity > 0 && quantity >= retailMinQuantity;
+    const unitPrice = usesRetailPrice ? retailPrice : Number(product.promotionalPrice ?? product.salePrice);
     const lineTotal = Number((unitPrice * quantity).toFixed(2));
     subtotal += lineTotal;
 
@@ -83,6 +87,7 @@ async function buildOrderItems(rawItems) {
       quantity,
       unitPrice,
       lineTotal,
+      priceType: usesRetailPrice ? "retail" : "normal",
       isPersonalized,
       personalization,
       imageUrl: product.mainImageUrl || null,
