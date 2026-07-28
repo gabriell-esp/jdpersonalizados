@@ -5,12 +5,82 @@ const roleMiddleware = require("../middlewares/roleMiddleware");
 
 const router = express.Router();
 
+const ORDER_STATUSES = ["pending", "paid", "shipped", "delivered", "cancelled"];
+// Status a partir dos quais o estoque ja foi baixado e precisa voltar se cancelar
+const STOCK_COMMITTED_STATUSES = ["pending", "paid", "shipped", "delivered"];
+
 function mapOrder(order) {
   return {
     ...order,
     total: Number(order.total),
+    discount: Number(order.discount || 0),
     items: Array.isArray(order.items) ? order.items : [],
   };
+}
+
+function parseMoney(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : fallback;
+}
+
+// Normaliza os itens enviados pelo PDV e confere preco/estoque contra o banco,
+// para o total nao depender do que o navegador mandou.
+async function buildOrderItems(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    const error = new Error("Adicione ao menos um produto a venda.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const productIds = rawItems.map((item) => String(item.productId || item.id || "")).filter(Boolean);
+  const products = await prisma.product.findMany({ where: { id: { in: productIds } } });
+  const productsById = new Map(products.map((product) => [product.id, product]));
+
+  const items = [];
+  let subtotal = 0;
+
+  for (const rawItem of rawItems) {
+    const productId = String(rawItem.productId || rawItem.id || "");
+    const product = productsById.get(productId);
+
+    if (!product) {
+      const error = new Error(`Produto nao encontrado no catalogo (${rawItem.name || productId}).`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const quantity = Math.trunc(Number(rawItem.quantity));
+    if (!Number.isFinite(quantity) || quantity < 1) {
+      const error = new Error(`Quantidade invalida para ${product.name}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    if (quantity > product.stockQuantity) {
+      const error = new Error(`Estoque insuficiente para ${product.name}. Disponivel: ${product.stockQuantity}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    // Preco sempre vem do cadastro: promocional quando existir
+    const unitPrice = Number(product.promotionalPrice ?? product.salePrice);
+    const lineTotal = Number((unitPrice * quantity).toFixed(2));
+    subtotal += lineTotal;
+
+    items.push({
+      productId: product.id,
+      sku: product.sku,
+      name: product.name,
+      unit: product.unit,
+      quantity,
+      unitPrice,
+      lineTotal,
+      personalization: rawItem.personalization ? String(rawItem.personalization).trim().slice(0, 500) : "",
+      imageUrl: product.mainImageUrl || null,
+    });
+  }
+
+  return { items, subtotal: Number(subtotal.toFixed(2)) };
 }
 
 router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
@@ -21,6 +91,116 @@ router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req,
   return res.json(orders.map(mapOrder));
 });
 
+// Venda direta registrada pelo vendedor no painel (PDV)
+router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const customerName = String(body.customerName || "").trim();
+    const phone = String(body.phone || "").trim();
+
+    if (!customerName) return res.status(400).json({ message: "Informe o nome do cliente." });
+    if (!phone) return res.status(400).json({ message: "Informe o telefone do cliente." });
+
+    const { items, subtotal } = await buildOrderItems(body.items);
+
+    const discount = parseMoney(body.discount, 0);
+    if (discount > subtotal) {
+      return res.status(400).json({ message: "O desconto nao pode ser maior que o subtotal." });
+    }
+
+    const total = Number((subtotal - discount).toFixed(2));
+    const status = ORDER_STATUSES.includes(body.status) ? body.status : "pending";
+
+    // Pedido e baixa de estoque na mesma transacao
+    const order = await prisma.$transaction(async (tx) => {
+      const created = await tx.order.create({
+        data: {
+          customerName,
+          address: String(body.address || "").trim(),
+          phone,
+          items,
+          total,
+          discount,
+          status,
+          channel: "direct",
+          paymentMethod: String(body.paymentMethod || "").trim(),
+          sellerName: String(body.sellerName || "").trim(),
+          notes: String(body.notes || "").trim(),
+        },
+      });
+
+      for (const item of items) {
+        const updated = await tx.product.update({
+          where: { id: item.productId },
+          data: { stockQuantity: { decrement: item.quantity } },
+        });
+
+        // Produto sem estoque sai do ar automaticamente
+        if (updated.stockQuantity < 1 && updated.status === "active") {
+          await tx.product.update({ where: { id: updated.id }, data: { status: "inactive" } });
+        }
+      }
+
+      return created;
+    });
+
+    return res.status(201).json(mapOrder(order));
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+
+    console.error(error);
+    return res.status(500).json({ message: "Erro interno ao registrar a venda." });
+  }
+});
+
+router.patch("/:id/status", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
+  try {
+    const status = String(req.body?.status || "");
+    if (!ORDER_STATUSES.includes(status)) {
+      return res.status(400).json({ message: "Status invalido." });
+    }
+
+    const existing = await prisma.order.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ message: "Pedido nao encontrado." });
+    if (existing.status === status) return res.json(mapOrder(existing));
+
+    const items = Array.isArray(existing.items) ? existing.items : [];
+    const wasCommitted = STOCK_COMMITTED_STATUSES.includes(existing.status);
+    const willBeCommitted = STOCK_COMMITTED_STATUSES.includes(status);
+
+    const order = await prisma.$transaction(async (tx) => {
+      // Cancelou: devolve o estoque. Reabriu um cancelado: baixa de novo.
+      if (wasCommitted && !willBeCommitted) {
+        for (const item of items) {
+          if (item.productId) {
+            await tx.product.update({
+              where: { id: item.productId },
+              data: { stockQuantity: { increment: Number(item.quantity) || 0 } },
+            });
+          }
+        }
+      } else if (!wasCommitted && willBeCommitted) {
+        for (const item of items) {
+          if (item.productId) {
+            await tx.product.update({
+              where: { id: item.productId },
+              data: { stockQuantity: { decrement: Number(item.quantity) || 0 } },
+            });
+          }
+        }
+      }
+
+      return tx.order.update({ where: { id: req.params.id }, data: { status } });
+    });
+
+    return res.json(mapOrder(order));
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Erro interno ao atualizar o pedido." });
+  }
+});
+
+// Pedido vindo da loja (checkout publico)
 router.post("/", async (req, res) => {
   try {
     const { customerName, address, phone, items, total, status } = req.body;
@@ -43,6 +223,7 @@ router.post("/", async (req, res) => {
         items,
         total: numericTotal,
         status: status || "pending",
+        channel: "site",
       },
     });
 

@@ -88,15 +88,34 @@ export interface CartItem extends Product {
   };
 }
 
+export interface OrderItem {
+  productId: string;
+  sku: string;
+  name: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+  personalization?: string;
+  imageUrl?: string | null;
+}
+
+export type OrderStatus = 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';
+
 export interface Order {
   id: string;
   createdAt: string;
   customerName: string;
   address: string;
   phone: string;
-  items: CartItem[];
+  items: (CartItem | OrderItem)[];
   total: number;
-  status: 'pending' | 'shipped' | 'delivered';
+  status: OrderStatus;
+  channel?: 'site' | 'direct';
+  paymentMethod?: string;
+  discount?: number;
+  sellerName?: string;
+  notes?: string;
 }
 
 export interface Invoice {

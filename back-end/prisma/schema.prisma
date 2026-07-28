@@ -126,6 +126,13 @@ model Order {
   total        Decimal  @db.Decimal(10, 2)
   status       String   @default("pending")
 
+  // Campos de venda direta (PDV do vendedor)
+  channel       String  @default("site")
+  paymentMethod String  @default("")
+  discount      Decimal @default(0) @db.Decimal(10, 2)
+  sellerName    String  @default("")
+  notes         String  @default("")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

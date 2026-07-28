@@ -30,6 +30,7 @@ import {
   Save,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   ShoppingCart,
   Star,
   Sun,
@@ -52,7 +53,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, Invoice, Order, Product } from './types';
+import { AdminUser, Category, Invoice, Order, OrderItem, Product } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -62,14 +63,36 @@ const currency = new Intl.NumberFormat('pt-BR', {
 
 const statusLabels: Record<Order['status'], string> = {
   pending: 'Pendente',
+  paid: 'Pago',
   shipped: 'Enviado',
   delivered: 'Entregue',
+  cancelled: 'Cancelado',
 };
+
+const paymentMethods = [
+  'Dinheiro',
+  'PIX',
+  'Cartao de debito',
+  'Cartao de credito',
+  'Cartao de credito 2x',
+  'Cartao de credito 3x',
+  'Boleto',
+  'Transferencia',
+  'A combinar',
+];
 
 const roleLabels: Record<AdminUser['role'], string> = {
   admin: 'Administrador',
   seller: 'Funcionario',
 };
+
+// Modais e toasts usam este wrapper no lugar de AnimatePresence: nesta versao
+// da lib motion o elemento que sai roda a animacao mas nao e removido do DOM,
+// deixando um overlay invisivel que bloqueia a tela inteira. Com renderizacao
+// condicional simples o React desmonta na hora (sem animacao de saida).
+function Presence({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
+}
 
 const AdminButton = React.forwardRef<
   HTMLButtonElement,
@@ -97,6 +120,7 @@ AdminButton.displayName = 'AdminButton';
 
 const menuItems = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'PRINCIPAL' },
+  { id: 'sales', label: 'Nova Venda', icon: ShoppingBag, group: 'PRINCIPAL' },
   { id: 'products', label: 'Cadastrar Produto', icon: Package, group: 'GERENCIAMENTO' },
   { id: 'product-list', label: 'Lista de Produtos', icon: PackageSearch, group: 'GERENCIAMENTO' },
   { id: 'categories', label: 'Categorias', icon: Inbox, group: 'GERENCIAMENTO' },
@@ -111,12 +135,13 @@ const menuItems = [
 
 const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO'];
 const colors = ['#FFC200', '#004488', '#00FFCC', '#FFFFFF', '#7C3AED', '#EF4444'];
-const sellerAllowedViews = ['products', 'product-list', 'categories', 'orders', 'invoices', 'chat', 'banners'];
+const sellerAllowedViews = ['sales', 'products', 'product-list', 'categories', 'orders', 'invoices', 'chat', 'banners'];
 
 // Modulos visiveis no menu. Para esconder um modulo em producao enquanto
 // ele nao estiver finalizado, basta remove-lo desta lista.
 const enabledViews = [
   'dashboard',
+  'sales',
   'products',
   'product-list',
   'categories',
@@ -1126,7 +1151,7 @@ function CategoryManagement({
         </section>
       </motion.div>
 
-      <AnimatePresence>
+      <Presence>
         {categoryPendingDelete && (
           <motion.div
             className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -1170,7 +1195,642 @@ function CategoryManagement({
             </motion.section>
           </motion.div>
         )}
+      </Presence>
+    </>
+  );
+}
+
+type SaleCartItem = {
+  productId: string;
+  sku: string;
+  name: string;
+  unit: string;
+  unitPrice: number;
+  stockQuantity: number;
+  quantity: number;
+  personalization: string;
+  isPersonalizable: boolean;
+};
+
+const initialSaleCustomer = {
+  customerName: '',
+  phone: '',
+  address: '',
+  paymentMethod: paymentMethods[0],
+  discount: '',
+  notes: '',
+  status: 'pending' as Order['status'],
+};
+
+function SalesManagement({
+  products,
+  orders,
+  currentUser,
+  onSaleRegistered,
+  onGoToProducts,
+}: {
+  products: Product[];
+  orders: Order[];
+  currentUser: AdminUser | null;
+  onSaleRegistered: (order: Order) => void;
+  onGoToProducts: () => void;
+}) {
+  const [cart, setCart] = useState<SaleCartItem[]>([]);
+  const [customer, setCustomer] = useState(initialSaleCustomer);
+  const [productQuery, setProductQuery] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [lastSale, setLastSale] = useState<Order | null>(null);
+
+  const availableProducts = useMemo(() => {
+    const query = productQuery.trim().toLowerCase();
+    return products
+      .filter((product) => product.stockQuantity > 0)
+      .filter((product) => {
+        if (!query) return true;
+        return (
+          product.name.toLowerCase().includes(query) ||
+          (product.sku || '').toLowerCase().includes(query) ||
+          String(product.categoryName || product.category || '').toLowerCase().includes(query)
+        );
+      })
+      .slice(0, 12);
+  }, [products, productQuery]);
+
+  const subtotal = cart.reduce((total, item) => total + item.unitPrice * item.quantity, 0);
+  const discountValue = Number(customer.discount || 0);
+  const validDiscount = Number.isFinite(discountValue) && discountValue >= 0 ? discountValue : 0;
+  const total = Math.max(subtotal - validDiscount, 0);
+  const itemCount = cart.reduce((count, item) => count + item.quantity, 0);
+
+  const recentSales = useMemo(
+    () => orders.filter((order) => order.channel === 'direct').slice(0, 8),
+    [orders],
+  );
+
+  const addProduct = (product: Product) => {
+    setMessage('');
+    setCart((current) => {
+      const existing = current.find((item) => item.productId === product.id);
+
+      if (existing) {
+        if (existing.quantity >= product.stockQuantity) {
+          setMessage(`Estoque maximo de ${product.name} atingido (${product.stockQuantity}).`);
+          return current;
+        }
+        return current.map((item) =>
+          item.productId === product.id ? { ...item, quantity: item.quantity + 1 } : item,
+        );
+      }
+
+      return [
+        ...current,
+        {
+          productId: product.id,
+          sku: product.sku,
+          name: product.name,
+          unit: product.unit || 'UN',
+          unitPrice: Number(product.promotionalPrice || product.salePrice || product.price || 0),
+          stockQuantity: product.stockQuantity,
+          quantity: 1,
+          personalization: '',
+          isPersonalizable: Boolean(product.isPersonalizable),
+        },
+      ];
+    });
+  };
+
+  const changeQuantity = (productId: string, quantity: number) => {
+    setCart((current) =>
+      current.map((item) => {
+        if (item.productId !== productId) return item;
+        const next = Math.max(1, Math.min(quantity, item.stockQuantity));
+        return { ...item, quantity: next };
+      }),
+    );
+  };
+
+  const changePersonalization = (productId: string, value: string) => {
+    setCart((current) =>
+      current.map((item) => (item.productId === productId ? { ...item, personalization: value } : item)),
+    );
+  };
+
+  const removeItem = (productId: string) => {
+    setCart((current) => current.filter((item) => item.productId !== productId));
+  };
+
+  const resetSale = () => {
+    setCart([]);
+    setCustomer(initialSaleCustomer);
+    setProductQuery('');
+    setMessage('');
+  };
+
+  const finishSale = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    if (cart.length === 0) {
+      setMessage('Adicione ao menos um produto para fechar a venda.');
+      return;
+    }
+
+    if (validDiscount > subtotal) {
+      setMessage('O desconto nao pode ser maior que o subtotal.');
+      return;
+    }
+
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/orders/sales', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${getAuthToken()}`,
+        },
+        body: JSON.stringify({
+          customerName: customer.customerName,
+          phone: customer.phone,
+          address: customer.address,
+          paymentMethod: customer.paymentMethod,
+          discount: validDiscount,
+          notes: customer.notes,
+          status: customer.status,
+          sellerName: currentUser?.name || '',
+          items: cart.map((item) => ({
+            productId: item.productId,
+            quantity: item.quantity,
+            personalization: item.personalization,
+          })),
+        }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as Order & { message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel registrar a venda.');
+      }
+
+      onSaleRegistered(data);
+      setLastSale(data);
+      resetSale();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel registrar a venda.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const buildReceipt = (order: Order) => {
+    const lines = [
+      'JD PERSONALIZACOES - COMPROVANTE DE VENDA',
+      `Data: ${new Date(order.createdAt).toLocaleString('pt-BR')}`,
+      `Cliente: ${order.customerName}`,
+      `Telefone: ${order.phone}`,
+    ];
+
+    if (order.address) lines.push(`Endereco: ${order.address}`);
+    lines.push('', 'ITENS:');
+
+    for (const item of order.items as OrderItem[]) {
+      lines.push(`${item.quantity}x ${item.name} - ${currency.format(item.lineTotal)}`);
+      if (item.personalization) lines.push(`   Personalizacao: ${item.personalization}`);
+    }
+
+    lines.push('');
+    if (order.discount) lines.push(`Desconto: ${currency.format(order.discount)}`);
+    lines.push(`TOTAL: ${currency.format(order.total)}`);
+    if (order.paymentMethod) lines.push(`Pagamento: ${order.paymentMethod}`);
+    if (order.sellerName) lines.push(`Vendedor: ${order.sellerName}`);
+
+    return lines.join('\n');
+  };
+
+  const shareOnWhatsApp = (order: Order) => {
+    const phone = (order.phone || '').replace(/\D/g, '');
+    const text = encodeURIComponent(buildReceipt(order));
+    const url = phone.length >= 10 ? `https://wa.me/55${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+    window.open(url, '_blank', 'noopener');
+  };
+
+  const copyReceipt = async (order: Order) => {
+    try {
+      await navigator.clipboard.writeText(buildReceipt(order));
+      setMessage('Comprovante copiado para a area de transferencia.');
+    } catch {
+      setMessage('Nao foi possivel copiar o comprovante.');
+    }
+  };
+
+  return (
+    <>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key="sales"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -12 }}
+          className="space-y-8"
+        >
+          <section className="glass rounded-[2rem] p-6 lg:p-8">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                  <ShoppingBag size={16} /> Venda direta
+                </div>
+                <h1 className="text-3xl font-black uppercase tracking-tight">Nova Venda</h1>
+                <div className="mt-2 text-xs font-medium text-white/40">
+                  Monte o pedido, informe os dados do cliente e feche a venda. O estoque baixa automaticamente.
+                </div>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-right">
+                <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Total da venda</div>
+                <div className="mt-1 text-3xl font-black text-brand-accent">{currency.format(total)}</div>
+                <div className="text-[10px] font-bold uppercase text-white/30">
+                  {itemCount} {itemCount === 1 ? 'item' : 'itens'}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div className="grid gap-6 xl:grid-cols-12">
+            {/* Catalogo */}
+            <section className="glass rounded-[2rem] p-6 xl:col-span-5">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <h2 className="text-sm font-black uppercase tracking-widest text-white/70">Produtos</h2>
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/30">
+                  {availableProducts.length} disponiveis
+                </span>
+              </div>
+
+              <div className="relative mb-4">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                <input
+                  value={productQuery}
+                  onChange={(event) => setProductQuery(event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="Buscar por nome, SKU ou categoria"
+                />
+              </div>
+
+              <div className="max-h-[28rem] space-y-2 overflow-y-auto pr-1">
+                {availableProducts.length === 0 && (
+                  <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-6 text-center">
+                    <div className="text-xs font-black uppercase tracking-widest text-white/35">
+                      {products.length === 0 ? 'Nenhum produto cadastrado' : 'Nenhum produto disponivel para esta busca'}
+                    </div>
+                    {products.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={onGoToProducts}
+                        className="mt-3 text-[10px] font-black uppercase tracking-widest text-brand-accent underline"
+                      >
+                        Cadastrar produto
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {availableProducts.map((product) => {
+                  const price = Number(product.promotionalPrice || product.salePrice || product.price || 0);
+                  const inCart = cart.find((item) => item.productId === product.id);
+                  const soldOut = inCart ? inCart.quantity >= product.stockQuantity : false;
+
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      onClick={() => addProduct(product)}
+                      disabled={soldOut}
+                      className="flex w-full items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-3 text-left transition hover:border-brand-accent/40 hover:bg-brand-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-black/30">
+                        {product.mainImageUrl ? (
+                          <img src={product.mainImageUrl} alt={product.name} className="h-full w-full object-cover" />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-white/20">
+                            <Package size={18} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-black uppercase">{product.name}</div>
+                        <div className="mt-1 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                          <span>{product.sku}</span>
+                          <span>{product.stockQuantity} em estoque</span>
+                          {inCart && <span className="text-brand-accent">{inCart.quantity} no carrinho</span>}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-xs font-black text-brand-accent">{currency.format(price)}</div>
+                        <div className="mt-1 flex items-center justify-end gap-1 text-[10px] font-black uppercase text-white/30">
+                          <Plus size={12} /> Add
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Carrinho + dados do cliente */}
+            <section className="glass rounded-[2rem] p-6 xl:col-span-7">
+              <form onSubmit={finishSale} className="space-y-6">
+                <div>
+                  <h2 className="mb-4 text-sm font-black uppercase tracking-widest text-white/70">Itens da venda</h2>
+
+                  {cart.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-8 text-center text-xs font-black uppercase tracking-widest text-white/30">
+                      Selecione produtos ao lado para montar a venda
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {cart.map((item) => (
+                        <div key={item.productId} className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-black uppercase">{item.name}</div>
+                              <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                                {item.sku} - {currency.format(item.unitPrice)} / {item.unit}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => changeQuantity(item.productId, item.quantity - 1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:border-white/30 hover:text-white"
+                              >
+                                -
+                              </button>
+                              <input
+                                type="number"
+                                min="1"
+                                max={item.stockQuantity}
+                                value={item.quantity}
+                                onChange={(event) => changeQuantity(item.productId, Number(event.target.value))}
+                                className="h-8 w-14 rounded-lg border border-white/10 bg-white/5 text-center text-xs font-black text-white outline-none focus:border-brand-accent"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => changeQuantity(item.productId, item.quantity + 1)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:border-white/30 hover:text-white"
+                              >
+                                +
+                              </button>
+                              <div className="w-24 text-right text-sm font-black text-brand-accent">
+                                {currency.format(item.unitPrice * item.quantity)}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removeItem(item.productId)}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-400/20 bg-red-500/10 text-red-200 transition hover:border-red-400/50"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {item.isPersonalizable && (
+                            <input
+                              value={item.personalization}
+                              onChange={(event) => changePersonalization(item.productId, event.target.value)}
+                              className="mt-3 h-10 w-full rounded-xl border border-brand-accent/20 bg-brand-accent/[0.04] px-3 text-xs font-medium text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
+                              placeholder="Personalizacao: nome, arte, cor..."
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="border-t border-white/5 pt-6">
+                  <h2 className="mb-4 text-sm font-black uppercase tracking-widest text-white/70">Dados do cliente</h2>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do cliente</span>
+                      <input
+                        required
+                        value={customer.customerName}
+                        onChange={(event) => setCustomer((c) => ({ ...c, customerName: event.target.value }))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="Nome completo"
+                      />
+                    </label>
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Telefone / WhatsApp</span>
+                      <input
+                        required
+                        value={customer.phone}
+                        onChange={(event) => setCustomer((c) => ({ ...c, phone: event.target.value }))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="(51) 99999-9999"
+                      />
+                    </label>
+                    <label className="space-y-2 md:col-span-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Endereco de entrega (opcional)</span>
+                      <input
+                        value={customer.address}
+                        onChange={(event) => setCustomer((c) => ({ ...c, address: event.target.value }))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="Rua, numero, bairro, cidade"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="border-t border-white/5 pt-6">
+                  <h2 className="mb-4 text-sm font-black uppercase tracking-widest text-white/70">Pagamento</h2>
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Forma de pagamento</span>
+                      <select
+                        value={customer.paymentMethod}
+                        onChange={(event) => setCustomer((c) => ({ ...c, paymentMethod: event.target.value }))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                      >
+                        {paymentMethods.map((method) => (
+                          <option key={method} value={method}>
+                            {method}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Desconto (R$)</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={customer.discount}
+                        onChange={(event) => setCustomer((c) => ({ ...c, discount: event.target.value }))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                        placeholder="0,00"
+                      />
+                    </label>
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Situacao</span>
+                      <select
+                        value={customer.status}
+                        onChange={(event) => setCustomer((c) => ({ ...c, status: event.target.value as Order['status'] }))}
+                        className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                      >
+                        <option value="pending">Pendente</option>
+                        <option value="paid">Pago</option>
+                        <option value="delivered">Entregue</option>
+                      </select>
+                    </label>
+                    <label className="space-y-2 md:col-span-3">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Observacoes (opcional)</span>
+                      <textarea
+                        value={customer.notes}
+                        onChange={(event) => setCustomer((c) => ({ ...c, notes: event.target.value }))}
+                        className="min-h-20 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                        placeholder="Prazo de entrega, detalhes combinados com o cliente..."
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                  <div className="flex items-center justify-between text-xs font-bold uppercase tracking-widest text-white/50">
+                    <span>Subtotal</span>
+                    <span>{currency.format(subtotal)}</span>
+                  </div>
+                  {validDiscount > 0 && (
+                    <div className="mt-2 flex items-center justify-between text-xs font-bold uppercase tracking-widest text-red-200/70">
+                      <span>Desconto</span>
+                      <span>- {currency.format(validDiscount)}</span>
+                    </div>
+                  )}
+                  <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3">
+                    <span className="text-sm font-black uppercase tracking-widest">Total</span>
+                    <span className="text-2xl font-black text-brand-accent">{currency.format(total)}</span>
+                  </div>
+                </div>
+
+                {message && (
+                  <div className="rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-white/60">
+                    {message}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+                  <AdminButton type="button" variant="outline" className="h-12" onClick={resetSale} disabled={isSaving}>
+                    <X size={16} />
+                    Limpar venda
+                  </AdminButton>
+                  <AdminButton type="submit" className="h-12" disabled={isSaving || cart.length === 0}>
+                    <CheckCircle2 size={16} />
+                    {isSaving ? 'Registrando' : 'Fechar venda'}
+                  </AdminButton>
+                </div>
+              </form>
+            </section>
+          </div>
+
+          {/* Ultimas vendas diretas */}
+          <section className="glass rounded-[2rem] p-6 lg:p-8">
+            <h2 className="mb-5 text-sm font-black uppercase tracking-widest text-white/70">Ultimas vendas do painel</h2>
+
+            {recentSales.length === 0 ? (
+              <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-6 text-center text-xs font-black uppercase tracking-widest text-white/30">
+                Nenhuma venda registrada pelo painel ainda
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {recentSales.map((order) => (
+                  <div
+                    key={order.id}
+                    className="grid gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 md:grid-cols-[1fr_auto] md:items-center"
+                  >
+                    <div>
+                      <div className="text-sm font-black uppercase">{order.customerName}</div>
+                      <div className="mt-1 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                        <span>{new Date(order.createdAt).toLocaleString('pt-BR')}</span>
+                        <span>{order.items.length} {order.items.length === 1 ? 'item' : 'itens'}</span>
+                        {order.paymentMethod && <span>{order.paymentMethod}</span>}
+                        {order.sellerName && <span>Vendedor: {order.sellerName}</span>}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 md:justify-end">
+                      <span className="rounded-full border border-white/10 px-3 py-1 text-[10px] font-black uppercase text-white/40">
+                        {statusLabels[order.status]}
+                      </span>
+                      <span className="text-sm font-black text-brand-accent">{currency.format(order.total)}</span>
+                      <button
+                        type="button"
+                        onClick={() => copyReceipt(order)}
+                        className="flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/50 transition hover:border-white/30 hover:text-white"
+                      >
+                        <FileText size={14} />
+                        Comprovante
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shareOnWhatsApp(order)}
+                        className="flex h-9 items-center gap-2 rounded-xl border border-brand-accent/25 bg-brand-accent/10 px-3 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent/60"
+                      >
+                        <Send size={14} />
+                        WhatsApp
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </motion.div>
       </AnimatePresence>
+
+      {/* Confirmacao da venda */}
+      <Presence>
+        {lastSale && (
+          <motion.div
+            className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+          >
+            <motion.section
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.98 }}
+              className="glass w-full max-w-md rounded-[2rem] border border-brand-accent/20 p-6"
+            >
+              <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-accent/15 text-brand-accent">
+                <CheckCircle2 size={22} />
+              </div>
+              <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">Venda registrada</div>
+              <h3 className="text-2xl font-black uppercase tracking-tight">{currency.format(lastSale.total)}</h3>
+              <p className="mt-3 text-sm font-medium leading-relaxed text-white/45">
+                Venda para <span className="font-black text-white">{lastSale.customerName}</span> registrada com sucesso.
+                O estoque dos produtos ja foi atualizado.
+              </p>
+
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => shareOnWhatsApp(lastSale)}
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl border border-brand-accent/25 bg-brand-accent/10 px-4 text-xs font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent/60"
+                >
+                  <Send size={16} />
+                  Enviar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastSale(null)}
+                  className="flex h-12 items-center justify-center rounded-xl bg-brand-accent px-4 text-xs font-black uppercase tracking-widest text-brand-bg transition hover:bg-brand-accent/90"
+                >
+                  Nova venda
+                </button>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </Presence>
     </>
   );
 }
@@ -1914,7 +2574,7 @@ function ProductManagement({
               )}
             </div>
 
-            <AnimatePresence>
+            <Presence>
               {isCreatingCategoryInline && (
                 <motion.div
                   initial={{ opacity: 0, y: -8 }}
@@ -1960,7 +2620,7 @@ function ProductManagement({
                   </form>
                 </motion.div>
               )}
-            </AnimatePresence>
+            </Presence>
 
             <label className="space-y-2 lg:col-span-3">
               <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Peso (kg)</span>
@@ -2268,7 +2928,7 @@ function ProductManagement({
       </motion.div>
     </AnimatePresence>
 
-    <AnimatePresence>
+    <Presence>
       {productPendingDelete && (
         <motion.div
           className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -2314,9 +2974,9 @@ function ProductManagement({
           </motion.section>
         </motion.div>
       )}
-    </AnimatePresence>
+    </Presence>
 
-    <AnimatePresence>
+    <Presence>
       {stockStatusWarning && (
         <motion.div
           className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -2352,7 +3012,7 @@ function ProductManagement({
           </motion.section>
         </motion.div>
       )}
-    </AnimatePresence>
+    </Presence>
     </>
   );
 }
@@ -2585,7 +3245,7 @@ function UserManagement({
         </section>
       </motion.div>
 
-      <AnimatePresence>
+      <Presence>
         {editingUser && (
           <motion.div
             className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 px-4 py-8 backdrop-blur-sm"
@@ -2651,9 +3311,9 @@ function UserManagement({
             </motion.section>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
-      <AnimatePresence>
+      <Presence>
         {userPendingDelete && (
           <motion.div
             className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
@@ -2698,9 +3358,9 @@ function UserManagement({
             </motion.section>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
-      <AnimatePresence>
+      <Presence>
         {copyToast && (
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -2717,7 +3377,7 @@ function UserManagement({
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </>
   );
 }
@@ -2894,7 +3554,7 @@ function SettingsManagement() {
 
   return (
     <>
-      <AnimatePresence>
+      <Presence>
         {feedbackPopup && (
           <motion.div
             key={`${feedbackPopup.type}-${feedbackPopup.message}`}
@@ -2932,7 +3592,7 @@ function SettingsManagement() {
             </button>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
       <AnimatePresence mode="wait">
         <motion.div
@@ -3713,7 +4373,7 @@ function InviteAcceptPage() {
         </form>
       </motion.section>
 
-      <AnimatePresence>
+      <Presence>
         {message && (
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -3737,7 +4397,7 @@ function InviteAcceptPage() {
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </div>
   );
 }
@@ -3890,7 +4550,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
         </form>
       </motion.section>
 
-      <AnimatePresence>
+      <Presence>
         {message && (
           <motion.div
             initial={{ opacity: 0, y: 18, scale: 0.98 }}
@@ -3907,7 +4567,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
     </div>
   );
 }
@@ -4305,6 +4965,23 @@ export default function App() {
                 </div>
               </motion.div>
             </AnimatePresence>
+          ) : visibleActiveView === 'sales' ? (
+            <SalesManagement
+              products={products}
+              orders={orders}
+              currentUser={currentUser}
+              onSaleRegistered={(order) => {
+                setOrders((current) => [order, ...current]);
+                // A venda baixa estoque: refaz a lista de produtos
+                fetch('/api/products')
+                  .then((response) => (response.ok ? response.json() : null))
+                  .then((data) => {
+                    if (Array.isArray(data)) setProducts(data);
+                  })
+                  .catch(() => undefined);
+              }}
+              onGoToProducts={() => setActiveView('products')}
+            />
           ) : visibleActiveView === 'products' ? (
             <ProductManagement
               mode="register"

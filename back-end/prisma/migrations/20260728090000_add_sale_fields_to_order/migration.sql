@@ -1,0 +1,6 @@
+-- AlterTable
+ALTER TABLE "Order" ADD COLUMN     "channel" TEXT NOT NULL DEFAULT 'site',
+ADD COLUMN     "paymentMethod" TEXT NOT NULL DEFAULT '',
+ADD COLUMN     "discount" DECIMAL(10,2) NOT NULL DEFAULT 0,
+ADD COLUMN     "sellerName" TEXT NOT NULL DEFAULT '',
+ADD COLUMN     "notes" TEXT NOT NULL DEFAULT '';
