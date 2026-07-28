@@ -96,6 +96,7 @@ export interface OrderItem {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  isPersonalized?: boolean;
   personalization?: string;
   imageUrl?: string | null;
 }
@@ -116,6 +117,8 @@ export interface Order {
   discount?: number;
   sellerName?: string;
   notes?: string;
+  customerType?: 'cpf' | 'cnpj';
+  customerDocument?: string;
 }
 
 export interface Invoice {

@@ -2,6 +2,7 @@ const express = require("express");
 const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
+const { normalizeCustomerDocument } = require("../lib/documents");
 
 const router = express.Router();
 
@@ -67,6 +68,13 @@ async function buildOrderItems(rawItems) {
     const lineTotal = Number((unitPrice * quantity).toFixed(2));
     subtotal += lineTotal;
 
+    // Personalizacao definida na venda: o vendedor escolhe item a item, mesmo
+    // que o produto esteja cadastrado como personalizavel.
+    const isPersonalized = Boolean(rawItem.isPersonalized);
+    const personalization = isPersonalized && rawItem.personalization
+      ? String(rawItem.personalization).trim().slice(0, 500)
+      : "";
+
     items.push({
       productId: product.id,
       sku: product.sku,
@@ -75,7 +83,8 @@ async function buildOrderItems(rawItems) {
       quantity,
       unitPrice,
       lineTotal,
-      personalization: rawItem.personalization ? String(rawItem.personalization).trim().slice(0, 500) : "",
+      isPersonalized,
+      personalization,
       imageUrl: product.mainImageUrl || null,
     });
   }
@@ -98,8 +107,17 @@ router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async
     const customerName = String(body.customerName || "").trim();
     const phone = String(body.phone || "").trim();
 
-    if (!customerName) return res.status(400).json({ message: "Informe o nome do cliente." });
+    const customerType = String(body.customerType || "cpf").toLowerCase() === "cnpj" ? "cnpj" : "cpf";
+
+    if (!customerName) {
+      return res.status(400).json({
+        message: customerType === "cnpj" ? "Informe a razao social do cliente." : "Informe o nome do cliente.",
+      });
+    }
     if (!phone) return res.status(400).json({ message: "Informe o telefone do cliente." });
+
+    const documentResult = normalizeCustomerDocument(customerType, body.customerDocument);
+    if (!documentResult.ok) return res.status(400).json({ message: documentResult.message });
 
     const { items, subtotal } = await buildOrderItems(body.items);
 
@@ -126,6 +144,8 @@ router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async
           paymentMethod: String(body.paymentMethod || "").trim(),
           sellerName: String(body.sellerName || "").trim(),
           notes: String(body.notes || "").trim(),
+          customerType: documentResult.type,
+          customerDocument: documentResult.document,
         },
       });
 

@@ -69,6 +69,58 @@ const statusLabels: Record<Order['status'], string> = {
   cancelled: 'Cancelado',
 };
 
+// --- CPF / CNPJ: mascara e validacao de digito verificador ---
+
+const onlyDigits = (value: string) => String(value || '').replace(/\D/g, '');
+
+const formatCpf = (value: string) =>
+  onlyDigits(value)
+    .slice(0, 11)
+    .replace(/^(\d{3})(\d)/, '$1.$2')
+    .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
+    .replace(/\.(\d{3})(\d{1,2})$/, '.$1-$2');
+
+const formatCnpj = (value: string) =>
+  onlyDigits(value)
+    .slice(0, 14)
+    .replace(/^(\d{2})(\d)/, '$1.$2')
+    .replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
+    .replace(/\.(\d{3})(\d)/, '.$1/$2')
+    .replace(/(\d{4})(\d{1,2})$/, '$1-$2');
+
+const isValidCpf = (value: string) => {
+  const cpf = onlyDigits(value);
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+
+  for (const [length, position] of [[9, 10], [10, 11]]) {
+    let sum = 0;
+    for (let i = 0; i < length; i++) sum += Number(cpf[i]) * (position - i);
+    const remainder = (sum * 10) % 11;
+    if ((remainder === 10 ? 0 : remainder) !== Number(cpf[length])) return false;
+  }
+
+  return true;
+};
+
+const isValidCnpj = (value: string) => {
+  const cnpj = onlyDigits(value);
+  if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj)) return false;
+
+  const weightSets = [
+    [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
+    [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2],
+  ];
+
+  for (const weights of weightSets) {
+    let sum = 0;
+    for (let i = 0; i < weights.length; i++) sum += Number(cnpj[i]) * weights[i];
+    const remainder = sum % 11;
+    if ((remainder < 2 ? 0 : 11 - remainder) !== Number(cnpj[weights.length])) return false;
+  }
+
+  return true;
+};
+
 const paymentMethods = [
   'Dinheiro',
   'PIX',
@@ -1208,11 +1260,14 @@ type SaleCartItem = {
   unitPrice: number;
   stockQuantity: number;
   quantity: number;
+  isPersonalized: boolean;
   personalization: string;
   isPersonalizable: boolean;
 };
 
 const initialSaleCustomer = {
+  customerType: 'cpf' as 'cpf' | 'cnpj',
+  customerDocument: '',
   customerName: '',
   phone: '',
   address: '',
@@ -1268,6 +1323,24 @@ function SalesManagement({
     [orders],
   );
 
+  const isCnpj = customer.customerType === 'cnpj';
+  const documentDigits = onlyDigits(customer.customerDocument);
+  const isDocumentValid = isCnpj ? isValidCnpj(documentDigits) : isValidCpf(documentDigits);
+  const showDocumentError = documentDigits.length > 0 && !isDocumentValid;
+
+  const changeCustomerType = (type: 'cpf' | 'cnpj') => {
+    // Trocar o tipo limpa o documento: as mascaras e tamanhos sao diferentes
+    setCustomer((current) => ({ ...current, customerType: type, customerDocument: '' }));
+    setMessage('');
+  };
+
+  const changeDocument = (value: string) => {
+    setCustomer((current) => ({
+      ...current,
+      customerDocument: current.customerType === 'cnpj' ? formatCnpj(value) : formatCpf(value),
+    }));
+  };
+
   const addProduct = (product: Product) => {
     setMessage('');
     setCart((current) => {
@@ -1293,6 +1366,10 @@ function SalesManagement({
           unitPrice: Number(product.promotionalPrice || product.salePrice || product.price || 0),
           stockQuantity: product.stockQuantity,
           quantity: 1,
+          // Produto cadastrado como personalizavel ja entra marcado, mas o
+          // vendedor pode desmarcar (venda sem personalizacao) ou marcar
+          // qualquer outro item.
+          isPersonalized: Boolean(product.isPersonalizable),
           personalization: '',
           isPersonalizable: Boolean(product.isPersonalizable),
         },
@@ -1313,6 +1390,16 @@ function SalesManagement({
   const changePersonalization = (productId: string, value: string) => {
     setCart((current) =>
       current.map((item) => (item.productId === productId ? { ...item, personalization: value } : item)),
+    );
+  };
+
+  const togglePersonalized = (productId: string, checked: boolean) => {
+    setCart((current) =>
+      current.map((item) =>
+        item.productId === productId
+          ? { ...item, isPersonalized: checked, personalization: checked ? item.personalization : '' }
+          : item,
+      ),
     );
   };
 
@@ -1340,6 +1427,11 @@ function SalesManagement({
       return;
     }
 
+    if (documentDigits.length > 0 && !isDocumentValid) {
+      setMessage(isCnpj ? 'CNPJ invalido. Confira os numeros digitados.' : 'CPF invalido. Confira os numeros digitados.');
+      return;
+    }
+
     setIsSaving(true);
     setMessage('');
 
@@ -1351,6 +1443,8 @@ function SalesManagement({
           Authorization: `Bearer ${getAuthToken()}`,
         },
         body: JSON.stringify({
+          customerType: customer.customerType,
+          customerDocument: customer.customerDocument,
           customerName: customer.customerName,
           phone: customer.phone,
           address: customer.address,
@@ -1362,6 +1456,7 @@ function SalesManagement({
           items: cart.map((item) => ({
             productId: item.productId,
             quantity: item.quantity,
+            isPersonalized: item.isPersonalized,
             personalization: item.personalization,
           })),
         }),
@@ -1388,15 +1483,21 @@ function SalesManagement({
       'JD PERSONALIZACOES - COMPROVANTE DE VENDA',
       `Data: ${new Date(order.createdAt).toLocaleString('pt-BR')}`,
       `Cliente: ${order.customerName}`,
-      `Telefone: ${order.phone}`,
     ];
 
+    if (order.customerDocument) {
+      lines.push(`${order.customerType === 'cnpj' ? 'CNPJ' : 'CPF'}: ${order.customerDocument}`);
+    }
+
+    lines.push(`Telefone: ${order.phone}`);
     if (order.address) lines.push(`Endereco: ${order.address}`);
     lines.push('', 'ITENS:');
 
     for (const item of order.items as OrderItem[]) {
       lines.push(`${item.quantity}x ${item.name} - ${currency.format(item.lineTotal)}`);
-      if (item.personalization) lines.push(`   Personalizacao: ${item.personalization}`);
+      if (item.isPersonalized) {
+        lines.push(`   Personalizado: ${item.personalization || 'a combinar'}`);
+      }
     }
 
     lines.push('');
@@ -1592,14 +1693,33 @@ function SalesManagement({
                             </div>
                           </div>
 
-                          {item.isPersonalizable && (
-                            <input
-                              value={item.personalization}
-                              onChange={(event) => changePersonalization(item.productId, event.target.value)}
-                              className="mt-3 h-10 w-full rounded-xl border border-brand-accent/20 bg-brand-accent/[0.04] px-3 text-xs font-medium text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
-                              placeholder="Personalizacao: nome, arte, cor..."
-                            />
-                          )}
+                          <div className="mt-3 border-t border-white/5 pt-3">
+                            <label className="flex w-fit cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 transition hover:border-brand-accent/40">
+                              <input
+                                type="checkbox"
+                                checked={item.isPersonalized}
+                                onChange={(event) => togglePersonalized(item.productId, event.target.checked)}
+                                className="h-4 w-4 accent-brand-accent"
+                              />
+                              <span className="text-[10px] font-black uppercase tracking-widest text-white/60">
+                                Produto personalizado
+                              </span>
+                              {item.isPersonalizable && (
+                                <span className="text-[9px] font-bold uppercase tracking-widest text-brand-accent/70">
+                                  Personalizavel
+                                </span>
+                              )}
+                            </label>
+
+                            {item.isPersonalized && (
+                              <input
+                                value={item.personalization}
+                                onChange={(event) => changePersonalization(item.productId, event.target.value)}
+                                className="mt-2 h-10 w-full rounded-xl border border-brand-accent/20 bg-brand-accent/[0.04] px-3 text-xs font-medium text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
+                                placeholder="Detalhes da personalizacao: nome, arte, cor..."
+                              />
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1608,16 +1728,71 @@ function SalesManagement({
 
                 <div className="border-t border-white/5 pt-6">
                   <h2 className="mb-4 text-sm font-black uppercase tracking-widest text-white/70">Dados do cliente</h2>
+
+                  <div className="mb-4 flex flex-wrap gap-2">
+                    {([
+                      { value: 'cpf', label: 'Pessoa fisica (CPF)' },
+                      { value: 'cnpj', label: 'Pessoa juridica (CNPJ)' },
+                    ] as const).map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => changeCustomerType(option.value)}
+                        className={cn(
+                          'flex h-11 items-center gap-2 rounded-xl border px-4 text-[10px] font-black uppercase tracking-widest transition',
+                          customer.customerType === option.value
+                            ? 'border-brand-accent bg-brand-accent/10 text-brand-accent'
+                            : 'border-white/10 text-white/40 hover:border-white/30 hover:text-white/70',
+                        )}
+                      >
+                        {customer.customerType === option.value ? <CheckCircle2 size={14} /> : <User size={14} />}
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="grid gap-4 md:grid-cols-2">
                     <label className="space-y-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do cliente</span>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                        {isCnpj ? 'Razao social' : 'Nome do cliente'}
+                      </span>
                       <input
                         required
                         value={customer.customerName}
                         onChange={(event) => setCustomer((c) => ({ ...c, customerName: event.target.value }))}
                         className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                        placeholder="Nome completo"
+                        placeholder={isCnpj ? 'Razao social da empresa' : 'Nome completo'}
                       />
+                    </label>
+
+                    <label className="space-y-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                        {isCnpj ? 'CNPJ' : 'CPF'} (opcional)
+                      </span>
+                      <input
+                        inputMode="numeric"
+                        value={customer.customerDocument}
+                        onChange={(event) => changeDocument(event.target.value)}
+                        className={cn(
+                          'h-12 w-full rounded-xl border bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20',
+                          showDocumentError
+                            ? 'border-red-400/60 focus:border-red-400'
+                            : isDocumentValid
+                              ? 'border-emerald-400/50 focus:border-emerald-400'
+                              : 'border-white/10 focus:border-brand-accent',
+                        )}
+                        placeholder={isCnpj ? '00.000.000/0000-00' : '000.000.000-00'}
+                      />
+                      {showDocumentError && (
+                        <p className="text-[10px] font-bold uppercase leading-relaxed text-red-200/80">
+                          {isCnpj ? 'CNPJ invalido' : 'CPF invalido'}
+                        </p>
+                      )}
+                      {isDocumentValid && (
+                        <p className="text-[10px] font-bold uppercase leading-relaxed text-emerald-200/70">
+                          {isCnpj ? 'CNPJ valido' : 'CPF valido'}
+                        </p>
+                      )}
                     </label>
                     <label className="space-y-2">
                       <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Telefone / WhatsApp</span>
@@ -1750,8 +1925,16 @@ function SalesManagement({
                       <div className="text-sm font-black uppercase">{order.customerName}</div>
                       <div className="mt-1 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
                         <span>{new Date(order.createdAt).toLocaleString('pt-BR')}</span>
+                        {order.customerDocument && (
+                          <span>
+                            {order.customerType === 'cnpj' ? 'CNPJ' : 'CPF'} {order.customerDocument}
+                          </span>
+                        )}
                         <span>{order.items.length} {order.items.length === 1 ? 'item' : 'itens'}</span>
                         {order.paymentMethod && <span>{order.paymentMethod}</span>}
+                        {(order.items as OrderItem[]).some((item) => item.isPersonalized) && (
+                          <span className="text-brand-accent">Personalizado</span>
+                        )}
                         {order.sellerName && <span>Vendedor: {order.sellerName}</span>}
                       </div>
                     </div>
