@@ -12,6 +12,94 @@ function decimalToNumber(value) {
   return value === null || value === undefined ? null : Number(value);
 }
 
+function uniqueStrings(values) {
+  return Array.from(new Set(values.map((value) => String(value || "").trim()).filter(Boolean)));
+}
+
+// Faixas de atacado: normaliza, descarta linhas vazias e ordena por quantidade.
+// Uma quantidade minima repetida e mantida uma unica vez (a ultima informada).
+function parsePriceTiers(rawTiers) {
+  if (!Array.isArray(rawTiers)) return [];
+
+  const byQuantity = new Map();
+
+  for (const tier of rawTiers) {
+    const minQuantity = Math.trunc(Number(tier?.minQuantity));
+    const unitPrice = Number(tier?.unitPrice);
+
+    // Linha em branco na tela nao vira faixa
+    if (!Number.isFinite(minQuantity) && !Number.isFinite(unitPrice)) continue;
+    if (tier?.minQuantity === "" && tier?.unitPrice === "") continue;
+
+    byQuantity.set(minQuantity, { minQuantity, unitPrice });
+  }
+
+  return Array.from(byQuantity.values())
+    .sort((a, b) => a.minQuantity - b.minQuantity)
+    .map((tier, index) => ({ ...tier, position: index }));
+}
+
+function validatePriceTiers(tiers, salePrice) {
+  for (const tier of tiers) {
+    if (!Number.isFinite(tier.minQuantity) || tier.minQuantity < 2) {
+      return "Cada faixa de atacado precisa de uma quantidade minima de 2 unidades ou mais.";
+    }
+    if (!Number.isFinite(tier.unitPrice) || tier.unitPrice < 0) {
+      return "Informe um preco valido para cada faixa de atacado.";
+    }
+    if (Number.isFinite(salePrice) && tier.unitPrice > salePrice) {
+      return `A faixa de ${tier.minQuantity} unidades esta mais cara que o preco de venda.`;
+    }
+  }
+
+  // Faixas maiores precisam ser mais baratas, senao o cliente e punido por comprar mais
+  for (let index = 1; index < tiers.length; index += 1) {
+    if (tiers[index].unitPrice > tiers[index - 1].unitPrice) {
+      return `A faixa de ${tiers[index].minQuantity} unidades precisa custar no maximo o mesmo que a faixa de ${tiers[index - 1].minQuantity} unidades.`;
+    }
+  }
+
+  return null;
+}
+
+// Grade de variacoes: cada linha e uma combinacao cor/tamanho com estoque proprio
+function parseVariants(rawVariants) {
+  if (!Array.isArray(rawVariants)) return [];
+
+  return rawVariants
+    .map((variant) => ({
+      color: String(variant?.color || "").trim(),
+      size: String(variant?.size || "").trim(),
+      sku: String(variant?.sku || "").trim().toUpperCase() || null,
+      stockQuantity: Math.trunc(Number(variant?.stockQuantity ?? 0)),
+      priceDelta: Number(variant?.priceDelta ?? 0),
+      imageUrl: String(variant?.imageUrl || "").trim() || null,
+    }))
+    .filter((variant) => variant.color || variant.size)
+    .map((variant, index) => ({ ...variant, position: index }));
+}
+
+function validateVariants(variants) {
+  const seen = new Set();
+
+  for (const variant of variants) {
+    const key = `${variant.color.toLowerCase()}|${variant.size.toLowerCase()}`;
+    if (seen.has(key)) {
+      return `A variacao ${[variant.color, variant.size].filter(Boolean).join(" / ")} esta repetida.`;
+    }
+    seen.add(key);
+
+    if (!Number.isFinite(variant.stockQuantity) || variant.stockQuantity < 0) {
+      return "O estoque de cada variacao precisa ser um numero igual ou maior que zero.";
+    }
+    if (!Number.isFinite(variant.priceDelta)) {
+      return "O acrescimo de preco de cada variacao precisa ser um numero.";
+    }
+  }
+
+  return null;
+}
+
 function mapProduct(product) {
   const gallery = product.images || [];
   const imageUrls = [
@@ -20,6 +108,13 @@ function mapProduct(product) {
   ].filter(Boolean);
 
   const categoryName = product.category?.name || "Sem categoria";
+  const variants = (product.variants || []).map((variant) => ({
+    ...variant,
+    priceDelta: Number(variant.priceDelta),
+  }));
+  const priceTiers = (product.priceTiers || [])
+    .map((tier) => ({ ...tier, unitPrice: Number(tier.unitPrice) }))
+    .sort((a, b) => a.minQuantity - b.minQuantity);
 
   return {
     ...product,
@@ -29,12 +124,17 @@ function mapProduct(product) {
     imageGallery: gallery,
     personalizationArts: product.personalizationArts || [],
     predefinedPersonalizationArts: product.personalizationArts || [],
+    priceTiers,
+    variants,
+    // Formato antigo mantido para a vitrine, que lista apenas os nomes
+    variations: {
+      colors: uniqueStrings(variants.map((variant) => variant.color)),
+      types: uniqueStrings(variants.map((variant) => variant.size)),
+    },
     price: Number(product.salePrice),
     salePrice: Number(product.salePrice),
     costPrice: decimalToNumber(product.costPrice),
     promotionalPrice: decimalToNumber(product.promotionalPrice),
-    retailPrice: decimalToNumber(product.retailPrice),
-    retailMinQuantity: product.retailMinQuantity ?? 0,
     grossWeight: Number(product.weight),
     weight: Number(product.weight),
     length: decimalToNumber(product.length),
@@ -109,6 +209,8 @@ const productInclude = {
   category: true,
   images: { orderBy: { position: "asc" } },
   personalizationArts: { orderBy: { position: "asc" } },
+  priceTiers: { orderBy: { minQuantity: "asc" } },
+  variants: { orderBy: { position: "asc" } },
 };
 
 function parseProductBody(body) {
@@ -118,12 +220,13 @@ function parseProductBody(body) {
   const salePrice = Number(body.salePrice ?? body.price);
   const costPrice = body.costPrice !== "" && body.costPrice !== undefined ? Number(body.costPrice) : null;
   const promotionalPrice = body.promotionalPrice !== "" && body.promotionalPrice !== undefined ? Number(body.promotionalPrice) : null;
-  const retailPrice = body.retailPrice !== "" && body.retailPrice !== undefined && body.retailPrice !== null ? Number(body.retailPrice) : null;
-  const retailMinQuantity = body.retailMinQuantity !== "" && body.retailMinQuantity !== undefined && body.retailMinQuantity !== null
-    ? Math.trunc(Number(body.retailMinQuantity))
-    : 0;
+  const priceTiers = parsePriceTiers(body.priceTiers);
+  const variants = parseVariants(body.variants);
   const weight = Number(body.weight ?? body.grossWeight);
-  const stockQuantity = Number(body.stockQuantity ?? body.stock ?? 0);
+  // Com grade cadastrada o estoque do produto e a soma das variacoes
+  const stockQuantity = variants.length > 0
+    ? variants.reduce((total, variant) => total + (Number.isFinite(variant.stockQuantity) ? variant.stockQuantity : 0), 0)
+    : Number(body.stockQuantity ?? body.stock ?? 0);
   const minimumStock = Number(body.minimumStock ?? 0);
   const length = body.length !== "" && body.length !== undefined ? Number(body.length) : null;
   const width = body.width !== "" && body.width !== undefined ? Number(body.width) : null;
@@ -159,8 +262,8 @@ function parseProductBody(body) {
     salePrice,
     costPrice,
     promotionalPrice,
-    retailPrice,
-    retailMinQuantity,
+    priceTiers,
+    variants,
     weight,
     stockQuantity,
     minimumStock,
@@ -181,15 +284,13 @@ function validateParsedProduct(parsed) {
   }
   if (parsed.costPrice !== null && (!Number.isFinite(parsed.costPrice) || parsed.costPrice < 0)) return "Preco de custo invalido.";
   if (parsed.promotionalPrice !== null && (!Number.isFinite(parsed.promotionalPrice) || parsed.promotionalPrice < 0)) return "Preco promocional invalido.";
-  if (parsed.retailPrice !== null && (!Number.isFinite(parsed.retailPrice) || parsed.retailPrice < 0)) return "Preco de varejo invalido.";
-  if (!Number.isFinite(parsed.retailMinQuantity) || parsed.retailMinQuantity < 0) return "Quantidade minima para varejo invalida.";
-  // Preco de varejo so faz sentido a partir de 2 unidades
-  if (parsed.retailPrice !== null && parsed.retailMinQuantity < 2) {
-    return "Informe a partir de quantas unidades o preco de varejo vale (minimo 2).";
-  }
-  if (parsed.retailPrice === null && parsed.retailMinQuantity > 0) {
-    return "Informe o preco de varejo ou deixe a quantidade minima em branco.";
-  }
+
+  const tierError = validatePriceTiers(parsed.priceTiers, parsed.salePrice);
+  if (tierError) return tierError;
+
+  const variantError = validateVariants(parsed.variants);
+  if (variantError) return variantError;
+
   if (parsed.ncm.length !== 8) return "NCM deve conter 8 digitos.";
   return null;
 }
@@ -262,7 +363,6 @@ router.post("/sync-ibpt", authMiddleware, roleMiddleware(["admin"]), async (req,
           description: product.shortDescription || product.longDescription || product.name,
           unit: product.unit,
           salePrice: product.salePrice,
-          gtin: product.gtin,
         });
 
         if (ibptResult.skipped) {
@@ -316,8 +416,6 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         salePrice: parsed.salePrice,
         costPrice: parsed.costPrice,
         promotionalPrice: parsed.promotionalPrice,
-        retailPrice: parsed.retailPrice,
-        retailMinQuantity: parsed.retailMinQuantity,
         stockQuantity: Number.isFinite(parsed.stockQuantity) ? parsed.stockQuantity : 0,
         minimumStock: Number.isFinite(parsed.minimumStock) ? parsed.minimumStock : 0,
         status: normalizeProductStatus(parsed.stockQuantity, body.status),
@@ -327,15 +425,14 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         height: parsed.height,
         unit: body.unit ? String(body.unit).toUpperCase() : "UN",
         ncm: parsed.ncm,
-        gtin: body.gtin ? String(body.gtin).replace(/\D/g, "") : null,
-        cest: cosmosResult.data?.cest || parsed.providedCest,
+        // O CEST digitado no cadastro sempre vence a sugestao da integracao
+        cest: parsed.providedCest || cosmosResult.data?.cest || null,
         origin: String(body.origin),
         metaTitle: body.metaTitle ? String(body.metaTitle).trim() : "",
         metaDescription: body.metaDescription ? String(body.metaDescription).trim() : "",
         tags: parsed.tags,
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
-        variations: body.variations || undefined,
         categoryId: category.id,
         images: {
           create: parsed.uniqueImages.map((url, index) => ({
@@ -348,6 +445,8 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         personalizationArts: {
           create: Boolean(body.isPersonalizable) ? parsed.personalizationArts : [],
         },
+        priceTiers: { create: parsed.priceTiers },
+        variants: { create: parsed.variants },
       },
       include: productInclude,
     });
@@ -357,7 +456,6 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
       description: body.shortDescription || body.longDescription || body.description || body.name,
       unit: body.unit || "UN",
       salePrice: parsed.salePrice,
-      gtin: body.gtin,
     });
 
     return res.status(201).json({
@@ -412,8 +510,6 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         salePrice: parsed.salePrice,
         costPrice: parsed.costPrice,
         promotionalPrice: parsed.promotionalPrice,
-        retailPrice: parsed.retailPrice,
-        retailMinQuantity: parsed.retailMinQuantity,
         stockQuantity: Number.isFinite(parsed.stockQuantity) ? parsed.stockQuantity : 0,
         minimumStock: Number.isFinite(parsed.minimumStock) ? parsed.minimumStock : 0,
         status: normalizeProductStatus(parsed.stockQuantity, body.status),
@@ -423,15 +519,14 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         height: parsed.height,
         unit: body.unit ? String(body.unit).toUpperCase() : "UN",
         ncm: parsed.ncm,
-        gtin: body.gtin ? String(body.gtin).replace(/\D/g, "") : null,
-        cest: cosmosResult.data?.cest || parsed.providedCest,
+        // O CEST digitado no cadastro sempre vence a sugestao da integracao
+        cest: parsed.providedCest || cosmosResult.data?.cest || null,
         origin: String(body.origin),
         metaTitle: body.metaTitle ? String(body.metaTitle).trim() : "",
         metaDescription: body.metaDescription ? String(body.metaDescription).trim() : "",
         tags: parsed.tags,
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
-        variations: body.variations || undefined,
         categoryId: category.id,
         images: {
           deleteMany: {},
@@ -446,6 +541,8 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
           deleteMany: {},
           create: Boolean(body.isPersonalizable) ? parsed.personalizationArts : [],
         },
+        priceTiers: { deleteMany: {}, create: parsed.priceTiers },
+        variants: { deleteMany: {}, create: parsed.variants },
       },
       include: productInclude,
     });
@@ -455,7 +552,6 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
       description: body.shortDescription || body.longDescription || body.description || body.name,
       unit: body.unit || "UN",
       salePrice: parsed.salePrice,
-      gtin: body.gtin,
     });
 
     return res.json({

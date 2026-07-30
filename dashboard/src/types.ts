@@ -10,8 +10,7 @@ export interface Product {
   salePrice: number;
   costPrice?: number | null;
   promotionalPrice?: number | null;
-  retailPrice?: number | null;
-  retailMinQuantity?: number;
+  priceTiers?: ProductPriceTier[];
   grossWeight: number;
   weight: number;
   length?: number | null;
@@ -19,7 +18,6 @@ export interface Product {
   height?: number | null;
   unit: string;
   ncm: string;
-  gtin?: string | null;
   cest?: string | null;
   origin: string;
   category: string;
@@ -30,6 +28,7 @@ export interface Product {
   isPersonalizable?: boolean;
   personalizationArts?: ProductPersonalizationArt[];
   predefinedPersonalizationArts?: ProductPersonalizationArt[];
+  variants?: ProductVariant[];
   variations?: {
     colors?: string[];
     types?: string[];
@@ -50,6 +49,26 @@ export interface Product {
   ibptValidFrom?: string | null;
   ibptValidUntil?: string | null;
   ibptFetchedAt?: string | null;
+}
+
+/** Faixa de atacado: a partir de `minQuantity` unidades, cada uma sai por `unitPrice`. */
+export interface ProductPriceTier {
+  id?: string;
+  minQuantity: number;
+  unitPrice: number;
+  position?: number;
+}
+
+/** Linha da grade de variacoes: combinacao cor/tamanho com estoque proprio. */
+export interface ProductVariant {
+  id?: string;
+  color: string;
+  size: string;
+  sku?: string | null;
+  stockQuantity: number;
+  priceDelta: number;
+  imageUrl?: string | null;
+  position?: number;
 }
 
 export interface Category {
