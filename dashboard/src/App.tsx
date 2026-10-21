@@ -54,7 +54,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, Invoice, Order, OrderItem, Product, ProductPriceTier, ProductVariant, TaxRule, TaxSettings } from './types';
+import { AdminUser, Category, Invoice, Order, OrderItem, Product, ProductPriceTier, ProductVariant, TaxRule, TaxSettings, Integration } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -223,6 +223,7 @@ const menuItems = [
   { id: 'settings', label: 'Configuracoes', icon: Settings, group: 'SISTEMA' },
   { id: 'banners', label: 'Gestao de Banners', icon: ImageIcon, group: 'PERSONALIZACAO' },
   { id: 'taxes', label: 'Tributacao', icon: Percent, group: 'SUPORTE' },
+  { id: 'integrations', label: 'Integracoes', icon: Server, group: 'SUPORTE' },
 ];
 
 const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO', 'SUPORTE'];
@@ -242,6 +243,7 @@ const enabledViews = [
   'users',
   'settings',
   'taxes',
+  'integrations',
 ];
 
 const defaultViewByRole: Record<AdminUser['role'], string> = {
@@ -251,7 +253,7 @@ const defaultViewByRole: Record<AdminUser['role'], string> = {
 
 // A tributacao fica fora do alcance de quem opera a loja: so o login master
 // de suporte enxerga e edita.
-const supportOnlyViews = ['taxes'];
+const supportOnlyViews = ['taxes', 'integrations'];
 
 function canAccessView(user: AdminUser | null | undefined, view: string) {
   if (!enabledViews.includes(view)) return false;
@@ -2685,6 +2687,363 @@ function OrderManagement({
           })
         )}
       </section>
+    </motion.div>
+  );
+}
+
+const integrationEnvironmentLabels: Record<Integration['environment'], string> = {
+  sandbox: 'Homologacao (sandbox)',
+  production: 'Producao',
+};
+
+// Estado editavel de um card, separado do que veio da API
+type IntegrationDraft = {
+  isActive: boolean;
+  environment: Integration['environment'];
+  secret: string;
+  settings: Record<string, string>;
+  notes: string;
+};
+
+const draftFrom = (integration: Integration): IntegrationDraft => ({
+  isActive: integration.isActive,
+  environment: integration.environment,
+  secret: '',
+  settings: { ...(integration.settings || {}) },
+  notes: integration.notes || '',
+});
+
+// Credenciais dos servicos externos (Asaas, Melhor Envio). Area do suporte:
+// a chave nunca volta inteira do servidor, so o final dela.
+function IntegrationManagement() {
+  const [integrations, setIntegrations] = useState<Integration[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, IntegrationDraft>>({});
+  const [isLoading, setIsLoading] = useState(true);
+  const [savingProvider, setSavingProvider] = useState<string | null>(null);
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+
+  const applyList = (list: Integration[]) => {
+    setIntegrations(list);
+    setDrafts(Object.fromEntries(list.map((item) => [item.provider, draftFrom(item)])));
+  };
+
+  const applyOne = (updated: Integration) => {
+    setIntegrations((current) => current.map((item) => (item.provider === updated.provider ? updated : item)));
+    setDrafts((current) => ({ ...current, [updated.provider]: draftFrom(updated) }));
+  };
+
+  const load = async () => {
+    setIsLoading(true);
+    try {
+      const response = await fetch('/api/integrations', { headers: { Authorization: `Bearer ${getAuthToken()}` } });
+      if (!response.ok) throw new Error('Nao foi possivel carregar as integracoes.');
+
+      applyList((await response.json()) as Integration[]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel carregar as integracoes.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const updateDraft = (provider: string, patch: Partial<IntegrationDraft>) => {
+    setDrafts((current) => ({ ...current, [provider]: { ...current[provider], ...patch } }));
+  };
+
+  const updateSetting = (provider: string, key: string, value: string) => {
+    setDrafts((current) => ({
+      ...current,
+      [provider]: { ...current[provider], settings: { ...current[provider].settings, [key]: value } },
+    }));
+  };
+
+  const save = async (integration: Integration) => {
+    const draft = drafts[integration.provider];
+    if (!draft) return;
+
+    setSavingProvider(integration.provider);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/integrations/${integration.provider}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify(draft),
+      });
+      const data = (await response.json().catch(() => ({}))) as Integration & { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel salvar a integracao.');
+
+      applyOne(data);
+      setMessage(`${integration.label} salvo.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar a integracao.');
+    } finally {
+      setSavingProvider(null);
+    }
+  };
+
+  const testConnection = async (integration: Integration) => {
+    setTestingProvider(integration.provider);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/integrations/${integration.provider}/test`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        message?: string;
+        integration?: Integration;
+      };
+
+      if (data.integration) applyOne(data.integration);
+      setMessage(data.message || 'Teste concluido.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel testar a conexao.');
+    } finally {
+      setTestingProvider(null);
+    }
+  };
+
+  const removeSecret = async (integration: Integration) => {
+    setSavingProvider(integration.provider);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/integrations/${integration.provider}/secret`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      });
+      const data = (await response.json().catch(() => ({}))) as Integration & { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel remover a credencial.');
+
+      applyOne(data);
+      setMessage(`Credencial de ${integration.label} removida.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel remover a credencial.');
+    } finally {
+      setSavingProvider(null);
+    }
+  };
+
+  const connectedCount = integrations.filter((item) => item.isActive && (item.hasSecret || item.inheritsFrom)).length;
+
+  return (
+    <motion.div key="integrations" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+      <section className="glass rounded-[2rem] p-6 lg:p-8">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <ShieldCheck size={16} /> Area do suporte
+            </div>
+            <h1 className="text-3xl font-black uppercase tracking-tight">Integracoes</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-white/45">
+              Credenciais dos servicos externos. Ficam cifradas no banco e nunca aparecem inteiras aqui - so os
+              ultimos digitos, para voce conferir qual chave esta em uso.
+            </p>
+          </div>
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-right">
+            <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Ativas</div>
+            <div className="mt-1 text-3xl font-black text-brand-accent">
+              {connectedCount}/{integrations.length}
+            </div>
+          </div>
+        </div>
+
+        {message && (
+          <div className="mt-5 rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-white/60">
+            {message}
+          </div>
+        )}
+      </section>
+
+      {isLoading ? (
+        <div className="glass rounded-[2rem] p-10 text-center text-xs font-black uppercase tracking-widest text-white/30">
+          Carregando...
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {integrations.map((integration) => {
+            const draft = drafts[integration.provider];
+            if (!draft) return null;
+
+            const inherited = integrations.find((item) => item.provider === integration.inheritsFrom);
+            const usaChaveHerdada = Boolean(integration.inheritsFrom) && !integration.hasSecret;
+
+            return (
+              <section key={integration.provider} className="glass rounded-[2rem] p-6 lg:p-8">
+                <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-black uppercase tracking-tight">{integration.label}</h2>
+                      <span
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-widest',
+                          integration.isActive
+                            ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                            : 'border-white/10 text-white/40',
+                        )}
+                      >
+                        {integration.isActive ? 'Ativa' : 'Inativa'}
+                      </span>
+                      <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/40">
+                        {integrationEnvironmentLabels[integration.environment]}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs font-medium text-white/35">{integration.description}</p>
+                    {integration.docsUrl && (
+                      <a
+                        href={integration.docsUrl}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="mt-1 inline-block text-[10px] font-black uppercase tracking-widest text-brand-accent/70 underline"
+                      >
+                        Documentacao do provedor
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col items-start gap-2 lg:items-end">
+                    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition hover:border-brand-accent/40">
+                      <input
+                        type="checkbox"
+                        checked={draft.isActive}
+                        onChange={(event) => updateDraft(integration.provider, { isActive: event.target.checked })}
+                        className="h-4 w-4 accent-brand-accent"
+                      />
+                      <span className="text-[10px] font-black uppercase tracking-widest text-white/60">
+                        Integracao ativa
+                      </span>
+                    </label>
+
+                    {integration.lastCheckedAt && (
+                      <div
+                        className={cn(
+                          'max-w-xs text-right text-[10px] font-bold uppercase leading-relaxed',
+                          integration.lastCheckStatus === 'ok' ? 'text-emerald-200/80' : 'text-red-200/80',
+                        )}
+                      >
+                        {integration.lastCheckStatus === 'ok' ? 'Conexao ok' : 'Falhou'} em{' '}
+                        {new Date(integration.lastCheckedAt).toLocaleString('pt-BR')}
+                        {integration.lastCheckMessage && <div className="normal-case">{integration.lastCheckMessage}</div>}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-12">
+                  <label className="space-y-2 lg:col-span-4">
+                    <span className={fieldLabelClass}>Ambiente</span>
+                    <select
+                      value={draft.environment}
+                      onChange={(event) =>
+                        updateDraft(integration.provider, {
+                          environment: event.target.value as Integration['environment'],
+                        })
+                      }
+                      className={selectClass}
+                    >
+                      {(Object.keys(integrationEnvironmentLabels) as Integration['environment'][]).map((env) => (
+                        <option key={env} value={env}>
+                          {integrationEnvironmentLabels[env]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-2 lg:col-span-8">
+                    <span className={fieldLabelClass}>{integration.secretLabel}</span>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={draft.secret}
+                      onChange={(event) => updateDraft(integration.provider, { secret: event.target.value })}
+                      className={inputClass}
+                      placeholder={
+                        integration.hasSecret
+                          ? `Salva: ${integration.secretHint} - preencha so para trocar`
+                          : usaChaveHerdada && inherited?.hasSecret
+                            ? `Usando a chave de ${inherited.label}`
+                            : 'Cole a credencial do provedor'
+                      }
+                    />
+                    {usaChaveHerdada && (
+                      <p className={hintClass}>
+                        {inherited?.hasSecret
+                          ? `Sem chave propria, usa a de ${inherited.label}.`
+                          : `Configure ${inherited?.label} primeiro ou informe uma chave propria.`}
+                      </p>
+                    )}
+                  </label>
+
+                  {integration.fields.map((field) => (
+                    <label key={field.key} className="space-y-2 lg:col-span-6">
+                      <span className={fieldLabelClass}>{field.label}</span>
+                      <input
+                        value={draft.settings[field.key] || ''}
+                        onChange={(event) => updateSetting(integration.provider, field.key, event.target.value)}
+                        className={inputClass}
+                      />
+                    </label>
+                  ))}
+
+                  <label className="space-y-2 lg:col-span-12">
+                    <span className={fieldLabelClass}>Observacoes</span>
+                    <input
+                      value={draft.notes}
+                      onChange={(event) => updateDraft(integration.provider, { notes: event.target.value })}
+                      className={inputClass}
+                      placeholder="Conta usada, contato do provedor, data da troca de chave..."
+                    />
+                  </label>
+                </div>
+
+                <div className="mt-5 flex flex-col gap-3 border-t border-white/5 pt-5 sm:flex-row sm:justify-end">
+                  {integration.hasSecret && (
+                    <button
+                      type="button"
+                      onClick={() => removeSecret(integration)}
+                      disabled={savingProvider === integration.provider}
+                      className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-4 text-xs font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/50 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Trash2 size={16} /> Remover credencial
+                    </button>
+                  )}
+
+                  <AdminButton
+                    type="button"
+                    variant="outline"
+                    className="h-12"
+                    disabled={testingProvider === integration.provider}
+                    onClick={() => testConnection(integration)}
+                  >
+                    <Server size={16} />
+                    {testingProvider === integration.provider ? 'Testando' : 'Testar conexao'}
+                  </AdminButton>
+
+                  <AdminButton
+                    type="button"
+                    className="h-12"
+                    disabled={savingProvider === integration.provider}
+                    onClick={() => save(integration)}
+                  >
+                    <Save size={16} />
+                    {savingProvider === integration.provider ? 'Salvando' : 'Salvar'}
+                  </AdminButton>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
     </motion.div>
   );
 }
@@ -6844,6 +7203,8 @@ export default function App() {
                   .catch(() => undefined)
               }
             />
+          ) : visibleActiveView === 'integrations' ? (
+            <IntegrationManagement />
           ) : visibleActiveView === 'taxes' ? (
             <TaxManagement categories={categories} />
           ) : visibleActiveView === 'settings' ? (

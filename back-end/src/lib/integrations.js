@@ -1,0 +1,181 @@
+const crypto = require("crypto");
+
+// Credenciais de servico externo movimentam dinheiro e emitem documento fiscal.
+// Por isso ficam cifradas no banco (AES-256-GCM) e so sao decifradas na hora de
+// falar com o provedor. A chave vem de INTEGRATIONS_SECRET; sem ela caimos no
+// JWT_SECRET para nao travar o ambiente local.
+function encryptionKey() {
+  const source = process.env.INTEGRATIONS_SECRET || process.env.JWT_SECRET || "";
+
+  if (!source) {
+    throw new Error("Configure INTEGRATIONS_SECRET (ou JWT_SECRET) para guardar credenciais.");
+  }
+
+  return crypto.createHash("sha256").update(source).digest();
+}
+
+function encryptSecret(value) {
+  const plain = String(value || "");
+  if (!plain) return "";
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+
+  return `v1:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
+}
+
+function decryptSecret(stored) {
+  const value = String(stored || "");
+  if (!value) return "";
+
+  // Valor gravado antes da cifragem continua legivel
+  if (!value.startsWith("v1:")) return value;
+
+  try {
+    const [, iv, tag, payload] = value.split(":");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(iv, "base64"));
+    decipher.setAuthTag(Buffer.from(tag, "base64"));
+
+    return Buffer.concat([decipher.update(Buffer.from(payload, "base64")), decipher.final()]).toString("utf8");
+  } catch (error) {
+    console.error("Nao foi possivel decifrar a credencial da integracao.", error.message);
+    return "";
+  }
+}
+
+/** Mostra apenas o fim da credencial, o suficiente para conferir qual esta salva. */
+function maskSecret(stored) {
+  const plain = decryptSecret(stored);
+  if (!plain) return "";
+
+  const tail = plain.slice(-4);
+  return `${"•".repeat(Math.min(Math.max(plain.length - 4, 4), 20))}${tail}`;
+}
+
+// Cada provedor declara os campos proprios e como testar a conexao.
+const PROVIDERS = {
+  asaas_payments: {
+    label: "Asaas - Pagamentos",
+    description: "Cobranca por PIX, boleto e cartao.",
+    secretLabel: "Chave de API (access_token)",
+    docsUrl: "https://docs.asaas.com",
+    fields: [
+      { key: "walletId", label: "Wallet ID (opcional)", type: "text" },
+      { key: "webhookToken", label: "Token do webhook", type: "text" },
+    ],
+    baseUrl: (environment) =>
+      environment === "production" ? "https://api.asaas.com/v3" : "https://api-sandbox.asaas.com/v3",
+    check: async ({ secret, baseUrl }) => {
+      const response = await fetch(`${baseUrl}/myAccount`, {
+        headers: { access_token: secret, accept: "application/json" },
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const body = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const detail = body?.errors?.[0]?.description || `HTTP ${response.status}`;
+        throw new Error(detail);
+      }
+
+      return `Conectado${body?.name ? ` a conta ${body.name}` : ""}.`;
+    },
+  },
+
+  asaas_invoices: {
+    label: "Asaas - Notas Fiscais",
+    description: "Emissao de nota fiscal de servico pela mesma conta Asaas.",
+    secretLabel: "Chave de API (deixe vazio para usar a de Pagamentos)",
+    docsUrl: "https://docs.asaas.com",
+    inheritsFrom: "asaas_payments",
+    fields: [
+      { key: "municipalServiceCode", label: "Codigo do servico municipal", type: "text" },
+      { key: "municipalServiceName", label: "Descricao do servico", type: "text" },
+    ],
+    baseUrl: (environment) =>
+      environment === "production" ? "https://api.asaas.com/v3" : "https://api-sandbox.asaas.com/v3",
+    check: async ({ secret, baseUrl }) => {
+      const response = await fetch(`${baseUrl}/invoices?limit=1`, {
+        headers: { access_token: secret, accept: "application/json" },
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const body = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        const detail = body?.errors?.[0]?.description || `HTTP ${response.status}`;
+        throw new Error(detail);
+      }
+
+      return "Conectado ao servico de notas fiscais.";
+    },
+  },
+
+  melhor_envio: {
+    label: "Melhor Envio - Fretes",
+    description: "Cotacao de frete e geracao de etiquetas.",
+    secretLabel: "Token de acesso",
+    docsUrl: "https://docs.melhorenvio.com.br",
+    fields: [
+      { key: "fromPostalCode", label: "CEP de origem", type: "text" },
+      { key: "userAgent", label: "Identificacao do app (User-Agent)", type: "text" },
+    ],
+    baseUrl: (environment) =>
+      environment === "production" ? "https://melhorenvio.com.br/api/v2" : "https://sandbox.melhorenvio.com.br/api/v2",
+    check: async ({ secret, baseUrl, settings }) => {
+      const response = await fetch(`${baseUrl}/me`, {
+        headers: {
+          Authorization: `Bearer ${secret}`,
+          accept: "application/json",
+          "User-Agent": settings?.userAgent || "JDPersonalizacoes",
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const body = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(body?.message || `HTTP ${response.status}`);
+      }
+
+      return `Conectado${body?.firstname ? ` como ${body.firstname}` : ""}.`;
+    },
+  },
+};
+
+const PROVIDER_IDS = Object.keys(PROVIDERS);
+
+/** Formato devolvido para a tela: sem a credencial, so o indicio dela. */
+function mapIntegration(provider, row) {
+  const definition = PROVIDERS[provider];
+
+  return {
+    provider,
+    label: definition.label,
+    description: definition.description,
+    secretLabel: definition.secretLabel,
+    docsUrl: definition.docsUrl,
+    inheritsFrom: definition.inheritsFrom || null,
+    fields: definition.fields,
+    isActive: row?.isActive ?? false,
+    environment: row?.environment || "sandbox",
+    hasSecret: Boolean(row?.secret),
+    secretHint: maskSecret(row?.secret),
+    settings: row?.settings || {},
+    notes: row?.notes || "",
+    lastCheckedAt: row?.lastCheckedAt || null,
+    lastCheckStatus: row?.lastCheckStatus || "",
+    lastCheckMessage: row?.lastCheckMessage || "",
+  };
+}
+
+module.exports = {
+  PROVIDERS,
+  PROVIDER_IDS,
+  decryptSecret,
+  encryptSecret,
+  mapIntegration,
+  maskSecret,
+};

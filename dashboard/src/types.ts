@@ -95,6 +95,33 @@ export interface TaxSettings {
   notes: string;
 }
 
+/** Campo proprio de um provedor de integracao. */
+export interface IntegrationField {
+  key: string;
+  label: string;
+  type: string;
+}
+
+/** Credencial de servico externo. O segredo nunca chega inteiro: so `secretHint`. */
+export interface Integration {
+  provider: string;
+  label: string;
+  description: string;
+  secretLabel: string;
+  docsUrl?: string;
+  inheritsFrom?: string | null;
+  fields: IntegrationField[];
+  isActive: boolean;
+  environment: 'sandbox' | 'production';
+  hasSecret: boolean;
+  secretHint: string;
+  settings: Record<string, string>;
+  notes: string;
+  lastCheckedAt?: string | null;
+  lastCheckStatus: string;
+  lastCheckMessage: string;
+}
+
 export interface Category {
   id: string;
   name: string;

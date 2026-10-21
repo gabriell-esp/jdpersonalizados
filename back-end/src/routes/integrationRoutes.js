@@ -1,0 +1,162 @@
+const express = require("express");
+const prisma = require("../lib/prisma");
+const authMiddleware = require("../middlewares/authMiddleware");
+const supportMiddleware = require("../middlewares/supportMiddleware");
+const {
+  PROVIDERS,
+  PROVIDER_IDS,
+  decryptSecret,
+  encryptSecret,
+  mapIntegration,
+} = require("../lib/integrations");
+
+const router = express.Router();
+
+const ENVIRONMENTS = ["sandbox", "production"];
+
+// Credenciais de servico externo: so o suporte configura.
+router.use(authMiddleware, supportMiddleware);
+
+async function loadRows() {
+  const rows = await prisma.integration.findMany();
+  return new Map(rows.map((row) => [row.provider, row]));
+}
+
+// A nota fiscal pode usar a chave da conta de pagamentos, para nao duplicar
+async function resolveSecret(provider, rowsByProvider) {
+  const own = decryptSecret(rowsByProvider.get(provider)?.secret);
+  if (own) return own;
+
+  const inherits = PROVIDERS[provider].inheritsFrom;
+  if (!inherits) return "";
+
+  return decryptSecret(rowsByProvider.get(inherits)?.secret);
+}
+
+router.get("/", async (req, res) => {
+  const rows = await loadRows();
+  return res.json(PROVIDER_IDS.map((provider) => mapIntegration(provider, rows.get(provider))));
+});
+
+router.put("/:provider", async (req, res) => {
+  try {
+    const { provider } = req.params;
+    if (!PROVIDER_IDS.includes(provider)) {
+      return res.status(404).json({ message: "Integracao nao encontrada." });
+    }
+
+    const body = req.body || {};
+    const environment = ENVIRONMENTS.includes(body.environment) ? body.environment : "sandbox";
+    const existing = await prisma.integration.findUnique({ where: { provider } });
+
+    // Campo de credencial em branco significa "manter a que ja esta salva"
+    const informedSecret = String(body.secret || "").trim();
+    const secret = informedSecret ? encryptSecret(informedSecret) : existing?.secret || "";
+
+    if (body.isActive && !secret && !PROVIDERS[provider].inheritsFrom) {
+      return res.status(400).json({ message: "Informe a credencial antes de ativar a integracao." });
+    }
+
+    // Guarda apenas os campos que o provedor declara
+    const allowed = PROVIDERS[provider].fields.map((field) => field.key);
+    const settings = {};
+    for (const key of allowed) {
+      const value = body.settings?.[key];
+      if (value !== undefined && value !== null) settings[key] = String(value).trim();
+    }
+
+    const data = {
+      isActive: Boolean(body.isActive),
+      environment,
+      secret,
+      settings,
+      notes: String(body.notes || "").trim(),
+    };
+
+    const row = existing
+      ? await prisma.integration.update({ where: { provider }, data })
+      : await prisma.integration.create({ data: { provider, ...data } });
+
+    const rows = await loadRows();
+    rows.set(provider, row);
+    return res.json(mapIntegration(provider, row));
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: error.message || "Erro interno ao salvar a integracao." });
+  }
+});
+
+// Remove a credencial sem apagar os demais ajustes
+router.delete("/:provider/secret", async (req, res) => {
+  try {
+    const { provider } = req.params;
+    if (!PROVIDER_IDS.includes(provider)) {
+      return res.status(404).json({ message: "Integracao nao encontrada." });
+    }
+
+    const existing = await prisma.integration.findUnique({ where: { provider } });
+    if (!existing) return res.status(404).json({ message: "Integracao ainda nao configurada." });
+
+    const row = await prisma.integration.update({
+      where: { provider },
+      data: { secret: "", isActive: false, lastCheckStatus: "", lastCheckMessage: "" },
+    });
+
+    return res.json(mapIntegration(provider, row));
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Erro interno ao remover a credencial." });
+  }
+});
+
+// Conversa de verdade com o provedor para confirmar que a credencial funciona
+router.post("/:provider/test", async (req, res) => {
+  const { provider } = req.params;
+  if (!PROVIDER_IDS.includes(provider)) {
+    return res.status(404).json({ message: "Integracao nao encontrada." });
+  }
+
+  const definition = PROVIDERS[provider];
+  const rows = await loadRows();
+  const row = rows.get(provider);
+  const secret = await resolveSecret(provider, rows);
+
+  if (!secret) {
+    return res.status(400).json({ message: "Salve a credencial antes de testar a conexao." });
+  }
+
+  const environment = row?.environment || "sandbox";
+  let status = "ok";
+  let message = "";
+
+  try {
+    message = await definition.check({
+      secret,
+      baseUrl: definition.baseUrl(environment),
+      settings: row?.settings || {},
+    });
+  } catch (error) {
+    status = "error";
+    message = error.name === "TimeoutError" ? "O provedor nao respondeu a tempo." : error.message;
+  }
+
+  const updated = await prisma.integration.upsert({
+    where: { provider },
+    update: { lastCheckedAt: new Date(), lastCheckStatus: status, lastCheckMessage: message },
+    create: {
+      provider,
+      environment,
+      lastCheckedAt: new Date(),
+      lastCheckStatus: status,
+      lastCheckMessage: message,
+    },
+  });
+
+  return res.status(status === "ok" ? 200 : 502).json({
+    status,
+    message,
+    integration: mapIntegration(provider, updated),
+  });
+});
+
+module.exports = router;
