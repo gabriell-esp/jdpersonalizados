@@ -285,7 +285,8 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const predefinedArts = product.predefinedPersonalizationArts || product.personalizationArts || [];
   const [selectedPredefinedArt, setSelectedPredefinedArt] = useState(predefinedArts[0] || null);
-  const [color, setColor] = useState(product.variations?.colors?.[0] || '');
+  const colorOptions = product.variations?.colors || [];
+  const [color, setColor] = useState(colorOptions[0] || '');
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragOver, setIsDragOver] = useState(false);
@@ -382,11 +383,11 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
           </div>
 
           <div className="space-y-6">
-            {product.variations?.colors && (
+            {colorOptions.length > 0 && (
               <div>
                 <label className="text-[10px] uppercase font-bold text-white/40 block mb-3">Selecione a Cor</label>
                 <div className="flex gap-2">
-                  {product.variations.colors.map(c => (
+                  {colorOptions.map(c => (
                     <button
                       key={c}
                       onClick={() => setColor(c)}

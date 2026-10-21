@@ -53,7 +53,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, Invoice, Order, OrderItem, Product } from './types';
+import { AdminUser, Category, Invoice, Order, OrderItem, Product, ProductPriceTier, ProductVariant } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -137,6 +137,44 @@ const roleLabels: Record<AdminUser['role'], string> = {
   admin: 'Administrador',
   seller: 'Funcionario',
 };
+
+// Estilos compartilhados dos campos de formulario, para os blocos ficarem
+// visualmente iguais em todas as secoes do cadastro.
+const fieldLabelClass = 'text-[10px] font-black uppercase tracking-widest text-white/40';
+const inputClass =
+  'h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent';
+const selectClass =
+  'h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent';
+const textareaClass =
+  'min-h-24 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent';
+const hintClass = 'text-[10px] font-bold uppercase leading-relaxed text-white/35';
+
+// Cada bloco do cadastro de produto: titulo, explicacao opcional, acao no canto
+// e o conteudo em grade propria.
+function FormSection({
+  title,
+  description,
+  action,
+  children,
+}: {
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="rounded-2xl border border-white/5 bg-white/[0.02] p-5">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-[11px] font-black uppercase tracking-[0.2em] text-brand-accent">{title}</h3>
+          {description && <p className="mt-1 max-w-2xl text-xs font-medium leading-relaxed text-white/35">{description}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 // Modais e toasts usam este wrapper no lugar de AnimatePresence: nesta versao
 // da lib motion o elemento que sai roda a animacao mas nao e removido do DOM,
@@ -228,8 +266,6 @@ type ProductFormState = {
   salePrice: string;
   costPrice: string;
   promotionalPrice: string;
-  retailPrice: string;
-  retailMinQuantity: string;
   stockQuantity: string;
   minimumStock: string;
   status: Product['status'];
@@ -239,7 +275,6 @@ type ProductFormState = {
   height: string;
   unit: string;
   ncm: string;
-  gtin: string;
   cest: string;
   origin: string;
   categoryId: string;
@@ -257,6 +292,22 @@ type UploadedProductImage = {
   url: string;
   size: number;
   mimeType: string;
+};
+
+// Linhas editaveis das tabelas de atacado e de variacoes. Os valores ficam como
+// texto enquanto o operador digita e so viram numero na hora de salvar.
+type PriceTierRow = {
+  minQuantity: string;
+  unitPrice: string;
+};
+
+type VariantRow = {
+  color: string;
+  size: string;
+  sku: string;
+  stockQuantity: string;
+  priceDelta: string;
+  imageUrl: string;
 };
 
 type NcmSuggestion = {
@@ -487,8 +538,6 @@ const initialProductForm: ProductFormState = {
   salePrice: '',
   costPrice: '',
   promotionalPrice: '',
-  retailPrice: '',
-  retailMinQuantity: '',
   stockQuantity: '0',
   minimumStock: '0',
   status: 'inactive',
@@ -498,7 +547,6 @@ const initialProductForm: ProductFormState = {
   height: '',
   unit: 'UN',
   ncm: '',
-  gtin: '',
   cest: '',
   origin: '0',
   categoryId: '',
@@ -509,6 +557,9 @@ const initialProductForm: ProductFormState = {
   tags: '',
   isPersonalizable: false,
 };
+
+const emptyPriceTierRow: PriceTierRow = { minQuantity: '', unitPrice: '' };
+const emptyVariantRow: VariantRow = { color: '', size: '', sku: '', stockQuantity: '0', priceDelta: '', imageUrl: '' };
 
 const units = ['UN', 'KG', 'G', 'LT', 'ML', 'CX', 'PC'];
 
@@ -1352,28 +1403,56 @@ function CategoryManagement({
   );
 }
 
-// Preco unitario conforme a quantidade: a partir do minimo vale o preco de
-// varejo; fora isso, o promocional e por fim o de venda. Mesma regra do servidor.
-function resolveUnitPrice(product: Pick<Product, 'salePrice' | 'price' | 'promotionalPrice' | 'retailPrice' | 'retailMinQuantity'>, quantity: number) {
-  const retailPrice = product.retailPrice;
-  const retailMin = product.retailMinQuantity || 0;
+// Faixas de atacado em ordem crescente de quantidade minima
+function sortedPriceTiers(priceTiers?: ProductPriceTier[]) {
+  return (priceTiers || [])
+    .filter((tier) => Number.isFinite(Number(tier.minQuantity)) && Number.isFinite(Number(tier.unitPrice)))
+    .map((tier) => ({ minQuantity: Number(tier.minQuantity), unitPrice: Number(tier.unitPrice) }))
+    .sort((a, b) => a.minQuantity - b.minQuantity);
+}
 
-  if (retailPrice !== null && retailPrice !== undefined && retailMin > 0 && quantity >= retailMin) {
-    return { unitPrice: Number(retailPrice), isRetail: true };
+function basePriceOf(product: Pick<Product, 'salePrice' | 'price' | 'promotionalPrice'>) {
+  return Number(product.promotionalPrice || product.salePrice || product.price || 0);
+}
+
+// Vale a faixa de atacado de maior quantidade minima ja atingida; se o preco
+// promocional estiver mais barato, ele prevalece. Mesma regra do servidor
+// (back-end/src/lib/pricing.js).
+function resolveUnitPrice(
+  product: Pick<Product, 'salePrice' | 'price' | 'promotionalPrice' | 'priceTiers'>,
+  quantity: number,
+) {
+  const basePrice = basePriceOf(product);
+  const tier = sortedPriceTiers(product.priceTiers).reduce<{ minQuantity: number; unitPrice: number } | null>(
+    (match, current) => (quantity >= current.minQuantity ? current : match),
+    null,
+  );
+
+  if (tier && tier.unitPrice < basePrice) {
+    return { unitPrice: tier.unitPrice, isRetail: true };
   }
 
-  return { unitPrice: Number(product.promotionalPrice || product.salePrice || product.price || 0), isRetail: false };
+  return { unitPrice: basePrice, isRetail: false };
+}
+
+// Proxima faixa ainda nao atingida, para avisar quanto falta no carrinho
+function nextPriceTier(priceTiers: { minQuantity: number; unitPrice: number }[], quantity: number) {
+  return priceTiers.find((tier) => tier.minQuantity > quantity) || null;
 }
 
 type SaleCartItem = {
+  // Uma linha por produto+variacao: o mesmo produto pode aparecer em cores diferentes
+  lineId: string;
   productId: string;
+  variantId: string | null;
+  variantLabel: string;
+  priceDelta: number;
   sku: string;
   name: string;
   unit: string;
   unitPrice: number;
   basePrice: number;
-  retailPrice: number | null;
-  retailMinQuantity: number;
+  priceTiers: { minQuantity: number; unitPrice: number }[];
   isRetailPrice: boolean;
   stockQuantity: number;
   quantity: number;
@@ -1382,15 +1461,25 @@ type SaleCartItem = {
   isPersonalizable: boolean;
 };
 
-// Reavalia o preco do item quando a quantidade muda (entra ou sai do varejo)
+const variantLabelOf = (variant: ProductVariant) =>
+  [variant.color, variant.size].filter(Boolean).join(' / ') || 'Variacao';
+
+const cartLineId = (productId: string, variantId?: string | null) => `${productId}::${variantId || ''}`;
+
+// Reavalia o preco do item quando a quantidade muda (entra ou sai de uma faixa).
+// O acrescimo da variacao entra por cima do preco da faixa.
 function applyPriceForQuantity(item: SaleCartItem): SaleCartItem {
-  const usesRetail =
-    item.retailPrice !== null && item.retailMinQuantity > 0 && item.quantity >= item.retailMinQuantity;
+  const tier = item.priceTiers.reduce<{ minQuantity: number; unitPrice: number } | null>(
+    (match, current) => (item.quantity >= current.minQuantity ? current : match),
+    null,
+  );
+  const usesTier = Boolean(tier && tier.unitPrice < item.basePrice);
+  const baseUnit = usesTier && tier ? tier.unitPrice : item.basePrice;
 
   return {
     ...item,
-    unitPrice: usesRetail ? Number(item.retailPrice) : item.basePrice,
-    isRetailPrice: usesRetail,
+    unitPrice: Number((baseUnit + item.priceDelta).toFixed(2)),
+    isRetailPrice: usesTier,
   };
 }
 
@@ -1470,36 +1559,50 @@ function SalesManagement({
     }));
   };
 
-  const addProduct = (product: Product) => {
+  const addProduct = (product: Product, variant?: ProductVariant) => {
     setMessage('');
+
+    const availableStock = variant ? variant.stockQuantity : product.stockQuantity;
+    const label = variant ? `${product.name} (${variantLabelOf(variant)})` : product.name;
+    const lineId = cartLineId(product.id, variant?.id);
+
     setCart((current) => {
-      const existing = current.find((item) => item.productId === product.id);
+      const existing = current.find((item) => item.lineId === lineId);
 
       if (existing) {
-        if (existing.quantity >= product.stockQuantity) {
-          setMessage(`Estoque maximo de ${product.name} atingido (${product.stockQuantity}).`);
+        if (existing.quantity >= availableStock) {
+          setMessage(`Estoque maximo de ${label} atingido (${availableStock}).`);
           return current;
         }
         return current.map((item) =>
-          item.productId === product.id ? applyPriceForQuantity({ ...item, quantity: item.quantity + 1 }) : item,
+          item.lineId === lineId ? applyPriceForQuantity({ ...item, quantity: item.quantity + 1 }) : item,
         );
       }
 
+      if (availableStock < 1) {
+        setMessage(`${label} sem estoque disponivel.`);
+        return current;
+      }
+
       const initial = resolveUnitPrice(product, 1);
+      const priceDelta = variant ? Number(variant.priceDelta) || 0 : 0;
 
       return [
         ...current,
-        {
+        applyPriceForQuantity({
+          lineId,
           productId: product.id,
-          sku: product.sku,
+          variantId: variant?.id || null,
+          variantLabel: variant ? variantLabelOf(variant) : '',
+          priceDelta,
+          sku: variant?.sku || product.sku,
           name: product.name,
           unit: product.unit || 'UN',
-          unitPrice: initial.unitPrice,
-          basePrice: Number(product.promotionalPrice || product.salePrice || product.price || 0),
-          retailPrice: product.retailPrice ?? null,
-          retailMinQuantity: product.retailMinQuantity || 0,
+          unitPrice: initial.unitPrice + priceDelta,
+          basePrice: basePriceOf(product),
+          priceTiers: sortedPriceTiers(product.priceTiers),
           isRetailPrice: initial.isRetail,
-          stockQuantity: product.stockQuantity,
+          stockQuantity: availableStock,
           quantity: 1,
           // Produto cadastrado como personalizavel ja entra marcado, mas o
           // vendedor pode desmarcar (venda sem personalizacao) ou marcar
@@ -1507,39 +1610,39 @@ function SalesManagement({
           isPersonalized: Boolean(product.isPersonalizable),
           personalization: '',
           isPersonalizable: Boolean(product.isPersonalizable),
-        },
+        }),
       ];
     });
   };
 
-  const changeQuantity = (productId: string, quantity: number) => {
+  const changeQuantity = (lineId: string, quantity: number) => {
     setCart((current) =>
       current.map((item) => {
-        if (item.productId !== productId) return item;
+        if (item.lineId !== lineId) return item;
         const next = Math.max(1, Math.min(quantity, item.stockQuantity));
         return applyPriceForQuantity({ ...item, quantity: next });
       }),
     );
   };
 
-  const changePersonalization = (productId: string, value: string) => {
+  const changePersonalization = (lineId: string, value: string) => {
     setCart((current) =>
-      current.map((item) => (item.productId === productId ? { ...item, personalization: value } : item)),
+      current.map((item) => (item.lineId === lineId ? { ...item, personalization: value } : item)),
     );
   };
 
-  const togglePersonalized = (productId: string, checked: boolean) => {
+  const togglePersonalized = (lineId: string, checked: boolean) => {
     setCart((current) =>
       current.map((item) =>
-        item.productId === productId
+        item.lineId === lineId
           ? { ...item, isPersonalized: checked, personalization: checked ? item.personalization : '' }
           : item,
       ),
     );
   };
 
-  const removeItem = (productId: string) => {
-    setCart((current) => current.filter((item) => item.productId !== productId));
+  const removeItem = (lineId: string) => {
+    setCart((current) => current.filter((item) => item.lineId !== lineId));
   };
 
   const resetSale = () => {
@@ -1590,6 +1693,7 @@ function SalesManagement({
           sellerName: currentUser?.name || '',
           items: cart.map((item) => ({
             productId: item.productId,
+            variantId: item.variantId,
             quantity: item.quantity,
             isPersonalized: item.isPersonalized,
             personalization: item.personalization,
@@ -1629,7 +1733,11 @@ function SalesManagement({
     lines.push('', 'ITENS:');
 
     for (const item of order.items as OrderItem[]) {
-      lines.push(`${item.quantity}x ${item.name} - ${currency.format(item.lineTotal)}`);
+      const variant = item.variantLabel ? ` (${item.variantLabel})` : '';
+      lines.push(`${item.quantity}x ${item.name}${variant} - ${currency.format(item.lineTotal)}`);
+      if (item.priceType === 'retail') {
+        lines.push(`   Preco de atacado: ${currency.format(item.unitPrice)} por unidade`);
+      }
       if (item.isPersonalized) {
         lines.push(`   Personalizado: ${item.personalization || 'a combinar'}`);
       }
@@ -1730,19 +1838,17 @@ function SalesManagement({
                 )}
 
                 {availableProducts.map((product) => {
-                  const price = Number(product.promotionalPrice || product.salePrice || product.price || 0);
-                  const hasRetail = product.retailPrice !== null && product.retailPrice !== undefined && (product.retailMinQuantity || 0) > 0;
-                  const inCart = cart.find((item) => item.productId === product.id);
-                  const soldOut = inCart ? inCart.quantity >= product.stockQuantity : false;
+                  const price = basePriceOf(product);
+                  const productTiers = sortedPriceTiers(product.priceTiers);
+                  const productVariants = product.variants || [];
+                  const hasVariants = productVariants.length > 0;
+                  const inCartQuantity = cart
+                    .filter((item) => item.productId === product.id)
+                    .reduce((total, item) => total + item.quantity, 0);
+                  const soldOut = inCartQuantity >= product.stockQuantity;
 
-                  return (
-                    <button
-                      key={product.id}
-                      type="button"
-                      onClick={() => addProduct(product)}
-                      disabled={soldOut}
-                      className="flex w-full items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-3 text-left transition hover:border-brand-accent/40 hover:bg-brand-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
+                  const summary = (
+                    <>
                       <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl bg-black/30">
                         {product.mainImageUrl ? (
                           <img src={product.mainImageUrl} alt={product.name} className="h-full w-full object-cover" />
@@ -1757,14 +1863,72 @@ function SalesManagement({
                         <div className="mt-1 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
                           <span>{product.sku}</span>
                           <span>{product.stockQuantity} em estoque</span>
-                          {inCart && <span className="text-brand-accent">{inCart.quantity} no carrinho</span>}
+                          {inCartQuantity > 0 && <span className="text-brand-accent">{inCartQuantity} no carrinho</span>}
                         </div>
-                        {hasRetail && (
+                        {productTiers.length > 0 && (
                           <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-brand-accent/70">
-                            {currency.format(Number(product.retailPrice))} a partir de {product.retailMinQuantity} un.
+                            {productTiers
+                              .map((tier) => `${currency.format(tier.unitPrice)} a partir de ${tier.minQuantity} un.`)
+                              .join(' - ')}
                           </div>
                         )}
                       </div>
+                    </>
+                  );
+
+                  // Produto com grade: escolher a cor/tamanho faz parte de adicionar
+                  if (hasVariants) {
+                    return (
+                      <div
+                        key={product.id}
+                        className="rounded-2xl border border-white/5 bg-white/[0.03] p-3 transition hover:border-brand-accent/30"
+                      >
+                        <div className="flex items-center gap-3">
+                          {summary}
+                          <div className="shrink-0 text-right text-xs font-black text-brand-accent">
+                            {currency.format(price)}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap gap-2 border-t border-white/5 pt-3">
+                          {productVariants.map((variant) => {
+                            const line = cart.find((item) => item.lineId === cartLineId(product.id, variant.id));
+                            const variantSoldOut = (line?.quantity || 0) >= variant.stockQuantity;
+
+                            return (
+                              <button
+                                key={variant.id || variantLabelOf(variant)}
+                                type="button"
+                                onClick={() => addProduct(product, variant)}
+                                disabled={variantSoldOut}
+                                title={
+                                  variant.priceDelta
+                                    ? `Acrescimo de ${currency.format(Number(variant.priceDelta))}`
+                                    : undefined
+                                }
+                                className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-white/60 transition hover:border-brand-accent/60 hover:text-brand-accent disabled:cursor-not-allowed disabled:opacity-30"
+                              >
+                                <Plus size={12} />
+                                {variantLabelOf(variant)}
+                                <span className="text-white/30">{variant.stockQuantity}</span>
+                                {line && <span className="text-brand-accent">+{line.quantity}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <button
+                      key={product.id}
+                      type="button"
+                      onClick={() => addProduct(product)}
+                      disabled={soldOut}
+                      className="flex w-full items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-3 text-left transition hover:border-brand-accent/40 hover:bg-brand-accent/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {summary}
                       <div className="shrink-0 text-right">
                         <div className="text-xs font-black text-brand-accent">{currency.format(price)}</div>
                         <div className="mt-1 flex items-center justify-end gap-1 text-[10px] font-black uppercase text-white/30">
@@ -1790,28 +1954,46 @@ function SalesManagement({
                   ) : (
                     <div className="space-y-3">
                       {cart.map((item) => (
-                        <div key={item.productId} className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
+                        <div key={item.lineId} className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-xs font-black uppercase">{item.name}</div>
-                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
-                                <span>{item.sku} - {currency.format(item.unitPrice)} / {item.unit}</span>
-                                {item.isRetailPrice && (
-                                  <span className="rounded-full border border-brand-accent/30 bg-brand-accent/10 px-2 py-0.5 text-[9px] font-black text-brand-accent">
-                                    Preco de varejo
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate text-xs font-black uppercase">{item.name}</span>
+                                {item.variantLabel && (
+                                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/60">
+                                    {item.variantLabel}
                                   </span>
                                 )}
                               </div>
-                              {!item.isRetailPrice && item.retailPrice !== null && item.retailMinQuantity > 0 && (
-                                <div className="mt-1 text-[10px] font-bold uppercase leading-relaxed text-brand-accent/60">
-                                  Faltam {item.retailMinQuantity - item.quantity} un. para o preco de varejo de {currency.format(item.retailPrice)}
-                                </div>
-                              )}
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                                <span>{item.sku} - {currency.format(item.unitPrice)} / {item.unit}</span>
+                                {item.priceDelta !== 0 && (
+                                  <span className="text-white/45">
+                                    (inclui {item.priceDelta > 0 ? '+' : ''}{currency.format(item.priceDelta)} da variacao)
+                                  </span>
+                                )}
+                                {item.isRetailPrice && (
+                                  <span className="rounded-full border border-brand-accent/30 bg-brand-accent/10 px-2 py-0.5 text-[9px] font-black text-brand-accent">
+                                    Preco de atacado
+                                  </span>
+                                )}
+                              </div>
+                              {(() => {
+                                const upcoming = nextPriceTier(item.priceTiers, item.quantity);
+                                if (!upcoming || upcoming.unitPrice >= item.unitPrice) return null;
+
+                                return (
+                                  <div className="mt-1 text-[10px] font-bold uppercase leading-relaxed text-brand-accent/60">
+                                    Faltam {upcoming.minQuantity - item.quantity} un. para o preco de atacado de{' '}
+                                    {currency.format(upcoming.unitPrice)}
+                                  </div>
+                                );
+                              })()}
                             </div>
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => changeQuantity(item.productId, item.quantity - 1)}
+                                onClick={() => changeQuantity(item.lineId, item.quantity - 1)}
                                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:border-white/30 hover:text-white"
                               >
                                 -
@@ -1821,12 +2003,12 @@ function SalesManagement({
                                 min="1"
                                 max={item.stockQuantity}
                                 value={item.quantity}
-                                onChange={(event) => changeQuantity(item.productId, Number(event.target.value))}
+                                onChange={(event) => changeQuantity(item.lineId, Number(event.target.value))}
                                 className="h-8 w-14 rounded-lg border border-white/10 bg-white/5 text-center text-xs font-black text-white outline-none focus:border-brand-accent"
                               />
                               <button
                                 type="button"
-                                onClick={() => changeQuantity(item.productId, item.quantity + 1)}
+                                onClick={() => changeQuantity(item.lineId, item.quantity + 1)}
                                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:border-white/30 hover:text-white"
                               >
                                 +
@@ -1836,7 +2018,7 @@ function SalesManagement({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => removeItem(item.productId)}
+                                onClick={() => removeItem(item.lineId)}
                                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-400/20 bg-red-500/10 text-red-200 transition hover:border-red-400/50"
                               >
                                 <Trash2 size={14} />
@@ -1849,7 +2031,7 @@ function SalesManagement({
                               <input
                                 type="checkbox"
                                 checked={item.isPersonalized}
-                                onChange={(event) => togglePersonalized(item.productId, event.target.checked)}
+                                onChange={(event) => togglePersonalized(item.lineId, event.target.checked)}
                                 className="h-4 w-4 accent-brand-accent"
                               />
                               <span className="text-[10px] font-black uppercase tracking-widest text-white/60">
@@ -1865,7 +2047,7 @@ function SalesManagement({
                             {item.isPersonalized && (
                               <input
                                 value={item.personalization}
-                                onChange={(event) => changePersonalization(item.productId, event.target.value)}
+                                onChange={(event) => changePersonalization(item.lineId, event.target.value)}
                                 className="mt-2 h-10 w-full rounded-xl border border-brand-accent/20 bg-brand-accent/[0.04] px-3 text-xs font-medium text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
                                 placeholder="Detalhes da personalizacao: nome, arte, cor..."
                               />
@@ -2195,6 +2377,9 @@ function ProductManagement({
   onGoToRegister?: () => void;
 }) {
   const [form, setForm] = useState<ProductFormState>(initialProductForm);
+  const [priceTierRows, setPriceTierRows] = useState<PriceTierRow[]>([]);
+  const [variantRows, setVariantRows] = useState<VariantRow[]>([]);
+  const [variantImageUploadIndex, setVariantImageUploadIndex] = useState<number | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [ncmSuggestions, setNcmSuggestions] = useState<NcmSuggestion[]>([]);
   const [isSaving, setIsSaving] = useState(false);
@@ -2207,6 +2392,8 @@ function ProductManagement({
   const [personalizationArtImages, setPersonalizationArtImages] = useState<UploadedProductImage[]>([]);
   const [mainImageUrl, setMainImageUrl] = useState('');
   const [isNcmManuallyEdited, setIsNcmManuallyEdited] = useState(false);
+  const [isCestManuallyEdited, setIsCestManuallyEdited] = useState(false);
+  const isCestManuallyEditedRef = useRef(false);
   const [productPendingDelete, setProductPendingDelete] = useState<Product | null>(null);
   const [isDeletingProduct, setIsDeletingProduct] = useState(false);
   const [stockStatusWarning, setStockStatusWarning] = useState(false);
@@ -2217,29 +2404,40 @@ function ProductManagement({
   const [message, setMessage] = useState('');
   const [listQuery, setListQuery] = useState('');
   const canDeleteProducts = currentUser?.role === 'admin';
-  const stockQuantityValue = Number(form.stockQuantity || 0);
+  const hasVariantGrid = variantRows.length > 0;
+  // Com grade cadastrada o estoque do produto e a soma das variacoes
+  const variantsStockTotal = variantRows.reduce((total, row) => {
+    const stock = Number(row.stockQuantity || 0);
+    return total + (Number.isFinite(stock) && stock > 0 ? Math.trunc(stock) : 0);
+  }, 0);
+  const stockQuantityValue = hasVariantGrid ? variantsStockTotal : Number(form.stockQuantity || 0);
   const hasStockAvailable = Number.isFinite(stockQuantityValue) && stockQuantityValue >= 1;
+  const basePriceValue = Number(form.promotionalPrice || form.salePrice || 0);
 
-  // Explica em texto o efeito do preco de varejo enquanto o operador digita
-  const retailPreview = (() => {
-    const price = Number(form.retailPrice);
-    const minQuantity = Number(form.retailMinQuantity);
-    const hasPrice = form.retailPrice !== '' && Number.isFinite(price) && price >= 0;
-    const hasQuantity = form.retailMinQuantity !== '' && Number.isFinite(minQuantity) && minQuantity > 0;
+  // Avisos por faixa de atacado, mostrados enquanto o operador digita
+  const priceTierPreviews = priceTierRows.map((row) => {
+    const price = Number(row.unitPrice);
+    const minQuantity = Number(row.minQuantity);
+    const hasPrice = row.unitPrice !== '' && Number.isFinite(price) && price >= 0;
+    const hasQuantity = row.minQuantity !== '' && Number.isFinite(minQuantity);
 
-    if (!hasPrice && !hasQuantity) return '';
-    if (hasPrice && !hasQuantity) return 'Informe a partir de quantas unidades este preco vale (minimo 2).';
-    if (!hasPrice && hasQuantity) return 'Informe o preco de varejo por unidade.';
-    if (minQuantity < 2) return 'A quantidade minima para varejo precisa ser 2 ou mais.';
+    if (!hasPrice && !hasQuantity) return { text: '', isError: false };
+    if (!hasQuantity) return { text: 'Informe a partir de quantas unidades este preco vale.', isError: true };
+    if (!hasPrice) return { text: 'Informe o preco por unidade desta faixa.', isError: true };
+    if (minQuantity < 2) return { text: 'A quantidade minima precisa ser 2 ou mais.', isError: true };
+    if (Number.isFinite(basePriceValue) && basePriceValue > 0 && price > basePriceValue) {
+      return { text: 'Esta faixa esta mais cara que o preco normal do produto.', isError: true };
+    }
 
-    const normalPrice = Number(form.promotionalPrice || form.salePrice || 0);
-    const totalRetail = price * minQuantity;
-    const economy = normalPrice > price ? (normalPrice - price) * minQuantity : 0;
+    const economy = Number.isFinite(basePriceValue) && basePriceValue > price ? (basePriceValue - price) * minQuantity : 0;
 
-    return `A partir de ${minQuantity} unidades, cada uma sai por ${currency.format(price)} (${currency.format(totalRetail)} no total)${
-      economy > 0 ? ` - economia de ${currency.format(economy)} para o cliente.` : '.'
-    }`;
-  })();
+    return {
+      text: `A partir de ${minQuantity} un., cada uma sai por ${currency.format(price)} (${currency.format(price * minQuantity)} no total)${
+        economy > 0 ? ` - economia de ${currency.format(economy)}.` : '.'
+      }`,
+      isError: false,
+    };
+  });
   const visibleListProducts = products.filter((product) => {
     const query = listQuery.trim().toLowerCase();
     if (!query) return true;
@@ -2284,6 +2482,59 @@ function ProductManagement({
     setForm((current) => ({ ...current, [field]: value }));
   };
 
+  const addPriceTierRow = () => setPriceTierRows((current) => [...current, { ...emptyPriceTierRow }]);
+
+  const updatePriceTierRow = (index: number, field: keyof PriceTierRow, value: string) => {
+    setPriceTierRows((current) => current.map((row, position) => (position === index ? { ...row, [field]: value } : row)));
+  };
+
+  const removePriceTierRow = (index: number) => {
+    setPriceTierRows((current) => current.filter((_, position) => position !== index));
+  };
+
+  const addVariantRow = () => setVariantRows((current) => [...current, { ...emptyVariantRow }]);
+
+  const updateVariantRow = (index: number, field: keyof VariantRow, value: string) => {
+    setVariantRows((current) => current.map((row, position) => (position === index ? { ...row, [field]: value } : row)));
+  };
+
+  const removeVariantRow = (index: number) => {
+    setVariantRows((current) => current.filter((_, position) => position !== index));
+  };
+
+  const uploadVariantImage = async (index: number, event: React.ChangeEvent<HTMLInputElement>) => {
+    const fileInput = event.currentTarget;
+    const file = fileInput.files?.[0];
+    if (!file) return;
+
+    setVariantImageUploadIndex(index);
+    setMessage('');
+
+    try {
+      const body = new FormData();
+      body.append('images', file);
+
+      const response = await fetch('/api/uploads/products', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+        body,
+      });
+      const data = (await response.json().catch(() => ({}))) as { files?: UploadedProductImage[]; message?: string };
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Nao foi possivel enviar a foto da variacao.');
+      }
+
+      const url = data.files?.[0]?.url;
+      if (url) updateVariantRow(index, 'imageUrl', url);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel enviar a foto da variacao.');
+    } finally {
+      setVariantImageUploadIndex(null);
+      fileInput.value = '';
+    }
+  };
+
   const handleStockQuantityChange = (value: string) => {
     const stock = Number(value || 0);
     setForm((current) => ({
@@ -2303,8 +2554,20 @@ function ProductManagement({
     setForm((current) => ({ ...current, status: status === 'active' ? 'active' : 'inactive' }));
   };
 
+  // O CEST informado a mao (ou carregado de um produto em edicao) nunca pode ser
+  // apagado pela consulta automatica: a integracao Cosmos costuma falhar e antes
+  // disso a falha limpava o campo, fazendo o CEST "nao salvar".
+  const changeCest = (value: string) => {
+    const digits = value.replace(/\D/g, '').slice(0, 7);
+    isCestManuallyEditedRef.current = digits !== '';
+    setIsCestManuallyEdited(digits !== '');
+    updateField('cest', digits);
+  };
+
   useEffect(() => {
     const normalizedNcm = form.ncm.replace(/\D/g, '');
+
+    if (isCestManuallyEdited) return;
 
     if (normalizedNcm.length !== 8) {
       if (form.cest) updateField('cest', '');
@@ -2322,13 +2585,13 @@ function ProductManagement({
           throw new Error(data.message || 'CEST nao encontrado para este NCM.');
         }
 
-        if (isCurrent && data.cest) {
+        if (isCurrent && !isCestManuallyEditedRef.current && data.cest) {
           updateField('cest', data.cest.replace(/\D/g, '').slice(0, 7));
           setMessage('CEST preenchido automaticamente pela Bluesoft Cosmos. Confira antes de salvar.');
         }
       })
       .catch(() => {
-        if (isCurrent) updateField('cest', '');
+        // Sem sugestao da integracao o campo fica livre para preenchimento manual
       })
       .finally(() => {
         if (isCurrent) setIsAutoFillingCest(false);
@@ -2337,7 +2600,8 @@ function ProductManagement({
     return () => {
       isCurrent = false;
     };
-  }, [form.ncm]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.ncm, isCestManuallyEdited]);
 
   const selectNcm = (suggestion: NcmSuggestion) => {
     const code = suggestion.codigo || suggestion.code || suggestion.ncm || '';
@@ -2452,8 +2716,12 @@ function ProductManagement({
 
   const resetProductForm = () => {
     setForm(initialProductForm);
+    setPriceTierRows([]);
+    setVariantRows([]);
     setEditingProduct(null);
     setIsNcmManuallyEdited(false);
+    setIsCestManuallyEdited(false);
+    isCestManuallyEditedRef.current = false;
     setUploadedImages([]);
     setPersonalizationArtImages([]);
     setMainImageUrl('');
@@ -2471,14 +2739,32 @@ function ProductManagement({
     setEditingProduct(product);
     setIsNcmManuallyEdited(true);
     skipNcmSearchRef.current = true;
+    // CEST ja gravado e tratado como preenchimento manual: a consulta automatica
+    // nao pode sobrescrever nem limpar o que ja esta no cadastro.
+    setIsCestManuallyEdited(Boolean(product.cest));
+    isCestManuallyEditedRef.current = Boolean(product.cest);
+    setPriceTierRows(
+      (product.priceTiers || [])
+        .slice()
+        .sort((a, b) => a.minQuantity - b.minQuantity)
+        .map((tier) => ({ minQuantity: String(tier.minQuantity), unitPrice: String(tier.unitPrice) })),
+    );
+    setVariantRows(
+      (product.variants || []).map((variant) => ({
+        color: variant.color || '',
+        size: variant.size || '',
+        sku: variant.sku || '',
+        stockQuantity: String(variant.stockQuantity ?? 0),
+        priceDelta: variant.priceDelta ? String(variant.priceDelta) : '',
+        imageUrl: variant.imageUrl || '',
+      })),
+    );
     setForm({
       sku: product.sku || '',
       name: product.name || '',
       salePrice: String(product.salePrice || product.price || ''),
       costPrice: product.costPrice !== null && product.costPrice !== undefined ? String(product.costPrice) : '',
       promotionalPrice: product.promotionalPrice !== null && product.promotionalPrice !== undefined ? String(product.promotionalPrice) : '',
-      retailPrice: product.retailPrice !== null && product.retailPrice !== undefined ? String(product.retailPrice) : '',
-      retailMinQuantity: product.retailMinQuantity ? String(product.retailMinQuantity) : '',
       stockQuantity: String(product.stockQuantity ?? product.stock ?? 0),
       minimumStock: String(product.minimumStock ?? 0),
       status: (product.stockQuantity ?? product.stock ?? 0) >= 1 && product.status === 'active' ? 'active' : 'inactive',
@@ -2488,7 +2774,6 @@ function ProductManagement({
       height: product.height !== null && product.height !== undefined ? String(product.height) : '',
       unit: product.unit || 'UN',
       ncm: product.ncm || '',
-      gtin: product.gtin || '',
       cest: product.cest || '',
       origin: product.origin || '0',
       categoryId: categories.find((category) => category.name === (product.categoryName || product.category))?.id || '',
@@ -2570,18 +2855,29 @@ function ProductManagement({
       salePrice: Number(form.salePrice),
       costPrice: form.costPrice ? Number(form.costPrice) : undefined,
       promotionalPrice: form.promotionalPrice ? Number(form.promotionalPrice) : undefined,
-      retailPrice: form.retailPrice ? Number(form.retailPrice) : null,
-      retailMinQuantity: form.retailMinQuantity ? Number(form.retailMinQuantity) : 0,
-      stockQuantity: Number(form.stockQuantity || 0),
+      // Com grade de variacoes o estoque do produto e a soma das linhas
+      stockQuantity: stockQuantityValue,
       minimumStock: Number(form.minimumStock || 0),
-      status: Number(form.stockQuantity || 0) >= 1 && form.status === 'active' ? 'active' : 'inactive',
+      status: stockQuantityValue >= 1 && form.status === 'active' ? 'active' : 'inactive',
       weight: Number(form.weight),
       length: form.length ? Number(form.length) : undefined,
       width: form.width ? Number(form.width) : undefined,
       height: form.height ? Number(form.height) : undefined,
       ncm: form.ncm.replace(/\D/g, ''),
-      gtin: form.gtin.replace(/\D/g, ''),
       cest: form.cest.replace(/\D/g, ''),
+      priceTiers: priceTierRows
+        .filter((row) => row.minQuantity !== '' || row.unitPrice !== '')
+        .map((row) => ({ minQuantity: Number(row.minQuantity), unitPrice: Number(row.unitPrice) })),
+      variants: variantRows
+        .filter((row) => row.color.trim() || row.size.trim())
+        .map((row) => ({
+          color: row.color.trim(),
+          size: row.size.trim(),
+          sku: row.sku.trim(),
+          stockQuantity: Number(row.stockQuantity || 0),
+          priceDelta: row.priceDelta ? Number(row.priceDelta) : 0,
+          imageUrl: row.imageUrl,
+        })),
       categoryId: form.categoryId,
       mainImageUrl: mainImageUrl || uploadedImages[0]?.url || '',
       images: uploadedImages.map((image) => image.url),
@@ -2623,8 +2919,15 @@ function ProductManagement({
     }
   };
 
-  const createInlineCategory = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  // Criacao rapida de categoria dentro do cadastro de produto. Nao usa <form>
+  // proprio: um form dentro de outro e HTML invalido e fazia o botao submeter o
+  // cadastro do produto.
+  const createInlineCategory = async () => {
+    if (!inlineCategoryName.trim()) {
+      setMessage('Informe o nome da nova categoria.');
+      return;
+    }
+
     setIsSavingInlineCategory(true);
     setMessage('');
 
@@ -2688,445 +2991,627 @@ function ProductManagement({
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="grid gap-5 lg:grid-cols-12">
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">SKU</span>
-              <input
-                required
-                value={form.sku}
-                onChange={(event) => updateField('sku', event.target.value.toUpperCase())}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                placeholder="COD-001"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-5">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do produto</span>
-              <input
-                required
-                value={form.name}
-                onChange={(event) => {
-                  updateField('name', event.target.value);
-                  if (!isNcmManuallyEdited) {
-                    updateField('ncm', '');
-                    setNcmSuggestions([]);
-                  }
-                }}
-                onBlur={autoFillNcmFromName}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                placeholder="Nome comercial"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de venda</span>
-              <input
-                required
-                min="0"
-                step="0.01"
-                type="number"
-                value={form.salePrice}
-                onChange={(event) => updateField('salePrice', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de custo</span>
-              <input
-                min="0"
-                step="0.01"
-                type="number"
-                value={form.costPrice}
-                onChange={(event) => updateField('costPrice', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco promocional</span>
-              <input
-                min="0"
-                step="0.01"
-                type="number"
-                value={form.promotionalPrice}
-                onChange={(event) => updateField('promotionalPrice', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-12">
-              <div className="mb-4">
-                <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de varejo</div>
-                <div className="mt-1 text-xs font-medium text-white/35">
-                  Preco por unidade aplicado quando o cliente leva a quantidade minima ou mais. Deixe em branco para nao usar.
-                </div>
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                <label className="space-y-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Preco de varejo (unidade)</span>
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <FormSection title="Identificacao" description="Como o produto e reconhecido no sistema e onde ele fica no catalogo.">
+              <div className="grid gap-4 lg:grid-cols-12">
+                <label className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>SKU</span>
                   <input
+                    required
+                    value={form.sku}
+                    onChange={(event) => updateField('sku', event.target.value.toUpperCase())}
+                    className={inputClass}
+                    placeholder="COD-001"
+                  />
+                </label>
+
+                <label className="space-y-2 lg:col-span-6">
+                  <span className={fieldLabelClass}>Nome do produto</span>
+                  <input
+                    required
+                    value={form.name}
+                    onChange={(event) => {
+                      updateField('name', event.target.value);
+                      if (!isNcmManuallyEdited) {
+                        updateField('ncm', '');
+                        setNcmSuggestions([]);
+                      }
+                    }}
+                    onBlur={autoFillNcmFromName}
+                    className={inputClass}
+                    placeholder="Nome comercial"
+                  />
+                </label>
+
+                <div className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>Categoria</span>
+                  <div className="flex gap-2">
+                    <select
+                      required
+                      value={form.categoryId}
+                      onChange={(event) => updateField('categoryId', event.target.value)}
+                      className={cn(selectClass, 'min-w-0 flex-1')}
+                    >
+                      <option value="">Selecione</option>
+                      {categories.map((category) => (
+                        <option key={category.id} value={category.id}>
+                          {category.parentName ? `${category.parentName} > ${category.name}` : category.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setIsCreatingCategoryInline((current) => !current)}
+                      title="Criar categoria sem sair do cadastro"
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-brand-accent/30 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
+                    >
+                      <Plus size={18} />
+                    </button>
+                  </div>
+                  {categories.length === 0 && (
+                    <p className={hintClass}>Crie uma categoria para liberar o cadastro do produto.</p>
+                  )}
+                </div>
+
+                <Presence>
+                  {isCreatingCategoryInline && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="rounded-2xl border border-brand-accent/20 bg-brand-accent/[0.06] p-4 lg:col-span-12"
+                    >
+                      <div className="grid gap-3 md:grid-cols-[1fr_1.4fr_auto_auto] md:items-end">
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Nova categoria</span>
+                          <input
+                            value={inlineCategoryName}
+                            onChange={(event) => setInlineCategoryName(event.target.value)}
+                            onKeyDown={(event) => {
+                              // Enter cria a categoria, sem submeter o cadastro do produto
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                createInlineCategory();
+                              }
+                            }}
+                            className={cn(inputClass, 'h-11')}
+                            placeholder="Nome"
+                          />
+                        </label>
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Descricao</span>
+                          <input
+                            value={inlineCategoryDescription}
+                            onChange={(event) => setInlineCategoryDescription(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                createInlineCategory();
+                              }
+                            }}
+                            className={cn(inputClass, 'h-11')}
+                            placeholder="Opcional"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setIsCreatingCategoryInline(false)}
+                          className="flex h-11 items-center justify-center rounded-xl border border-white/10 px-4 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-white/25 hover:text-white"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={createInlineCategory}
+                          disabled={isSavingInlineCategory}
+                          className="flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-accent px-4 text-[10px] font-black uppercase tracking-widest text-brand-bg transition hover:bg-brand-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Save size={14} />
+                          {isSavingInlineCategory ? 'Criando' : 'Criar'}
+                        </button>
+                      </div>
+                    </motion.div>
+                  )}
+                </Presence>
+              </div>
+            </FormSection>
+
+            <FormSection title="Precos" description="Preco de venda e o valor cheio. Custo e promocional sao opcionais.">
+              <div className="grid gap-4 lg:grid-cols-12">
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Preco de venda (R$)</span>
+                  <input
+                    required
                     min="0"
                     step="0.01"
                     type="number"
-                    value={form.retailPrice}
-                    onChange={(event) => updateField('retailPrice', event.target.value)}
-                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    value={form.salePrice}
+                    onChange={(event) => updateField('salePrice', event.target.value)}
+                    className={inputClass}
                     placeholder="0,00"
                   />
                 </label>
 
-                <label className="space-y-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">A partir de (unidades)</span>
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Preco de custo (R$)</span>
                   <input
-                    min="2"
-                    step="1"
+                    min="0"
+                    step="0.01"
                     type="number"
-                    value={form.retailMinQuantity}
-                    onChange={(event) => updateField('retailMinQuantity', event.target.value)}
-                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                    placeholder="Ex: 10"
+                    value={form.costPrice}
+                    onChange={(event) => updateField('costPrice', event.target.value)}
+                    className={inputClass}
+                    placeholder="0,00"
                   />
                 </label>
 
-                {retailPreview && (
-                  <div className="rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3 md:col-span-2">
-                    <div className="text-[10px] font-black uppercase tracking-widest text-brand-accent">Como fica na venda</div>
-                    <div className="mt-1 text-xs font-bold leading-relaxed text-white/60">{retailPreview}</div>
-                  </div>
-                )}
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Preco promocional (R$)</span>
+                  <input
+                    min="0"
+                    step="0.01"
+                    type="number"
+                    value={form.promotionalPrice}
+                    onChange={(event) => updateField('promotionalPrice', event.target.value)}
+                    className={inputClass}
+                    placeholder="0,00"
+                  />
+                </label>
               </div>
-            </div>
+            </FormSection>
 
-            <label className="space-y-2 lg:col-span-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Unidade</span>
-              <select
-                value={form.unit}
-                onChange={(event) => updateField('unit', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              >
-                {units.map((unit) => (
-                  <option key={unit} value={unit}>
-                    {unit}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-2 lg:col-span-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Estoque</span>
-              <input
-                min="0"
-                type="number"
-                value={form.stockQuantity}
-                onChange={(event) => handleStockQuantityChange(event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Estoque minimo</span>
-              <input
-                min="0"
-                type="number"
-                value={form.minimumStock}
-                onChange={(event) => updateField('minimumStock', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Status</span>
-              <select
-                value={form.status}
-                onChange={(event) => handleStatusChange(event.target.value as Product['status'])}
-                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              >
-                <option value="active" disabled={!hasStockAvailable}>Ativo</option>
-                <option value="inactive">Inativo</option>
-              </select>
-              {!hasStockAvailable && (
-                <p className="text-[10px] font-bold uppercase leading-relaxed text-red-200/70">
-                  Produtos sem estoque permanecem inativos.
-                </p>
-              )}
-            </label>
-
-            <label className="relative space-y-2 lg:col-span-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">NCM</span>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
-                <input
-                  required
-                  inputMode="numeric"
-                  maxLength={8}
-                  value={form.ncm}
-                  onChange={(event) => {
-                    setIsNcmManuallyEdited(true);
-                    updateField('ncm', event.target.value.replace(/\D/g, '').slice(0, 8));
-                  }}
-                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                  placeholder="8 digitos"
-                />
-              </div>
-              {(isSearchingNcm || ncmSuggestions.length > 0) && (
-                <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-56 overflow-y-auto overflow-x-hidden rounded-xl border border-brand-accent/20 bg-[#07111d] shadow-2xl">
-                  {isSearchingNcm || isAutoFillingNcm ? (
-                    <div className="px-4 py-3 text-xs font-bold uppercase text-white/40">Buscando NCM...</div>
-                  ) : (
-                    ncmSuggestions.map((suggestion) => {
-                      const code = suggestion.codigo || suggestion.code || suggestion.ncm || '';
-                      const description = suggestion.descricao || suggestion.description || 'NCM sugerido';
-                      return (
-                        <button
-                          key={`${code}-${description}`}
-                          type="button"
-                          onClick={() => selectNcm(suggestion)}
-                          className="block w-full px-4 py-3 text-left text-xs transition hover:bg-white/5"
-                        >
-                          <span className="font-black text-brand-accent">{code}</span>
-                          <span className="ml-2 text-white/50">{description}</span>
-                          {suggestion.contexto && (
-                            <span className="mt-1 block truncate text-[10px] leading-relaxed text-white/30">{suggestion.contexto}</span>
-                          )}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </label>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Origem</span>
-              <select
-                value={form.origin}
-                onChange={(event) => updateField('origin', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              >
-                <option value="0">0 - Nacional</option>
-                <option value="1">1 - Importado direto</option>
-                <option value="2">2 - Importado mercado interno</option>
-                <option value="3">3 - Nacional, conteudo importado &gt; 40%</option>
-                <option value="4">4 - Nacional conforme PPB</option>
-                <option value="5">5 - Nacional, conteudo importado &lt;= 40%</option>
-                <option value="6">6 - Importado sem similar nacional</option>
-                <option value="7">7 - Nacional, conteudo importado &gt; 70%</option>
-                <option value="8">8 - Nacional, conteudo importado &gt; 70%</option>
-              </select>
-            </label>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">GTIN/EAN</span>
-              <input
-                value={form.gtin}
-                onChange={(event) => updateField('gtin', event.target.value.replace(/\D/g, '').slice(0, 14))}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            <label className="space-y-2 lg:col-span-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">CEST</span>
-              <div className="relative">
-                <input
-                  value={form.cest}
-                  onChange={(event) => updateField('cest', event.target.value.replace(/\D/g, '').slice(0, 7))}
-                  className={cn(
-                    'h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent',
-                    isAutoFillingCest && 'pr-24',
-                  )}
-                />
-                {isAutoFillingCest && (
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black uppercase tracking-widest text-brand-accent">
-                    Buscando
-                  </span>
-                )}
-              </div>
-            </label>
-
-            <div className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Categoria</span>
-              <div className="flex gap-2">
-                <select
-                  required
-                  value={form.categoryId}
-                  onChange={(event) => updateField('categoryId', event.target.value)}
-                  className="h-12 min-w-0 flex-1 rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                >
-                  <option value="">Selecione</option>
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.parentName ? `${category.parentName} > ${category.name}` : category.name}
-                    </option>
-                  ))}
-                </select>
+            <FormSection
+              title="Precos de atacado"
+              description="Quanto mais o cliente leva, mais barata fica a unidade. Cadastre quantas faixas quiser (ex.: 100 un., 200 un., 500 un.) - vale sempre a faixa de maior quantidade ja atingida. Sem faixas, o produto usa so o preco normal."
+              action={
                 <button
                   type="button"
-                  onClick={() => setIsCreatingCategoryInline((current) => !current)}
-                  title="Criar categoria sem sair do cadastro"
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-brand-accent/30 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
+                  onClick={addPriceTierRow}
+                  className="flex h-10 shrink-0 items-center gap-2 rounded-xl border border-brand-accent/30 px-4 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
                 >
-                  <Plus size={18} />
+                  <Plus size={14} /> Adicionar faixa
                 </button>
-              </div>
-              {categories.length === 0 && (
-                <p className="text-[10px] font-bold uppercase leading-relaxed text-white/35">
-                  Crie uma categoria para liberar o cadastro do produto.
-                </p>
-              )}
-            </div>
-
-            <Presence>
-              {isCreatingCategoryInline && (
-                <motion.div
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  className="rounded-2xl border border-brand-accent/20 bg-brand-accent/[0.06] p-4 lg:col-span-12"
-                >
-                  <form onSubmit={createInlineCategory} className="grid gap-3 md:grid-cols-[1fr_1.4fr_auto_auto] md:items-end">
-                    <label className="space-y-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nova categoria</span>
-                      <input
-                        required
-                        value={inlineCategoryName}
-                        onChange={(event) => setInlineCategoryName(event.target.value)}
-                        className="h-11 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                        placeholder="Nome"
-                      />
-                    </label>
-                    <label className="space-y-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao</span>
-                      <input
-                        value={inlineCategoryDescription}
-                        onChange={(event) => setInlineCategoryDescription(event.target.value)}
-                        className="h-11 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                        placeholder="Opcional"
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsCreatingCategoryInline(false)}
-                      className="flex h-11 items-center justify-center rounded-xl border border-white/10 px-4 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-white/25 hover:text-white"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSavingInlineCategory}
-                      className="flex h-11 items-center justify-center gap-2 rounded-xl bg-brand-accent px-4 text-[10px] font-black uppercase tracking-widest text-brand-bg transition hover:bg-brand-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Save size={14} />
-                      {isSavingInlineCategory ? 'Criando' : 'Criar'}
-                    </button>
-                  </form>
-                </motion.div>
-              )}
-            </Presence>
-
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Peso (kg)</span>
-              <input
-                required
-                min="0"
-                step="0.001"
-                type="number"
-                value={form.weight}
-                onChange={(event) => updateField('weight', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
-
-            {(['length', 'width', 'height'] as const).map((field) => (
-              <label key={field} className="space-y-2 lg:col-span-3">
-                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
-                  {field === 'length' ? 'Comprimento' : field === 'width' ? 'Largura' : 'Altura'} (cm)
-                </span>
-                <input
-                  min="0"
-                  step="0.01"
-                  type="number"
-                  value={form[field]}
-                  onChange={(event) => updateField(field, event.target.value)}
-                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                />
-              </label>
-            ))}
-
-            <div className="space-y-4 lg:col-span-12">
-              <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
-                <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                  <div>
-                    <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Personalizacao</div>
-                    <div className="mt-1 text-xs font-medium text-white/35">Defina se o cliente podera escolher arte, texto ou enviar arquivo na compra.</div>
-                  </div>
-                  <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition hover:border-brand-accent/40">
-                    <input
-                      type="checkbox"
-                      checked={form.isPersonalizable}
-                      onChange={(event) => {
-                        updateField('isPersonalizable', event.target.checked);
-                        if (!event.target.checked) setPersonalizationArtImages([]);
-                      }}
-                      className="h-4 w-4 accent-brand-accent"
-                    />
-                    <span className="text-[10px] font-black uppercase tracking-widest text-white/60">Produto personalizavel</span>
-                  </label>
+              }
+            >
+              {priceTierRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-6 text-center text-[10px] font-black uppercase tracking-widest text-white/30">
+                  Nenhuma faixa de atacado cadastrada
                 </div>
+              ) : (
+                <div className="space-y-3">
+                  {priceTierRows.map((row, index) => (
+                    <div key={index} className="rounded-xl border border-white/5 bg-white/[0.02] p-3">
+                      <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>A partir de (unidades)</span>
+                          <input
+                            min="2"
+                            step="1"
+                            type="number"
+                            value={row.minQuantity}
+                            onChange={(event) => updatePriceTierRow(index, 'minQuantity', event.target.value)}
+                            className={inputClass}
+                            placeholder="Ex: 100"
+                          />
+                        </label>
 
-                {form.isPersonalizable && (
-                  <div className="mt-5 space-y-4 border-t border-white/5 pt-5">
-                    <label className="flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-brand-accent/30 bg-brand-accent/[0.04] px-4 py-5 text-center transition hover:border-brand-accent/70 hover:bg-brand-accent/[0.08]">
-                      <ImageIcon className="mb-3 text-brand-accent" size={24} />
-                      <span className="text-xs font-black uppercase tracking-widest text-white/60">
-                        {isUploadingPersonalizationArts ? 'Enviando artes...' : 'Selecionar artes pre-estabelecidas'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        disabled={isUploadingPersonalizationArts}
-                        onChange={handlePersonalizationArtUpload}
-                        className="sr-only"
-                      />
-                    </label>
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Preco por unidade (R$)</span>
+                          <input
+                            min="0"
+                            step="0.01"
+                            type="number"
+                            value={row.unitPrice}
+                            onChange={(event) => updatePriceTierRow(index, 'unitPrice', event.target.value)}
+                            className={inputClass}
+                            placeholder="0,00"
+                          />
+                        </label>
 
-                    {personalizationArtImages.length > 0 && (
-                      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                        {personalizationArtImages.map((image, index) => (
-                          <div key={image.url} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
-                            <div className="aspect-square bg-black/20">
-                              <img src={image.url} alt={image.originalName} className="h-full w-full object-cover" />
-                            </div>
-                            <div className="space-y-3 p-4">
-                              <div className="truncate text-[10px] font-black uppercase tracking-widest text-white/50">
-                                Arte {index + 1}: {image.originalName}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => removePersonalizationArt(image.url)}
-                                className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 text-[10px] font-black uppercase text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
-                              >
-                                <Trash2 size={14} />
-                                Remover
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                        <button
+                          type="button"
+                          onClick={() => removePriceTierRow(index)}
+                          title="Remover faixa"
+                          className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/10 text-white/40 transition hover:border-red-400/40 hover:text-red-300"
+                        >
+                          <Trash2 size={16} />
+                        </button>
                       </div>
+
+                      {priceTierPreviews[index]?.text && (
+                        <div
+                          className={cn(
+                            'mt-3 rounded-xl border px-4 py-3',
+                            priceTierPreviews[index].isError
+                              ? 'border-red-400/25 bg-red-500/[0.06]'
+                              : 'border-brand-accent/20 bg-brand-accent/[0.06]',
+                          )}
+                        >
+                          <div
+                            className={cn(
+                              'text-xs font-bold leading-relaxed',
+                              priceTierPreviews[index].isError ? 'text-red-200/80' : 'text-white/60',
+                            )}
+                          >
+                            {priceTierPreviews[index].text}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </FormSection>
+
+            <FormSection
+              title="Variacoes"
+              description="Use quando o mesmo produto tem cores ou tamanhos diferentes. Cada linha tem estoque proprio e pode ter foto e acrescimo de preco. Com a grade preenchida, o estoque do produto passa a ser a soma das variacoes."
+              action={
+                <button
+                  type="button"
+                  onClick={addVariantRow}
+                  className="flex h-10 shrink-0 items-center gap-2 rounded-xl border border-brand-accent/30 px-4 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
+                >
+                  <Plus size={14} /> Adicionar variacao
+                </button>
+              }
+            >
+              {variantRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-6 text-center text-[10px] font-black uppercase tracking-widest text-white/30">
+                  Produto sem variacoes
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {variantRows.map((row, index) => (
+                    <div key={index} className="rounded-xl border border-white/5 bg-white/[0.02] p-3">
+                      <div className="grid gap-3 md:grid-cols-[auto_1fr_1fr_auto] md:items-end xl:grid-cols-[auto_1fr_1fr_1fr_1fr_1fr_auto]">
+                        <div className="space-y-2">
+                          <span className={cn('block', fieldLabelClass)}>Foto</span>
+                          <label
+                            className="flex h-12 w-12 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30 text-white/30 transition hover:border-brand-accent/40"
+                            title="Foto desta variacao"
+                          >
+                            {row.imageUrl ? (
+                              <img src={row.imageUrl} alt={row.color || row.size} className="h-full w-full object-cover" />
+                            ) : variantImageUploadIndex === index ? (
+                              <Upload size={16} className="animate-pulse text-brand-accent" />
+                            ) : (
+                              <ImageIcon size={16} />
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(event) => uploadVariantImage(index, event)}
+                            />
+                          </label>
+                        </div>
+
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Cor</span>
+                          <input
+                            value={row.color}
+                            onChange={(event) => updateVariantRow(index, 'color', event.target.value)}
+                            className={inputClass}
+                            placeholder="Ex: Azul"
+                          />
+                        </label>
+
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Tamanho</span>
+                          <input
+                            value={row.size}
+                            onChange={(event) => updateVariantRow(index, 'size', event.target.value)}
+                            className={inputClass}
+                            placeholder="Ex: M"
+                          />
+                        </label>
+
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Estoque</span>
+                          <input
+                            min="0"
+                            step="1"
+                            type="number"
+                            value={row.stockQuantity}
+                            onChange={(event) => updateVariantRow(index, 'stockQuantity', event.target.value)}
+                            className={inputClass}
+                          />
+                        </label>
+
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>Acrescimo (R$)</span>
+                          <input
+                            step="0.01"
+                            type="number"
+                            value={row.priceDelta}
+                            onChange={(event) => updateVariantRow(index, 'priceDelta', event.target.value)}
+                            className={inputClass}
+                            placeholder="0,00"
+                          />
+                        </label>
+
+                        <label className="space-y-2">
+                          <span className={fieldLabelClass}>SKU</span>
+                          <input
+                            value={row.sku}
+                            onChange={(event) => updateVariantRow(index, 'sku', event.target.value.toUpperCase())}
+                            className={inputClass}
+                            placeholder="Opcional"
+                          />
+                        </label>
+
+                        <button
+                          type="button"
+                          onClick={() => removeVariantRow(index)}
+                          title="Remover variacao"
+                          className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/10 text-white/40 transition hover:border-red-400/40 hover:text-red-300"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3">
+                    <div className="text-xs font-bold leading-relaxed text-white/60">
+                      Estoque total da grade: {variantsStockTotal} un.
+                    </div>
+                  </div>
+                </div>
+              )}
+            </FormSection>
+
+            <FormSection title="Estoque e disponibilidade" description="Produtos sem estoque ficam inativos e nao aparecem na loja.">
+              <div className="grid gap-4 lg:grid-cols-12">
+                <label className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>Unidade</span>
+                  <select
+                    value={form.unit}
+                    onChange={(event) => updateField('unit', event.target.value)}
+                    className={selectClass}
+                  >
+                    {units.map((unit) => (
+                      <option key={unit} value={unit}>
+                        {unit}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>Estoque</span>
+                  <input
+                    min="0"
+                    type="number"
+                    readOnly={hasVariantGrid}
+                    value={hasVariantGrid ? String(variantsStockTotal) : form.stockQuantity}
+                    onChange={(event) => handleStockQuantityChange(event.target.value)}
+                    className={cn(inputClass, hasVariantGrid && 'cursor-not-allowed opacity-60')}
+                  />
+                  {hasVariantGrid && <p className={hintClass}>Somado a partir da grade de variacoes.</p>}
+                </label>
+
+                <label className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>Estoque minimo</span>
+                  <input
+                    min="0"
+                    type="number"
+                    value={form.minimumStock}
+                    onChange={(event) => updateField('minimumStock', event.target.value)}
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>Status</span>
+                  <select
+                    value={form.status}
+                    onChange={(event) => handleStatusChange(event.target.value as Product['status'])}
+                    className={selectClass}
+                  >
+                    <option value="active" disabled={!hasStockAvailable}>Ativo</option>
+                    <option value="inactive">Inativo</option>
+                  </select>
+                  {!hasStockAvailable && (
+                    <p className="text-[10px] font-bold uppercase leading-relaxed text-red-200/70">
+                      Produtos sem estoque permanecem inativos.
+                    </p>
+                  )}
+                </label>
+              </div>
+            </FormSection>
+
+            <FormSection title="Dados fiscais" description="O NCM sugere codigos pelo nome do produto. O CEST digitado aqui sempre vale sobre a sugestao automatica.">
+              <div className="grid gap-4 lg:grid-cols-12">
+                <label className="relative space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>NCM</span>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                    <input
+                      required
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={form.ncm}
+                      onChange={(event) => {
+                        setIsNcmManuallyEdited(true);
+                        updateField('ncm', event.target.value.replace(/\D/g, '').slice(0, 8));
+                      }}
+                      className={cn(inputClass, 'pl-10')}
+                      placeholder="8 digitos"
+                    />
+                  </div>
+                  {(isSearchingNcm || ncmSuggestions.length > 0) && (
+                    <div className="absolute left-0 right-0 top-full z-20 mt-2 max-h-56 overflow-y-auto overflow-x-hidden rounded-xl border border-brand-accent/20 bg-[#07111d] shadow-2xl">
+                      {isSearchingNcm || isAutoFillingNcm ? (
+                        <div className="px-4 py-3 text-xs font-bold uppercase text-white/40">Buscando NCM...</div>
+                      ) : (
+                        ncmSuggestions.map((suggestion) => {
+                          const code = suggestion.codigo || suggestion.code || suggestion.ncm || '';
+                          const description = suggestion.descricao || suggestion.description || 'NCM sugerido';
+                          return (
+                            <button
+                              key={`${code}-${description}`}
+                              type="button"
+                              onClick={() => selectNcm(suggestion)}
+                              className="block w-full px-4 py-3 text-left text-xs transition hover:bg-white/5"
+                            >
+                              <span className="font-black text-brand-accent">{code}</span>
+                              <span className="ml-2 text-white/50">{description}</span>
+                              {suggestion.contexto && (
+                                <span className="mt-1 block truncate text-[10px] leading-relaxed text-white/30">
+                                  {suggestion.contexto}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </label>
+
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>CEST</span>
+                  <div className="relative">
+                    <input
+                      value={form.cest}
+                      onChange={(event) => changeCest(event.target.value)}
+                      className={cn(inputClass, isAutoFillingCest && 'pr-24')}
+                      placeholder="Opcional"
+                    />
+                    {isAutoFillingCest && (
+                      <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[9px] font-black uppercase tracking-widest text-brand-accent">
+                        Buscando
+                      </span>
                     )}
                   </div>
-                )}
-              </div>
-            </div>
+                </label>
 
-            <div className="space-y-4 lg:col-span-12">
-              <div className="flex flex-col gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4">
-                <div>
-                  <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Imagens do produto</div>
-                  <div className="mt-1 text-xs font-medium text-white/35">Envie uma ou mais imagens e selecione qual sera a principal.</div>
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Origem</span>
+                  <select
+                    value={form.origin}
+                    onChange={(event) => updateField('origin', event.target.value)}
+                    className={selectClass}
+                  >
+                    <option value="0">0 - Nacional</option>
+                    <option value="1">1 - Importado direto</option>
+                    <option value="2">2 - Importado mercado interno</option>
+                    <option value="3">3 - Nacional, conteudo importado &gt; 40%</option>
+                    <option value="4">4 - Nacional conforme PPB</option>
+                    <option value="5">5 - Nacional, conteudo importado &lt;= 40%</option>
+                    <option value="6">6 - Importado sem similar nacional</option>
+                    <option value="7">7 - Nacional, conteudo importado &gt; 70%</option>
+                    <option value="8">8 - Nacional, conteudo importado &gt; 70%</option>
+                  </select>
+                </label>
+              </div>
+            </FormSection>
+
+            <FormSection title="Peso e dimensoes" description="Usado no calculo de frete. Peso e obrigatorio; as medidas sao opcionais.">
+              <div className="grid gap-4 lg:grid-cols-12">
+                <label className="space-y-2 lg:col-span-3">
+                  <span className={fieldLabelClass}>Peso (kg)</span>
+                  <input
+                    required
+                    min="0"
+                    step="0.001"
+                    type="number"
+                    value={form.weight}
+                    onChange={(event) => updateField('weight', event.target.value)}
+                    className={inputClass}
+                    placeholder="0,000"
+                  />
+                </label>
+
+                {(['length', 'width', 'height'] as const).map((field) => (
+                  <label key={field} className="space-y-2 lg:col-span-3">
+                    <span className={fieldLabelClass}>
+                      {field === 'length' ? 'Comprimento' : field === 'width' ? 'Largura' : 'Altura'} (cm)
+                    </span>
+                    <input
+                      min="0"
+                      step="0.01"
+                      type="number"
+                      value={form[field]}
+                      onChange={(event) => updateField(field, event.target.value)}
+                      className={inputClass}
+                      placeholder="0,00"
+                    />
+                  </label>
+                ))}
+              </div>
+            </FormSection>
+
+            <FormSection
+              title="Personalizacao"
+              description="Defina se o cliente podera escolher arte, texto ou enviar arquivo na compra."
+              action={
+                <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition hover:border-brand-accent/40">
+                  <input
+                    type="checkbox"
+                    checked={form.isPersonalizable}
+                    onChange={(event) => {
+                      updateField('isPersonalizable', event.target.checked);
+                      if (!event.target.checked) setPersonalizationArtImages([]);
+                    }}
+                    className="h-4 w-4 accent-brand-accent"
+                  />
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/60">Produto personalizavel</span>
+                </label>
+              }
+            >
+              {form.isPersonalizable ? (
+                <div className="space-y-4">
+                  <label className="flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-brand-accent/30 bg-brand-accent/[0.04] px-4 py-5 text-center transition hover:border-brand-accent/70 hover:bg-brand-accent/[0.08]">
+                    <ImageIcon className="mb-3 text-brand-accent" size={24} />
+                    <span className="text-xs font-black uppercase tracking-widest text-white/60">
+                      {isUploadingPersonalizationArts ? 'Enviando artes...' : 'Selecionar artes pre-estabelecidas'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={isUploadingPersonalizationArts}
+                      onChange={handlePersonalizationArtUpload}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {personalizationArtImages.length > 0 && (
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                      {personalizationArtImages.map((image, index) => (
+                        <div key={image.url} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
+                          <div className="aspect-square bg-black/20">
+                            <img src={image.url} alt={image.originalName} className="h-full w-full object-cover" />
+                          </div>
+                          <div className="space-y-3 p-4">
+                            <div className="truncate text-[10px] font-black uppercase tracking-widest text-white/50">
+                              Arte {index + 1}: {image.originalName}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removePersonalizationArt(image.url)}
+                              className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 text-[10px] font-black uppercase text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
+                            >
+                              <Trash2 size={14} />
+                              Remover
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-4 py-6 text-center text-[10px] font-black uppercase tracking-widest text-white/30">
+                  Produto sem personalizacao
+                </div>
+              )}
+            </FormSection>
+
+            <FormSection title="Imagens do produto" description="Envie uma ou mais imagens e selecione qual sera a principal.">
+              <div className="space-y-4">
                 <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-brand-accent/30 bg-brand-accent/[0.04] px-4 py-6 text-center transition hover:border-brand-accent/70 hover:bg-brand-accent/[0.08]">
                   <Upload className="mb-3 text-brand-accent" size={24} />
                   <span className="text-xs font-black uppercase tracking-widest text-white/60">
@@ -3141,89 +3626,97 @@ function ProductManagement({
                     className="sr-only"
                   />
                 </label>
+
+                {uploadedImages.length > 0 && (
+                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    {uploadedImages.map((image) => (
+                      <div key={image.url} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
+                        <div className="aspect-square bg-black/20">
+                          <img src={image.url} alt={image.originalName} className="h-full w-full object-cover" />
+                        </div>
+                        <div className="space-y-3 p-4">
+                          <label className="flex items-center gap-3 text-[10px] font-black uppercase tracking-widest text-white/50">
+                            <input
+                              type="radio"
+                              name="main-product-image"
+                              checked={mainImageUrl === image.url}
+                              onChange={() => setMainImageUrl(image.url)}
+                              className="h-4 w-4 accent-brand-accent"
+                            />
+                            Imagem principal
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => removeUploadedImage(image.url)}
+                            className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 text-[10px] font-black uppercase text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
+                          >
+                            <Trash2 size={14} />
+                            Remover
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
+            </FormSection>
 
-              {uploadedImages.length > 0 && (
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  {uploadedImages.map((image) => (
-                    <div key={image.url} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
-                      <div className="aspect-square bg-black/20">
-                        <img src={image.url} alt={image.originalName} className="h-full w-full object-cover" />
-                      </div>
-                      <div className="space-y-3 p-4">
-                        <label className="flex items-center gap-3 text-[10px] font-black uppercase tracking-widest text-white/50">
-                          <input
-                            type="radio"
-                            name="main-product-image"
-                            checked={mainImageUrl === image.url}
-                            onChange={() => setMainImageUrl(image.url)}
-                            className="h-4 w-4 accent-brand-accent"
-                          />
-                          Imagem principal
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => removeUploadedImage(image.url)}
-                          className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 text-[10px] font-black uppercase text-red-200 transition hover:border-red-400/50 hover:bg-red-500/20"
-                        >
-                          <Trash2 size={14} />
-                          Remover
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <FormSection title="Descricao e busca" description="Textos que aparecem na loja e ajudam o produto a ser encontrado.">
+              <div className="grid gap-4 lg:grid-cols-12">
+                <label className="space-y-2 lg:col-span-6">
+                  <span className={fieldLabelClass}>Descricao curta</span>
+                  <textarea
+                    value={form.shortDescription}
+                    onChange={(event) => updateField('shortDescription', event.target.value)}
+                    className={textareaClass}
+                    placeholder="Resumo que aparece na vitrine"
+                  />
+                </label>
 
-            <label className="space-y-2 lg:col-span-6">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao curta</span>
-              <textarea
-                value={form.shortDescription}
-                onChange={(event) => updateField('shortDescription', event.target.value)}
-                className="min-h-24 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-              />
-            </label>
+                <label className="space-y-2 lg:col-span-6">
+                  <span className={fieldLabelClass}>Descricao longa</span>
+                  <textarea
+                    value={form.longDescription}
+                    onChange={(event) => updateField('longDescription', event.target.value)}
+                    className={textareaClass}
+                    placeholder="Detalhes completos do produto"
+                  />
+                </label>
 
-            <label className="space-y-2 lg:col-span-6">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Descricao longa</span>
-              <textarea
-                value={form.longDescription}
-                onChange={(event) => updateField('longDescription', event.target.value)}
-                className="min-h-24 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-medium text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-              />
-            </label>
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Meta title</span>
+                  <input
+                    value={form.metaTitle}
+                    onChange={(event) => updateField('metaTitle', event.target.value)}
+                    className={inputClass}
+                    placeholder="Titulo para o Google"
+                  />
+                </label>
 
-            <label className="space-y-2 lg:col-span-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Meta title</span>
-              <input
-                value={form.metaTitle}
-                onChange={(event) => updateField('metaTitle', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Meta description</span>
+                  <input
+                    value={form.metaDescription}
+                    onChange={(event) => updateField('metaDescription', event.target.value)}
+                    className={inputClass}
+                    placeholder="Resumo para o Google"
+                  />
+                </label>
 
-            <label className="space-y-2 lg:col-span-5">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Meta description</span>
-              <input
-                value={form.metaDescription}
-                onChange={(event) => updateField('metaDescription', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              />
-            </label>
+                <label className="space-y-2 lg:col-span-4">
+                  <span className={fieldLabelClass}>Tags</span>
+                  <input
+                    value={form.tags}
+                    onChange={(event) => updateField('tags', event.target.value)}
+                    className={inputClass}
+                    placeholder="tag1, tag2"
+                  />
+                </label>
+              </div>
+            </FormSection>
 
-            <label className="space-y-2 lg:col-span-3">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Tags</span>
-              <input
-                value={form.tags}
-                onChange={(event) => updateField('tags', event.target.value)}
-                className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                placeholder="tag1, tag2"
-              />
-            </label>
-
-            <div className="flex flex-col justify-end gap-3 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
-              {message && <div className="text-xs font-bold uppercase leading-relaxed text-white/40">{message}</div>}
+            <div className="flex flex-col gap-3 border-t border-white/5 pt-5 lg:flex-row lg:items-center lg:justify-between">
+              <div className="text-xs font-bold uppercase leading-relaxed text-white/40">{message}</div>
               <div className="flex flex-col gap-3 sm:flex-row">
                 {editingProduct && (
                   <AdminButton type="button" variant="outline" onClick={resetProductForm} className="h-12">
@@ -3297,6 +3790,12 @@ function ProductManagement({
                   <span>Origem {product.origin}</span>
                   <span>{product.status}</span>
                   <span>{product.ibptFetchedAt ? `IBPT ${product.ibptVersion || 'atualizado'}` : 'IBPT pendente'}</span>
+                  {(product.variants?.length || 0) > 0 && (
+                    <span className="text-brand-accent/70">{product.variants?.length} variacoes</span>
+                  )}
+                  {(product.priceTiers?.length || 0) > 0 && (
+                    <span className="text-brand-accent/70">{product.priceTiers?.length} faixas de atacado</span>
+                  )}
                 </div>
               </div>
               <div className="space-y-3 text-left md:text-right">

@@ -3,6 +3,7 @@ const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const { normalizeCustomerDocument } = require("../lib/documents");
+const { resolveUnitPrice } = require("../lib/pricing");
 
 const router = express.Router();
 
@@ -24,6 +25,39 @@ function parseMoney(value, fallback = 0) {
   return Number.isFinite(number) && number >= 0 ? number : fallback;
 }
 
+function describeVariant(variant) {
+  return [variant.color, variant.size].filter(Boolean).join(" / ") || "variacao";
+}
+
+// Movimenta o estoque de um item do pedido. `delta` negativo baixa (venda) e
+// positivo devolve (cancelamento). Quando o item tem variacao, o estoque dela
+// tambem e ajustado; o produto sem estoque sai do ar automaticamente.
+async function moveStock(tx, item, delta) {
+  const quantity = Number(item.quantity) || 0;
+  if (quantity === 0 || delta === 0) return;
+
+  if (item.variantId) {
+    // A variacao pode ter sido removida do cadastro depois da venda
+    const variant = await tx.productVariant.findUnique({ where: { id: item.variantId } });
+
+    if (variant) {
+      await tx.productVariant.update({
+        where: { id: item.variantId },
+        data: { stockQuantity: Math.max(0, variant.stockQuantity + delta) },
+      });
+    }
+  }
+
+  const updated = await tx.product.update({
+    where: { id: item.productId },
+    data: delta < 0 ? { stockQuantity: { decrement: -delta } } : { stockQuantity: { increment: delta } },
+  });
+
+  if (updated.stockQuantity < 1 && updated.status === "active") {
+    await tx.product.update({ where: { id: updated.id }, data: { status: "inactive" } });
+  }
+}
+
 // Normaliza os itens enviados pelo PDV e confere preco/estoque contra o banco,
 // para o total nao depender do que o navegador mandou.
 async function buildOrderItems(rawItems) {
@@ -34,10 +68,19 @@ async function buildOrderItems(rawItems) {
   }
 
   const productIds = rawItems.map((item) => String(item.productId || item.id || "")).filter(Boolean);
-  const products = await prisma.product.findMany({ where: { id: { in: productIds } } });
+  const products = await prisma.product.findMany({
+    where: { id: { in: productIds } },
+    include: {
+      priceTiers: { orderBy: { minQuantity: "asc" } },
+      variants: { orderBy: { position: "asc" } },
+    },
+  });
   const productsById = new Map(products.map((product) => [product.id, product]));
 
   const items = [];
+  // Quantidade acumulada por variacao: duas linhas da mesma variacao nao podem
+  // passar do estoque dela somadas.
+  const requestedByVariant = new Map();
   let subtotal = 0;
 
   for (const rawItem of rawItems) {
@@ -57,18 +100,50 @@ async function buildOrderItems(rawItems) {
       throw error;
     }
 
-    if (quantity > product.stockQuantity) {
+    // Produto com grade exige a escolha da variacao, e o estoque conferido e o dela
+    let variant = null;
+
+    if (product.variants.length > 0) {
+      const variantId = String(rawItem.variantId || "");
+
+      if (!variantId) {
+        const error = new Error(`Escolha a variacao (cor/tamanho) de ${product.name}.`);
+        error.statusCode = 400;
+        throw error;
+      }
+
+      variant = product.variants.find((option) => option.id === variantId) || null;
+
+      if (!variant) {
+        const error = new Error(`Variacao nao encontrada para ${product.name}.`);
+        error.statusCode = 400;
+        throw error;
+      }
+
+      const alreadyRequested = requestedByVariant.get(variant.id) || 0;
+      const totalRequested = alreadyRequested + quantity;
+
+      if (totalRequested > variant.stockQuantity) {
+        const error = new Error(
+          `Estoque insuficiente para ${product.name} (${describeVariant(variant)}). Disponivel: ${variant.stockQuantity}.`
+        );
+        error.statusCode = 400;
+        throw error;
+      }
+
+      requestedByVariant.set(variant.id, totalRequested);
+    } else if (quantity > product.stockQuantity) {
       const error = new Error(`Estoque insuficiente para ${product.name}. Disponivel: ${product.stockQuantity}.`);
       error.statusCode = 400;
       throw error;
     }
 
-    // Preco sempre vem do cadastro. Ao atingir a quantidade minima o preco de
-    // varejo tem prioridade; fora isso vale o promocional e, por fim, o normal.
-    const retailPrice = product.retailPrice === null || product.retailPrice === undefined ? null : Number(product.retailPrice);
-    const retailMinQuantity = product.retailMinQuantity || 0;
-    const usesRetailPrice = retailPrice !== null && retailMinQuantity > 0 && quantity >= retailMinQuantity;
-    const unitPrice = usesRetailPrice ? retailPrice : Number(product.promotionalPrice ?? product.salePrice);
+    // Preco sempre vem do cadastro: ao atingir uma faixa de atacado vale o preco
+    // dela; fora isso vale o promocional e, por fim, o normal. A variacao pode
+    // ter acrescimo proprio.
+    const { unitPrice: baseUnitPrice, isWholesale } = resolveUnitPrice(product, quantity, product.priceTiers);
+    const priceDelta = variant ? Number(variant.priceDelta) || 0 : 0;
+    const unitPrice = Number((baseUnitPrice + priceDelta).toFixed(2));
     const lineTotal = Number((unitPrice * quantity).toFixed(2));
     subtotal += lineTotal;
 
@@ -81,16 +156,20 @@ async function buildOrderItems(rawItems) {
 
     items.push({
       productId: product.id,
-      sku: product.sku,
+      sku: variant?.sku || product.sku,
       name: product.name,
       unit: product.unit,
       quantity,
       unitPrice,
       lineTotal,
-      priceType: usesRetailPrice ? "retail" : "normal",
+      priceType: isWholesale ? "retail" : "normal",
+      variantId: variant?.id || null,
+      variantColor: variant?.color || "",
+      variantSize: variant?.size || "",
+      variantLabel: variant ? describeVariant(variant) : "",
       isPersonalized,
       personalization,
-      imageUrl: product.mainImageUrl || null,
+      imageUrl: variant?.imageUrl || product.mainImageUrl || null,
     });
   }
 
@@ -155,15 +234,7 @@ router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async
       });
 
       for (const item of items) {
-        const updated = await tx.product.update({
-          where: { id: item.productId },
-          data: { stockQuantity: { decrement: item.quantity } },
-        });
-
-        // Produto sem estoque sai do ar automaticamente
-        if (updated.stockQuantity < 1 && updated.status === "active") {
-          await tx.product.update({ where: { id: updated.id }, data: { status: "inactive" } });
-        }
+        await moveStock(tx, item, -item.quantity);
       }
 
       return created;
@@ -195,22 +266,12 @@ router.patch("/:id/status", authMiddleware, roleMiddleware(["admin", "seller"]),
 
     const order = await prisma.$transaction(async (tx) => {
       // Cancelou: devolve o estoque. Reabriu um cancelado: baixa de novo.
-      if (wasCommitted && !willBeCommitted) {
+      if (wasCommitted !== willBeCommitted) {
+        const delta = wasCommitted ? 1 : -1;
+
         for (const item of items) {
           if (item.productId) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stockQuantity: { increment: Number(item.quantity) || 0 } },
-            });
-          }
-        }
-      } else if (!wasCommitted && willBeCommitted) {
-        for (const item of items) {
-          if (item.productId) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stockQuantity: { decrement: Number(item.quantity) || 0 } },
-            });
+            await moveStock(tx, item, delta * (Number(item.quantity) || 0));
           }
         }
       }
