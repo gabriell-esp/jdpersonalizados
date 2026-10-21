@@ -205,6 +205,41 @@ model Invoice {
   updatedAt DateTime @updatedAt
 }
 
+// Imposto configuravel pelo suporte. A lista e livre: da para adicionar e
+// remover tributos conforme a legislacao muda, sem mexer no codigo.
+// A abrangencia define quais produtos recebem o imposto.
+model TaxRule {
+  id         String    @id @default(uuid())
+  name       String
+  acronym    String    @default("")
+  rate       Decimal   @default(0) @db.Decimal(7, 4)
+  // all = todos os produtos | category = uma categoria | ncm = prefixo de NCM | origin = codigo de origem
+  scope      String    @default("all")
+  scopeValue String    @default("")
+  isActive   Boolean   @default(true)
+  validFrom  DateTime?
+  validUntil DateTime?
+  notes      String    @default("")
+  position   Int       @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// Parametros fiscais gerais (registro unico), tambem restritos ao suporte.
+model TaxSettings {
+  id           String  @id @default(uuid())
+  regime       String  @default("simples")
+  defaultCst   String  @default("")
+  defaultCsosn String  @default("")
+  notes        String  @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model EmailConfig {
   id           String   @id @default(uuid())
   senderName   String   @default("")

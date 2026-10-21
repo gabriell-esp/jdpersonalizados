@@ -22,6 +22,7 @@ import {
   MessageSquare,
   Package,
   PackageSearch,
+  Percent,
   Pencil,
   Plus,
   Search,
@@ -53,7 +54,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, Invoice, Order, OrderItem, Product, ProductPriceTier, ProductVariant } from './types';
+import { AdminUser, Category, Invoice, Order, OrderItem, Product, ProductPriceTier, ProductVariant, TaxRule, TaxSettings } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -221,11 +222,12 @@ const menuItems = [
   { id: 'reports', label: 'Relatorios', icon: BarChart, group: 'CONTABIL & RELATORIOS' },
   { id: 'settings', label: 'Configuracoes', icon: Settings, group: 'SISTEMA' },
   { id: 'banners', label: 'Gestao de Banners', icon: ImageIcon, group: 'PERSONALIZACAO' },
+  { id: 'taxes', label: 'Tributacao', icon: Percent, group: 'SUPORTE' },
 ];
 
-const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO'];
+const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO', 'SUPORTE'];
 const colors = ['#FFC200', '#004488', '#00FFCC', '#FFFFFF', '#7C3AED', '#EF4444'];
-const sellerAllowedViews = ['sales', 'products', 'product-list', 'categories', 'orders', 'invoices', 'chat', 'banners'];
+const sellerAllowedViews = ['sales', 'products', 'product-list', 'categories', 'orders'];
 
 // Modulos visiveis no menu. Para esconder um modulo em producao enquanto
 // ele nao estiver finalizado, basta remove-lo desta lista.
@@ -238,10 +240,8 @@ const enabledViews = [
   'orders',
   'invoices',
   'users',
-  'chat',
-  'reports',
   'settings',
-  'banners',
+  'taxes',
 ];
 
 const defaultViewByRole: Record<AdminUser['role'], string> = {
@@ -249,15 +249,20 @@ const defaultViewByRole: Record<AdminUser['role'], string> = {
   seller: 'products',
 };
 
-function canAccessView(role: AdminUser['role'] | undefined, view: string) {
+// A tributacao fica fora do alcance de quem opera a loja: so o login master
+// de suporte enxerga e edita.
+const supportOnlyViews = ['taxes'];
+
+function canAccessView(user: AdminUser | null | undefined, view: string) {
   if (!enabledViews.includes(view)) return false;
-  if (role === 'admin') return true;
-  if (role === 'seller') return sellerAllowedViews.includes(view);
+  if (supportOnlyViews.includes(view)) return Boolean(user?.isSupportMaster);
+  if (user?.role === 'admin') return true;
+  if (user?.role === 'seller') return sellerAllowedViews.includes(view);
   return view === 'products';
 }
 
 function getAllowedMenuItems(user: AdminUser | null) {
-  return menuItems.filter((item) => canAccessView(user?.role, item.id));
+  return menuItems.filter((item) => canAccessView(user, item.id));
 }
 
 type ProductFormState = {
@@ -2351,6 +2356,913 @@ function SalesManagement({
   );
 }
 
+const taxScopeLabels: Record<TaxRule['scope'], string> = {
+  all: 'Todos os produtos',
+  category: 'Categoria',
+  ncm: 'NCM',
+  origin: 'Origem',
+};
+
+const taxRegimeLabels: Record<TaxSettings['regime'], string> = {
+  simples: 'Simples Nacional',
+  presumido: 'Lucro Presumido',
+  real: 'Lucro Real',
+};
+
+type TaxRuleForm = {
+  name: string;
+  acronym: string;
+  rate: string;
+  scope: TaxRule['scope'];
+  scopeValue: string;
+  isActive: boolean;
+  validFrom: string;
+  validUntil: string;
+  notes: string;
+};
+
+const emptyTaxRuleForm: TaxRuleForm = {
+  name: '',
+  acronym: '',
+  rate: '',
+  scope: 'all',
+  scopeValue: '',
+  isActive: true,
+  validFrom: '',
+  validUntil: '',
+  notes: '',
+};
+
+const dateToInput = (value?: string | null) => (value ? String(value).slice(0, 10) : '');
+
+// Area tecnica do suporte: a lista de impostos e livre, para acompanhar as
+// mudancas da legislacao sem precisar de alteracao no sistema.
+const orderStatusFlow: Order['status'][] = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
+
+const orderStatusStyles: Record<Order['status'], string> = {
+  pending: 'border-amber-400/30 bg-amber-500/10 text-amber-200',
+  paid: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200',
+  shipped: 'border-sky-400/30 bg-sky-500/10 text-sky-200',
+  delivered: 'border-brand-accent/30 bg-brand-accent/10 text-brand-accent',
+  cancelled: 'border-red-400/30 bg-red-500/10 text-red-200',
+};
+
+const orderChannelLabels: Record<string, string> = {
+  direct: 'Painel',
+  site: 'Loja',
+};
+
+// Gestao dos pedidos que entram pelo PDV e pela loja: acompanhar, mudar o
+// status e enxergar o que precisa ser separado.
+function OrderManagement({
+  orders,
+  currentUser,
+  onOrderUpdated,
+  onProductsChanged,
+}: {
+  orders: Order[];
+  currentUser: AdminUser | null;
+  onOrderUpdated: (order: Order) => void;
+  onProductsChanged: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | Order['status']>('all');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'direct' | 'site'>('all');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+
+  const canCancel = currentUser?.role === 'admin';
+
+  const visibleOrders = useMemo(() => {
+    const text = query.trim().toLowerCase();
+
+    return orders.filter((order) => {
+      if (statusFilter !== 'all' && order.status !== statusFilter) return false;
+      if (channelFilter !== 'all' && (order.channel || 'site') !== channelFilter) return false;
+      if (!text) return true;
+
+      return [order.customerName, order.phone, order.customerDocument, order.sellerName]
+        .some((field) => String(field || '').toLowerCase().includes(text));
+    });
+  }, [orders, query, statusFilter, channelFilter]);
+
+  const totals = useMemo(() => {
+    const faturado = visibleOrders
+      .filter((order) => order.status !== 'cancelled')
+      .reduce((sum, order) => sum + Number(order.total || 0), 0);
+
+    return {
+      faturado,
+      pendentes: orders.filter((order) => order.status === 'pending').length,
+      aEnviar: orders.filter((order) => order.status === 'paid').length,
+    };
+  }, [visibleOrders, orders]);
+
+  const changeStatus = async (order: Order, status: Order['status']) => {
+    setUpdatingId(order.id);
+    setMessage('');
+
+    try {
+      const response = await fetch(`/api/orders/${order.id}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify({ status }),
+      });
+      const data = (await response.json().catch(() => ({}))) as Order & { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel atualizar o pedido.');
+
+      onOrderUpdated(data);
+      // Cancelar devolve estoque e reabrir baixa de novo: a lista de produtos muda
+      onProductsChanged();
+      setMessage(`Pedido de ${data.customerName} marcado como ${statusLabels[data.status]}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel atualizar o pedido.');
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const itemsOf = (order: Order) => (order.items || []) as OrderItem[];
+
+  return (
+    <motion.div key="orders" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+      <section className="glass rounded-[2rem] p-6 lg:p-8">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <ShoppingCart size={16} /> Operacao
+            </div>
+            <h1 className="text-3xl font-black uppercase tracking-tight">Pedidos</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-white/45">
+              Tudo que foi vendido pelo painel e pela loja. Mude o status conforme separa, envia e entrega.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+              <div className="text-[9px] font-black uppercase tracking-widest text-white/40">Filtrado</div>
+              <div className="mt-1 text-lg font-black text-brand-accent">{currency.format(totals.faturado)}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+              <div className="text-[9px] font-black uppercase tracking-widest text-white/40">Pendentes</div>
+              <div className="mt-1 text-lg font-black text-amber-200">{totals.pendentes}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+              <div className="text-[9px] font-black uppercase tracking-widest text-white/40">A enviar</div>
+              <div className="mt-1 text-lg font-black text-emerald-200">{totals.aEnviar}</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-3 border-t border-white/5 pt-5 md:grid-cols-12">
+          <div className="relative md:col-span-6">
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className={cn(inputClass, 'pl-10')}
+              placeholder="Buscar por cliente, telefone, documento ou vendedor"
+            />
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value as typeof statusFilter)}
+            className={cn(selectClass, 'md:col-span-3')}
+          >
+            <option value="all">Todos os status</option>
+            {orderStatusFlow.map((status) => (
+              <option key={status} value={status}>
+                {statusLabels[status]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={channelFilter}
+            onChange={(event) => setChannelFilter(event.target.value as typeof channelFilter)}
+            className={cn(selectClass, 'md:col-span-3')}
+          >
+            <option value="all">Painel e loja</option>
+            <option value="direct">Somente painel</option>
+            <option value="site">Somente loja</option>
+          </select>
+        </div>
+
+        {message && (
+          <div className="mt-4 rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-white/60">
+            {message}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        {visibleOrders.length === 0 ? (
+          <div className="glass rounded-[2rem] p-10 text-center text-xs font-black uppercase tracking-widest text-white/30">
+            {orders.length === 0 ? 'Nenhum pedido registrado ainda' : 'Nenhum pedido para estes filtros'}
+          </div>
+        ) : (
+          visibleOrders.map((order) => {
+            const items = itemsOf(order);
+            const isOpen = expandedId === order.id;
+
+            return (
+              <div key={order.id} className="glass rounded-2xl p-5">
+                <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-black uppercase">{order.customerName}</span>
+                      <span
+                        className={cn(
+                          'rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-widest',
+                          orderStatusStyles[order.status],
+                        )}
+                      >
+                        {statusLabels[order.status]}
+                      </span>
+                      <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/40">
+                        {orderChannelLabels[order.channel || 'site'] || 'Loja'}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                      <span>{new Date(order.createdAt).toLocaleString('pt-BR')}</span>
+                      <span>{items.length} {items.length === 1 ? 'item' : 'itens'}</span>
+                      {order.phone && <span>{order.phone}</span>}
+                      {order.customerDocument && (
+                        <span>{order.customerType === 'cnpj' ? 'CNPJ' : 'CPF'} {order.customerDocument}</span>
+                      )}
+                      {order.paymentMethod && <span>{order.paymentMethod}</span>}
+                      {order.sellerName && <span>Vendedor: {order.sellerName}</span>}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 md:justify-end">
+                    <span className="text-lg font-black text-brand-accent">{currency.format(Number(order.total))}</span>
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isOpen ? null : order.id)}
+                      className="flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/50 transition hover:border-white/30 hover:text-white"
+                    >
+                      {isOpen ? 'Fechar' : 'Detalhes'}
+                    </button>
+                  </div>
+                </div>
+
+                {isOpen && (
+                  <div className="mt-4 space-y-4 border-t border-white/5 pt-4">
+                    <div className="space-y-2">
+                      {items.map((item, index) => (
+                        <div
+                          key={`${order.id}-${index}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-white/[0.02] px-4 py-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2 text-xs font-black uppercase">
+                              <span>{item.quantity}x {item.name}</span>
+                              {item.variantLabel && (
+                                <span className="rounded-full border border-white/15 px-2 py-0.5 text-[9px] text-white/60">
+                                  {item.variantLabel}
+                                </span>
+                              )}
+                              {item.priceType === 'retail' && (
+                                <span className="rounded-full border border-brand-accent/30 px-2 py-0.5 text-[9px] text-brand-accent">
+                                  Atacado
+                                </span>
+                              )}
+                            </div>
+                            {item.isPersonalized && (
+                              <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-brand-accent/70">
+                                Personalizado: {item.personalization || 'a combinar'}
+                              </div>
+                            )}
+                          </div>
+                          <span className="text-xs font-black text-white/70">
+                            {currency.format(Number(item.lineTotal ?? 0))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {(order.address || order.notes || Number(order.discount) > 0) && (
+                      <div className="grid gap-2 text-xs font-medium leading-relaxed text-white/45">
+                        {order.address && <div>Entrega: {order.address}</div>}
+                        {Number(order.discount) > 0 && <div>Desconto: {currency.format(Number(order.discount))}</div>}
+                        {order.notes && <div>Observacoes: {order.notes}</div>}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-2 border-t border-white/5 pt-4">
+                      <span className="mr-1 self-center text-[10px] font-black uppercase tracking-widest text-white/35">
+                        Mudar para:
+                      </span>
+                      {orderStatusFlow
+                        .filter((status) => status !== order.status)
+                        .filter((status) => status !== 'cancelled' || canCancel)
+                        .map((status) => (
+                          <button
+                            key={status}
+                            type="button"
+                            disabled={updatingId === order.id}
+                            onClick={() => changeStatus(order, status)}
+                            className={cn(
+                              'flex h-9 items-center rounded-xl border px-3 text-[10px] font-black uppercase tracking-widest transition disabled:cursor-not-allowed disabled:opacity-40',
+                              status === 'cancelled'
+                                ? 'border-red-400/20 bg-red-500/10 text-red-200 hover:border-red-400/50'
+                                : 'border-white/10 text-white/50 hover:border-brand-accent/50 hover:text-brand-accent',
+                            )}
+                          >
+                            {statusLabels[status]}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </section>
+    </motion.div>
+  );
+}
+
+function TaxManagement({ categories }: { categories: Category[] }) {
+  const [rules, setRules] = useState<TaxRule[]>([]);
+  const [settings, setSettings] = useState<TaxSettings | null>(null);
+  const [form, setForm] = useState<TaxRuleForm>(emptyTaxRuleForm);
+  const [editingRule, setEditingRule] = useState<TaxRule | null>(null);
+  const [rulePendingDelete, setRulePendingDelete] = useState<TaxRule | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const loadAll = async () => {
+    setIsLoading(true);
+    try {
+      const headers = { Authorization: `Bearer ${getAuthToken()}` };
+      const [rulesResponse, settingsResponse] = await Promise.all([
+        fetch('/api/taxes/rules', { headers }),
+        fetch('/api/taxes/settings', { headers }),
+      ]);
+
+      if (!rulesResponse.ok) throw new Error('Nao foi possivel carregar os impostos.');
+
+      setRules((await rulesResponse.json()) as TaxRule[]);
+      if (settingsResponse.ok) setSettings((await settingsResponse.json()) as TaxSettings);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel carregar a tributacao.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const resetForm = () => {
+    setForm(emptyTaxRuleForm);
+    setEditingRule(null);
+  };
+
+  const editRule = (rule: TaxRule) => {
+    setEditingRule(rule);
+    setForm({
+      name: rule.name,
+      acronym: rule.acronym,
+      rate: String(rule.rate),
+      scope: rule.scope,
+      scopeValue: rule.scopeValue,
+      isActive: rule.isActive,
+      validFrom: dateToInput(rule.validFrom),
+      validUntil: dateToInput(rule.validUntil),
+      notes: rule.notes,
+    });
+    setMessage(`Editando ${rule.name}.`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const saveRule = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const response = await fetch(editingRule ? `/api/taxes/rules/${editingRule.id}` : '/api/taxes/rules', {
+        method: editingRule ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify({
+          ...form,
+          rate: Number(form.rate),
+          validFrom: form.validFrom || null,
+          validUntil: form.validUntil || null,
+          position: editingRule ? editingRule.position : rules.length,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as TaxRule & { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel salvar o imposto.');
+
+      setRules((current) =>
+        editingRule ? current.map((rule) => (rule.id === data.id ? data : rule)) : [...current, data],
+      );
+      resetForm();
+      setMessage(editingRule ? 'Imposto atualizado.' : 'Imposto adicionado.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar o imposto.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const deleteRule = async () => {
+    if (!rulePendingDelete) return;
+
+    try {
+      const response = await fetch(`/api/taxes/rules/${rulePendingDelete.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      });
+      const data = (await response.json().catch(() => ({}))) as { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel remover o imposto.');
+
+      setRules((current) => current.filter((rule) => rule.id !== rulePendingDelete.id));
+      if (editingRule?.id === rulePendingDelete.id) resetForm();
+      setRulePendingDelete(null);
+      setMessage('Imposto removido.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel remover o imposto.');
+    }
+  };
+
+  // Liga/desliga sem abrir o formulario: util quando um tributo e suspenso
+  const toggleRule = async (rule: TaxRule) => {
+    try {
+      const response = await fetch(`/api/taxes/rules/${rule.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify({ ...rule, isActive: !rule.isActive }),
+      });
+      const data = (await response.json().catch(() => ({}))) as TaxRule & { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel alterar o imposto.');
+
+      setRules((current) => current.map((item) => (item.id === data.id ? data : item)));
+      setMessage(`${data.name} ${data.isActive ? 'ativado' : 'desativado'}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel alterar o imposto.');
+    }
+  };
+
+  const saveSettings = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!settings) return;
+
+    setIsSavingSettings(true);
+    setMessage('');
+
+    try {
+      const response = await fetch('/api/taxes/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify(settings),
+      });
+      const data = (await response.json().catch(() => ({}))) as TaxSettings & { message?: string };
+
+      if (!response.ok) throw new Error(data.message || 'Nao foi possivel salvar os parametros.');
+
+      setSettings(data);
+      setMessage('Parametros fiscais salvos.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar os parametros.');
+    } finally {
+      setIsSavingSettings(false);
+    }
+  };
+
+  const activeRules = rules.filter((rule) => rule.isActive);
+  const totalActiveRate = activeRules.reduce((total, rule) => total + Number(rule.rate), 0);
+
+  const describeScope = (rule: TaxRule) => {
+    if (rule.scope === 'all') return taxScopeLabels.all;
+    if (rule.scope === 'category') {
+      const category = categories.find((item) => item.id === rule.scopeValue);
+      return `Categoria: ${category?.name || 'nao encontrada'}`;
+    }
+    if (rule.scope === 'ncm') return `NCM ${rule.scopeValue}`;
+    return `Origem ${rule.scopeValue}`;
+  };
+
+  return (
+    <>
+      <motion.div key="taxes" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+                <ShieldCheck size={16} /> Area do suporte
+              </div>
+              <h1 className="text-3xl font-black uppercase tracking-tight">Tributacao</h1>
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-white/45">
+                Cadastre os impostos que incidem sobre os produtos. A lista e livre: quando a legislacao mudar, basta
+                ajustar a aliquota, desativar ou remover - sem alteracao no sistema.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-right">
+              <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Carga ativa somada</div>
+              <div className="mt-1 text-3xl font-black text-brand-accent">
+                {totalActiveRate.toFixed(2).replace('.', ',')}%
+              </div>
+              <div className="text-[10px] font-bold uppercase text-white/30">
+                {activeRules.length} de {rules.length} ativo(s)
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div className="grid gap-6 xl:grid-cols-12">
+          <section className="glass rounded-[2rem] p-6 xl:col-span-5">
+            <h2 className="mb-5 text-sm font-black uppercase tracking-widest text-white/70">
+              {editingRule ? 'Editar imposto' : 'Adicionar imposto'}
+            </h2>
+
+            <form onSubmit={saveRule} className="space-y-4">
+              <div className="grid gap-4 md:grid-cols-12">
+                <label className="space-y-2 md:col-span-8">
+                  <span className={fieldLabelClass}>Nome</span>
+                  <input
+                    required
+                    value={form.name}
+                    onChange={(event) => setForm((c) => ({ ...c, name: event.target.value }))}
+                    className={inputClass}
+                    placeholder="Ex: ICMS interno RS"
+                  />
+                </label>
+
+                <label className="space-y-2 md:col-span-4">
+                  <span className={fieldLabelClass}>Sigla</span>
+                  <input
+                    value={form.acronym}
+                    onChange={(event) => setForm((c) => ({ ...c, acronym: event.target.value.toUpperCase() }))}
+                    className={inputClass}
+                    placeholder="ICMS"
+                  />
+                </label>
+
+                <label className="space-y-2 md:col-span-4">
+                  <span className={fieldLabelClass}>Aliquota (%)</span>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.0001"
+                    value={form.rate}
+                    onChange={(event) => setForm((c) => ({ ...c, rate: event.target.value }))}
+                    className={inputClass}
+                    placeholder="0,00"
+                  />
+                </label>
+
+                <label className="space-y-2 md:col-span-8">
+                  <span className={fieldLabelClass}>Abrangencia</span>
+                  <select
+                    value={form.scope}
+                    onChange={(event) =>
+                      setForm((c) => ({ ...c, scope: event.target.value as TaxRule['scope'], scopeValue: '' }))
+                    }
+                    className={selectClass}
+                  >
+                    {(Object.keys(taxScopeLabels) as TaxRule['scope'][]).map((scope) => (
+                      <option key={scope} value={scope}>
+                        {taxScopeLabels[scope]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {form.scope === 'category' && (
+                  <label className="space-y-2 md:col-span-12">
+                    <span className={fieldLabelClass}>Categoria</span>
+                    <select
+                      required
+                      value={form.scopeValue}
+                      onChange={(event) => setForm((c) => ({ ...c, scopeValue: event.target.value }))}
+                      className={selectClass}
+                    >
+                      <option value="">Selecione</option>
+                      {categories.map((category) => (
+                        <option key={category.id} value={category.id}>
+                          {category.parentName ? `${category.parentName} > ${category.name}` : category.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {form.scope === 'ncm' && (
+                  <label className="space-y-2 md:col-span-12">
+                    <span className={fieldLabelClass}>NCM (ou o inicio dele)</span>
+                    <input
+                      required
+                      inputMode="numeric"
+                      value={form.scopeValue}
+                      onChange={(event) =>
+                        setForm((c) => ({ ...c, scopeValue: event.target.value.replace(/\D/g, '').slice(0, 8) }))
+                      }
+                      className={inputClass}
+                      placeholder="6912 vale para todos os NCM iniciados em 6912"
+                    />
+                  </label>
+                )}
+
+                {form.scope === 'origin' && (
+                  <label className="space-y-2 md:col-span-12">
+                    <span className={fieldLabelClass}>Origem</span>
+                    <select
+                      required
+                      value={form.scopeValue}
+                      onChange={(event) => setForm((c) => ({ ...c, scopeValue: event.target.value }))}
+                      className={selectClass}
+                    >
+                      <option value="">Selecione</option>
+                      <option value="0">0 - Nacional</option>
+                      <option value="1">1 - Importado direto</option>
+                      <option value="2">2 - Importado mercado interno</option>
+                      <option value="3">3 - Nacional, conteudo importado maior que 40%</option>
+                      <option value="4">4 - Nacional conforme PPB</option>
+                      <option value="5">5 - Nacional, conteudo importado ate 40%</option>
+                      <option value="6">6 - Importado sem similar nacional</option>
+                      <option value="7">7 - Nacional, conteudo importado maior que 70%</option>
+                    </select>
+                  </label>
+                )}
+
+                <label className="space-y-2 md:col-span-6">
+                  <span className={fieldLabelClass}>Vigencia inicial</span>
+                  <input
+                    type="date"
+                    value={form.validFrom}
+                    onChange={(event) => setForm((c) => ({ ...c, validFrom: event.target.value }))}
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-2 md:col-span-6">
+                  <span className={fieldLabelClass}>Vigencia final</span>
+                  <input
+                    type="date"
+                    value={form.validUntil}
+                    onChange={(event) => setForm((c) => ({ ...c, validUntil: event.target.value }))}
+                    className={inputClass}
+                  />
+                </label>
+
+                <label className="space-y-2 md:col-span-12">
+                  <span className={fieldLabelClass}>Observacao</span>
+                  <input
+                    value={form.notes}
+                    onChange={(event) => setForm((c) => ({ ...c, notes: event.target.value }))}
+                    className={inputClass}
+                    placeholder="Base legal, decreto, data da mudanca..."
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 transition hover:border-brand-accent/40 md:col-span-12">
+                  <input
+                    type="checkbox"
+                    checked={form.isActive}
+                    onChange={(event) => setForm((c) => ({ ...c, isActive: event.target.checked }))}
+                    className="h-4 w-4 accent-brand-accent"
+                  />
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/60">Imposto ativo</span>
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+                {editingRule && (
+                  <AdminButton type="button" variant="outline" className="h-12" onClick={resetForm}>
+                    <X size={16} /> Cancelar
+                  </AdminButton>
+                )}
+                <AdminButton type="submit" className="h-12" disabled={isSaving}>
+                  <Save size={16} />
+                  {isSaving ? 'Salvando' : editingRule ? 'Atualizar' : 'Adicionar'}
+                </AdminButton>
+              </div>
+            </form>
+          </section>
+
+          <section className="glass rounded-[2rem] p-6 xl:col-span-7">
+            <h2 className="mb-5 text-sm font-black uppercase tracking-widest text-white/70">Impostos cadastrados</h2>
+
+            {isLoading ? (
+              <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-8 text-center text-xs font-black uppercase tracking-widest text-white/30">
+                Carregando...
+              </div>
+            ) : rules.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] p-8 text-center text-xs font-black uppercase tracking-widest text-white/30">
+                Nenhum imposto cadastrado
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {rules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className={cn(
+                      'grid gap-3 rounded-2xl border p-4 md:grid-cols-[1fr_auto] md:items-center',
+                      rule.isActive ? 'border-white/5 bg-white/[0.03]' : 'border-white/5 bg-white/[0.01] opacity-60',
+                    )}
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-black uppercase">{rule.name}</span>
+                        {rule.acronym && (
+                          <span className="rounded-full border border-white/15 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/50">
+                            {rule.acronym}
+                          </span>
+                        )}
+                        {!rule.isActive && (
+                          <span className="rounded-full border border-red-400/25 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-red-200/70">
+                            Inativo
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-black uppercase tracking-widest text-white/35">
+                        <span>{describeScope(rule)}</span>
+                        {(rule.validFrom || rule.validUntil) && (
+                          <span>
+                            Vigencia {rule.validFrom ? new Date(rule.validFrom).toLocaleDateString('pt-BR') : 'inicio'}
+                            {' ate '}
+                            {rule.validUntil ? new Date(rule.validUntil).toLocaleDateString('pt-BR') : 'sem fim'}
+                          </span>
+                        )}
+                      </div>
+                      {rule.notes && (
+                        <div className="mt-1 text-xs font-medium leading-relaxed text-white/35">{rule.notes}</div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 md:justify-end">
+                      <span className="text-lg font-black text-brand-accent">
+                        {Number(rule.rate).toFixed(2).replace('.', ',')}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toggleRule(rule)}
+                        className="flex h-9 items-center rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/50 transition hover:border-white/30 hover:text-white"
+                      >
+                        {rule.isActive ? 'Desativar' : 'Ativar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => editRule(rule)}
+                        className="flex h-9 items-center gap-2 rounded-xl border border-brand-accent/25 bg-brand-accent/10 px-3 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:border-brand-accent/60"
+                      >
+                        <Pencil size={14} /> Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRulePendingDelete(rule)}
+                        title="Remover imposto"
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-red-400/20 bg-red-500/10 text-red-200 transition hover:border-red-400/50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        <section className="glass rounded-[2rem] p-6 lg:p-8">
+          <h2 className="mb-5 text-sm font-black uppercase tracking-widest text-white/70">Parametros fiscais gerais</h2>
+
+          {settings && (
+            <form onSubmit={saveSettings} className="grid gap-4 lg:grid-cols-12">
+              <label className="space-y-2 lg:col-span-4">
+                <span className={fieldLabelClass}>Regime tributario</span>
+                <select
+                  value={settings.regime}
+                  onChange={(event) =>
+                    setSettings((c) => (c ? { ...c, regime: event.target.value as TaxSettings['regime'] } : c))
+                  }
+                  className={selectClass}
+                >
+                  {(Object.keys(taxRegimeLabels) as TaxSettings['regime'][]).map((regime) => (
+                    <option key={regime} value={regime}>
+                      {taxRegimeLabels[regime]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-2 lg:col-span-4">
+                <span className={fieldLabelClass}>CST padrao</span>
+                <input
+                  value={settings.defaultCst}
+                  onChange={(event) =>
+                    setSettings((c) => (c ? { ...c, defaultCst: event.target.value.replace(/\D/g, '').slice(0, 3) } : c))
+                  }
+                  className={inputClass}
+                  placeholder="Ex: 00"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-4">
+                <span className={fieldLabelClass}>CSOSN padrao</span>
+                <input
+                  value={settings.defaultCsosn}
+                  onChange={(event) =>
+                    setSettings((c) =>
+                      c ? { ...c, defaultCsosn: event.target.value.replace(/\D/g, '').slice(0, 4) } : c,
+                    )
+                  }
+                  className={inputClass}
+                  placeholder="Ex: 102"
+                />
+              </label>
+
+              <label className="space-y-2 lg:col-span-12">
+                <span className={fieldLabelClass}>Observacoes</span>
+                <textarea
+                  value={settings.notes}
+                  onChange={(event) => setSettings((c) => (c ? { ...c, notes: event.target.value } : c))}
+                  className={textareaClass}
+                  placeholder="Anotacoes do contador, decretos, mudancas previstas..."
+                />
+              </label>
+
+              <div className="flex justify-end lg:col-span-12">
+                <AdminButton type="submit" className="h-12" disabled={isSavingSettings}>
+                  <Save size={16} />
+                  {isSavingSettings ? 'Salvando' : 'Salvar parametros'}
+                </AdminButton>
+              </div>
+            </form>
+          )}
+        </section>
+
+        {message && (
+          <div className="rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-white/60">
+            {message}
+          </div>
+        )}
+      </motion.div>
+
+      <Presence>
+        {rulePendingDelete && (
+          <motion.div
+            className="fixed inset-0 z-[220] flex items-center justify-center bg-black/75 px-4 py-8 backdrop-blur-sm"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+          >
+            <motion.section
+              initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              className="glass w-full max-w-md rounded-[2rem] border border-red-400/20 p-6"
+            >
+              <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-red-500/15 text-red-200">
+                <Trash2 size={22} />
+              </div>
+              <h3 className="text-2xl font-black uppercase tracking-tight">Remover imposto?</h3>
+              <p className="mt-4 text-sm font-medium leading-relaxed text-white/45">
+                O imposto <span className="font-black text-white">{rulePendingDelete.name}</span> sera excluido da
+                lista. Se for uma suspensao temporaria, prefira desativar.
+              </p>
+
+              <div className="mt-6 grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setRulePendingDelete(null)}
+                  className="flex h-12 items-center justify-center rounded-xl border border-white/10 px-4 text-xs font-black uppercase tracking-widest text-white/50 transition hover:border-white/25 hover:text-white"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteRule}
+                  className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-4 text-xs font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/60"
+                >
+                  <Trash2 size={16} /> Remover
+                </button>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </Presence>
+    </>
+  );
+}
+
 function ProductManagement({
   mode,
   products,
@@ -4316,25 +5228,11 @@ function SettingsManagement() {
       enabled: true,
     },
     {
-      id: 'security',
-      title: 'Seguranca',
-      description: 'Politicas de acesso e sessoes.',
-      icon: ShieldCheck,
-      enabled: false,
-    },
-    {
       id: 'integrations',
       title: 'Marketing',
       description: 'Pixel da Meta e rastreamento do site.',
       icon: Server,
       enabled: true,
-    },
-    {
-      id: 'notifications',
-      title: 'Notificacoes',
-      description: 'Alertas internos e preferencias.',
-      icon: Bell,
-      enabled: false,
     },
   ];
 
@@ -5570,7 +6468,7 @@ export default function App() {
   }, [authToken, currentUser?.role, isCheckingAuth]);
 
   useEffect(() => {
-    if (!currentUser || canAccessView(currentUser.role, activeView)) return;
+    if (!currentUser || canAccessView(currentUser, activeView)) return;
     setActiveView(defaultViewByRole[currentUser.role]);
   }, [activeView, currentUser]);
 
@@ -5635,7 +6533,7 @@ export default function App() {
       )
       .slice(0, 6);
   }, [products, query]);
-  const visibleActiveView = currentUser && !canAccessView(currentUser.role, activeView) ? defaultViewByRole[currentUser.role] : activeView;
+  const visibleActiveView = currentUser && !canAccessView(currentUser, activeView) ? defaultViewByRole[currentUser.role] : activeView;
   const handleCategorySaved = (category: Category, mode: 'create' | 'edit') => {
     setCategories((current) => {
       const next =
@@ -5930,6 +6828,24 @@ export default function App() {
               onUserUpdated={(updatedUser) => setUsers((current) => current.map((user) => (user.id === updatedUser.id ? updatedUser : user)))}
               onUserDeleted={(userId) => setUsers((current) => current.filter((user) => user.id !== userId))}
             />
+          ) : visibleActiveView === 'orders' ? (
+            <OrderManagement
+              orders={orders}
+              currentUser={currentUser}
+              onOrderUpdated={(updated) =>
+                setOrders((current) => current.map((order) => (order.id === updated.id ? updated : order)))
+              }
+              onProductsChanged={() =>
+                fetch('/api/products')
+                  .then((response) => (response.ok ? response.json() : null))
+                  .then((data) => {
+                    if (Array.isArray(data)) setProducts(data);
+                  })
+                  .catch(() => undefined)
+              }
+            />
+          ) : visibleActiveView === 'taxes' ? (
+            <TaxManagement categories={categories} />
           ) : visibleActiveView === 'settings' ? (
             <SettingsManagement />
           ) : (

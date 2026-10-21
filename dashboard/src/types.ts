@@ -71,6 +71,30 @@ export interface ProductVariant {
   position?: number;
 }
 
+/** Imposto configuravel pelo suporte. */
+export interface TaxRule {
+  id: string;
+  name: string;
+  acronym: string;
+  rate: number;
+  scope: 'all' | 'category' | 'ncm' | 'origin';
+  scopeValue: string;
+  isActive: boolean;
+  validFrom?: string | null;
+  validUntil?: string | null;
+  notes: string;
+  position: number;
+}
+
+/** Parametros fiscais gerais (registro unico). */
+export interface TaxSettings {
+  id: string;
+  regime: 'simples' | 'presumido' | 'real';
+  defaultCst: string;
+  defaultCsosn: string;
+  notes: string;
+}
+
 export interface Category {
   id: string;
   name: string;
@@ -180,6 +204,8 @@ export interface AdminUser {
   email?: string | null;
   role: 'admin' | 'seller';
   isActive: boolean;
+  /** Login master de suporte: libera a area tecnica (tributacao). */
+  isSupportMaster?: boolean;
   inviteSentAt?: string;
   acceptedAt?: string;
 }

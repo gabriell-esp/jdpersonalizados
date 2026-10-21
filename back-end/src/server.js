@@ -15,6 +15,7 @@ const ncmRoutes = require("./routes/ncmRoutes");
 const marketingConfigRoutes = require("./routes/marketingConfigRoutes");
 const companyConfigRoutes = require("./routes/companyConfigRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
+const taxRoutes = require("./routes/taxRoutes");
 
 const app = express();
 
@@ -32,6 +33,7 @@ app.use("/api/ncm", ncmRoutes);
 app.use("/api/marketing-config", marketingConfigRoutes);
 app.use("/api/company-config", companyConfigRoutes);
 app.use("/api/uploads", uploadRoutes);
+app.use("/api/taxes", taxRoutes);
 app.use("/email-config", emailConfigRoutes);
 
 const PORT = process.env.PORT || 3333;
