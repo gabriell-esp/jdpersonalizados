@@ -1,0 +1,159 @@
+const prisma = require("./prisma");
+const { storeDb, isStoreConfigured } = require("./storeDb");
+
+// Campos que PODEM ir para a vitrine. Tudo o que nao esta aqui fica so no
+// sistema interno: preco de custo, estoque minimo, NCM, CEST, origem, dados do
+// IBPT e qualquer anotacao interna.
+function toPublished(product) {
+  const variants = (product.variants || []).map((variant) => ({
+    id: variant.id,
+    color: variant.color,
+    size: variant.size,
+    stockQuantity: variant.stockQuantity,
+    priceDelta: Number(variant.priceDelta),
+    imageUrl: variant.imageUrl,
+  }));
+
+  const priceTiers = (product.priceTiers || []).map((tier) => ({
+    minQuantity: tier.minQuantity,
+    unitPrice: Number(tier.unitPrice),
+  }));
+
+  const images = [
+    product.mainImageUrl,
+    ...(product.images || [])
+      .filter((image) => !image.isMain)
+      .sort((a, b) => a.position - b.position)
+      .map((image) => image.url),
+  ].filter(Boolean);
+
+  return {
+    id: product.id,
+    sku: product.sku,
+    name: product.name,
+    slug: product.slug,
+    shortDescription: product.shortDescription || "",
+    longDescription: product.longDescription || "",
+    price: product.salePrice,
+    promotionalPrice: product.promotionalPrice,
+    available: product.stockQuantity,
+    unit: product.unit,
+    categoryName: product.category?.name || "",
+    categorySlug: product.category?.slug || "",
+    parentCategory: product.category?.parent?.name || "",
+    images,
+    priceTiers,
+    variants,
+    personalization: (product.personalizationArts || []).map((art) => ({
+      name: art.name,
+      url: art.url,
+    })),
+    isPersonalizable: product.isPersonalizable,
+    weight: product.weight,
+    publishedAt: new Date(),
+  };
+}
+
+const publishInclude = {
+  category: { include: { parent: { select: { name: true } } } },
+  images: { orderBy: { position: "asc" } },
+  personalizationArts: { orderBy: { position: "asc" } },
+  priceTiers: { orderBy: { minQuantity: "asc" } },
+  variants: { orderBy: { position: "asc" } },
+};
+
+/** Produto ativo e com estoque aparece na loja; os demais saem dela. */
+function shouldBeVisible(product) {
+  return product.status === "active" && product.stockQuantity > 0;
+}
+
+/**
+ * Espelha um produto na loja. Chamado ao salvar e ao excluir no painel.
+ * Falha de publicacao nunca derruba a operacao interna: so registra o erro.
+ */
+async function publishProduct(productId) {
+  const store = storeDb();
+  if (!store) return { skipped: true, reason: "Loja nao configurada." };
+
+  try {
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      include: publishInclude,
+    });
+
+    if (!product || !shouldBeVisible(product)) {
+      await store.publishedProduct.deleteMany({ where: { id: productId } });
+      return { published: false, removed: true };
+    }
+
+    const data = toPublished(product);
+    await store.publishedProduct.upsert({ where: { id: product.id }, update: data, create: data });
+
+    return { published: true };
+  } catch (error) {
+    console.error(`Falha ao publicar o produto ${productId} na loja.`, error.message);
+    return { published: false, error: error.message };
+  }
+}
+
+async function unpublishProduct(productId) {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    await store.publishedProduct.deleteMany({ where: { id: productId } });
+    return { removed: true };
+  } catch (error) {
+    console.error(`Falha ao remover o produto ${productId} da loja.`, error.message);
+    return { removed: false, error: error.message };
+  }
+}
+
+/** Publica na loja as configuracoes que a vitrine precisa (ex.: pixel). */
+async function publishSettings() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const marketing = await prisma.marketingConfig.findFirst({ orderBy: { createdAt: "desc" } });
+    const value = {
+      facebookPixelId: marketing?.pixelEnabled ? marketing.facebookPixelId : "",
+      pixelEnabled: Boolean(marketing?.pixelEnabled && marketing.facebookPixelId),
+    };
+
+    await store.storeSetting.upsert({
+      where: { key: "marketing" },
+      update: { value },
+      create: { key: "marketing", value },
+    });
+
+    return { published: true };
+  } catch (error) {
+    console.error("Falha ao publicar as configuracoes da loja.", error.message);
+    return { published: false };
+  }
+}
+
+/** Republica o catalogo inteiro e limpa o que nao deve mais aparecer. */
+async function publishAll() {
+  const store = storeDb();
+  if (!store) return { skipped: true, reason: "Loja nao configurada." };
+
+  const products = await prisma.product.findMany({ include: publishInclude });
+  const visible = products.filter(shouldBeVisible);
+
+  for (const product of visible) {
+    const data = toPublished(product);
+    await store.publishedProduct.upsert({ where: { id: product.id }, update: data, create: data });
+  }
+
+  const removed = await store.publishedProduct.deleteMany({
+    where: { id: { notIn: visible.map((product) => product.id) } },
+  });
+
+  await publishSettings();
+
+  return { published: visible.length, removed: removed.count, total: products.length };
+}
+
+module.exports = { isStoreConfigured, publishAll, publishProduct, publishSettings, unpublishProduct };

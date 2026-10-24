@@ -1,30 +1,58 @@
 # JD Personalizações
 
-E-commerce de produtos personalizados, em três aplicações:
+Sistema interno (painel) e loja virtual, com **bancos de dados separados** de
+propósito: o site nunca recebe credencial do sistema interno.
 
-| Pasta | O que é | Porta padrão |
-|---|---|---|
-| `back-end/` | API (Express + Prisma + PostgreSQL) | 3333 |
-| `dashboard/` | Painel administrativo (React + Vite) | 3001 |
-| `site/` | Loja virtual (React + Vite) | 3000 |
+## Arquitetura
+
+```
+  Painel admin                 API interna                 ecommerce_db
+  (dashboard :3001)  ───────▶  (back-end :3333)  ────────▶ usuarios, produtos (com custo),
+                                      │                     impostos, integracoes, pedidos
+                                      │  publicacao (so de ida)
+                                      ▼
+  Loja (site :3000)  ───────▶  store-api :3334   ────────▶ loja_db
+                                                            catalogo publicado, pedidos da loja
+```
+
+| Serviço | Pasta | Porta | Enxerga |
+|---|---|---|---|
+| API interna | `back-end/` | 3333 | `ecommerce_db` + publica em `loja_db` |
+| API da loja | `store-api/` | 3334 | **apenas** `loja_db` |
+| Painel admin | `dashboard/` | 3001 | API interna |
+| Loja | `site/` | 3000 | API da loja (+ imagens da API interna) |
+
+**Por que separado:** se a loja for comprometida, o atacante alcança só o
+catálogo público e os pedidos dela. Preço de custo, NCM/CEST, impostos,
+usuários e as chaves das integrações ficam fora do alcance. O usuário
+`loja_user` não tem nem permissão de `CONNECT` no banco interno.
 
 ## Requisitos
 
-- Node.js 20 ou superior
-- Docker (para o PostgreSQL)
+- Node.js 20+
+- Docker (PostgreSQL)
 
-## Subindo do zero em um servidor
+## Subindo do zero
 
-### 1. Banco de dados
+### 1. Bancos
 
 ```bash
-cd back-end
-docker compose up -d
+cd back-end && docker compose up -d
 ```
 
-Sobe um PostgreSQL 16 na porta **5433** (usuário/senha/banco definidos no `docker-compose.yml`).
+Crie o banco da loja e o usuário dedicado (uma vez só):
 
-### 2. Back-end (API)
+```bash
+docker exec -i ecommerce_postgres psql -U ecommerce_user -d postgres <<'SQL'
+CREATE DATABASE loja_db;
+CREATE USER loja_user WITH PASSWORD 'TROQUE_ESTA_SENHA';
+GRANT ALL PRIVILEGES ON DATABASE loja_db TO loja_user;
+REVOKE CONNECT ON DATABASE ecommerce_db FROM PUBLIC;
+SQL
+docker exec ecommerce_postgres psql -U ecommerce_user -d loja_db -c "GRANT ALL ON SCHEMA public TO loja_user;"
+```
+
+### 2. API interna
 
 ```bash
 cd back-end
@@ -32,73 +60,89 @@ npm install
 cp .env.example .env
 ```
 
-Edite o `.env` e preencha **obrigatoriamente**:
+Preencha no `.env` (os três primeiros são **obrigatórios**):
 
-- `JWT_SECRET` — gere com `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
-- `SUPPORT_MASTER_PASSWORD_HASH` — hash da senha master, gere com
-  `node -e "console.log(require('bcryptjs').hashSync('SUA_SENHA', 12))"`
-  (coloque o resultado entre **aspas simples** no .env)
+| Variável | Como gerar |
+|---|---|
+| `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+| `SUPPORT_MASTER_PASSWORD_HASH` | `node -e "console.log(require('bcryptjs').hashSync('SUA_SENHA', 12))"` (entre aspas simples) |
+| `INTEGRATIONS_SECRET` | `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+| `DASHBOARD_URL` | endereço público do painel (usado nos links de convite e de senha) |
+| `ALLOWED_ORIGINS` | origens liberadas, separadas por vírgula |
+| `STORE_DATABASE_URL` | conexão do `loja_db` com o `loja_user` |
 
-Depois aplique as migrações e inicie:
+> Em produção a API **não sobe** se o `JWT_SECRET` ainda for o de exemplo.
 
 ```bash
+npx prisma migrate deploy
+npx prisma generate
+npx prisma generate --schema=prisma/store.prisma
+npm run start
+```
+
+### 3. API da loja
+
+```bash
+cd store-api
+npm install
+cp .env.example .env     # preencha STORE_DATABASE_URL e STORE_ALLOWED_ORIGINS
 npx prisma migrate deploy
 npx prisma generate
 npm run start
 ```
 
-### 3. Dashboard (painel administrativo)
+### 4. Painel e loja
 
 ```bash
-cd dashboard
-npm install
-PORT=3001 npm run dev
+cd dashboard && npm install && PORT=3001 npm run dev
+cd site && npm install && npm run dev
 ```
 
-No Windows/PowerShell: `$env:PORT=3001; npm run dev`.
-Se a API não estiver na mesma máquina, defina também `BACKEND_URL=http://ip-da-api:3333`.
-
-### 4. Site (loja)
-
-```bash
-cd site
-npm install
-npm run dev
-```
+No Windows: `$env:PORT=3001; npm run dev`.
 
 ### 5. Primeiro acesso
 
-O sistema inicia **sem nenhum usuário no banco**. Entre no dashboard com o
-login master definido no `.env` do back-end:
+O sistema sobe **sem nenhum usuário**. Entre no painel com o login master do
+`.env` (`SUPPORT_MASTER_USERNAME` + a senha do hash). Com ele:
 
-- **Usuário:** `suporte.master` (valor de `SUPPORT_MASTER_USERNAME`)
-- **Senha:** a senha cujo hash você colocou em `SUPPORT_MASTER_PASSWORD_HASH`
+1. **Usuários** → gere um convite de administrador e envie o link ao cliente
+2. O cliente se cadastra pelo link e passa a ter o próprio acesso
+3. **SUPORTE › Tributação** e **SUPORTE › Integrações** ficam só com você
 
-Com esse acesso já dá para cadastrar **categorias** e **produtos** (módulos
-liberados nesta fase). Os demais módulos ficam ocultos até serem finalizados.
+### 6. Publicar o catálogo na loja
 
-## Integrações fiscais (opcionais)
+Produtos ativos e com estoque vão para a vitrine ao serem salvos. Para
+republicar tudo (depois de configurar a loja, por exemplo):
 
-- **IBPT (impostos do produto):** preencha `IBPT_API_TOKEN`, `IBPT_COMPANY_CNPJ`
-  e `IBPT_COMPANY_UF` no `.env`. Cadastro gratuito em <https://deolhonoimposto.ibpt.org.br>.
-  A consulta roda em segundo plano após salvar o produto.
-- **Cosmos (CEST automático):** `COSMOS_API_TOKEN` (<https://cosmos.bluesoft.com.br>).
-  Sem token, o CEST pode ser digitado manualmente.
+```
+POST /api/products/publish    (admin)
+```
+
+## Senhas
+
+- **Esqueci minha senha**: `POST /auth/password/forgot` gera um link de 1 hora,
+  de uso único. Sem SMTP configurado, o link volta na resposta para o suporte
+  entregar por um canal seguro.
+- **Trocar senha**: `POST /auth/password/change` (exige a senha atual).
+- A senha do suporte não é trocada pelo painel: ela vive no `.env`.
+
+## Backup
+
+Não há rotina automática. O mínimo antes de ir ao ar:
+
+```bash
+docker exec ecommerce_postgres pg_dump -U ecommerce_user ecommerce_db > backup-interno.sql
+docker exec ecommerce_postgres pg_dump -U ecommerce_user loja_db > backup-loja.sql
+tar -czf uploads.tar.gz back-end/uploads
+```
+
+As imagens dos produtos ficam em `back-end/uploads/` e **não** estão no Git.
 
 ## Tabela NCM
 
-A busca de NCM do cadastro usa a tabela oficial completa do Siscomex,
-embarcada em `back-end/src/data/ncmTable.json`. Para atualizá-la (ela muda
-aproximadamente uma vez por ano):
+A busca de NCM usa a tabela oficial do Siscomex embarcada. Para atualizar
+(muda cerca de uma vez por ano):
 
 ```bash
-cd back-end
-node scripts/update-ncm-table.js
+cd back-end && node scripts/update-ncm-table.js
 ```
-
-## Segurança
-
-- O arquivo `.env` **nunca** vai para o Git (está no `.gitignore`). Use o
-  `.env.example` como modelo.
-- Em produção, gere um `JWT_SECRET` forte e uma senha master própria.
-- As imagens enviadas ficam em `back-end/uploads/` (também fora do Git).

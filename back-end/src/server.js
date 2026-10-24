@@ -1,8 +1,9 @@
 const express = require("express");
 const cors = require("cors");
+const helmet = require("helmet");
+const rateLimit = require("express-rate-limit");
 const path = require("path");
 require("dotenv").config();
-
 
 const authRoutes = require("./routes/authRoutes");
 const userRoutes = require("./routes/userRoutes");
@@ -19,10 +20,79 @@ const taxRoutes = require("./routes/taxRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
 
 const app = express();
+const isProduction = process.env.NODE_ENV === "production";
 
-app.use(cors());
-app.use(express.json());
-app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
+// --- Checagens de arranque -------------------------------------------------
+// Falhar aqui e melhor do que subir em producao com a chave de exemplo.
+const INSECURE_JWT_SECRET = "minha_chave_super_secreta_trocar_depois";
+
+if (!process.env.JWT_SECRET) {
+  console.error("JWT_SECRET nao configurado. Defina um valor forte no .env.");
+  process.exit(1);
+}
+
+if (isProduction && process.env.JWT_SECRET === INSECURE_JWT_SECRET) {
+  console.error(
+    "JWT_SECRET ainda e o valor de exemplo. Gere outro antes de subir:\n" +
+      "  node -e \"console.log(require('crypto').randomBytes(48).toString('hex'))\""
+  );
+  process.exit(1);
+}
+
+if (process.env.JWT_SECRET === INSECURE_JWT_SECRET) {
+  console.warn("[aviso] JWT_SECRET e o valor de exemplo. Troque antes de colocar no ar.");
+}
+
+// --- Seguranca basica ------------------------------------------------------
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+
+// Em producao, so as origens declaradas conversam com esta API
+const allowedOrigins = String(process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Origem nao autorizada."));
+    },
+  })
+);
+
+app.use(express.json({ limit: "2mb" }));
+
+// Login e aceite de convite sao os alvos de forca bruta
+app.use(
+  ["/auth/login", "/auth/invite"],
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Muitas tentativas. Aguarde alguns minutos e tente novamente." },
+  })
+);
+
+app.use(
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 300,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Muitas requisicoes. Tente novamente em instantes." },
+  })
+);
+
+app.use("/uploads", express.static(path.join(process.cwd(), "uploads"), { maxAge: "7d" }));
+
+app.get("/health", (req, res) => res.json({ status: "ok", service: "jd-interno" }));
 
 app.use("/auth", authRoutes);
 app.use("/users", userRoutes);
@@ -38,6 +108,12 @@ app.use("/api/taxes", taxRoutes);
 app.use("/api/integrations", integrationRoutes);
 app.use("/email-config", emailConfigRoutes);
 
+// Erro inesperado nunca devolve pilha para o cliente
+app.use((error, req, res, next) => {
+  console.error("[erro]", error.message);
+  return res.status(500).json({ message: "Erro interno no servidor." });
+});
+
 const PORT = process.env.PORT || 3333;
 
 app.listen(PORT, (error) => {
@@ -46,5 +122,6 @@ app.listen(PORT, (error) => {
     process.exit(1);
   }
 
-  console.log(`Servidor rodando na porta ${PORT}`);
+  console.log(`Servidor interno rodando na porta ${PORT}`);
+  console.log(`Loja: ${process.env.STORE_DATABASE_URL ? "banco separado configurado" : "nao configurada"}`);
 });

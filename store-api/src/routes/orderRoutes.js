@@ -1,0 +1,193 @@
+const crypto = require("crypto");
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const prisma = require("../lib/prisma");
+
+const router = express.Router();
+
+// Checkout e mais sensivel que a vitrine: limite proprio, mais apertado
+const checkoutLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Muitas tentativas de pedido. Aguarde alguns minutos." },
+});
+
+function onlyDigits(value) {
+  return String(value || "").replace(/\D/g, "");
+}
+
+/** Preco por quantidade, igual a regra do sistema interno. */
+function resolveUnitPrice(product, quantity) {
+  const base = product.promotionalPrice !== null ? Number(product.promotionalPrice) : Number(product.price);
+  const tiers = Array.isArray(product.priceTiers) ? product.priceTiers : [];
+
+  const tier = tiers
+    .map((item) => ({ minQuantity: Number(item.minQuantity), unitPrice: Number(item.unitPrice) }))
+    .filter((item) => Number.isFinite(item.minQuantity) && Number.isFinite(item.unitPrice))
+    .sort((a, b) => a.minQuantity - b.minQuantity)
+    .reduce((match, item) => (quantity >= item.minQuantity ? item : match), null);
+
+  return tier && tier.unitPrice < base ? tier.unitPrice : base;
+}
+
+// Monta os itens a partir do catalogo publicado. O navegador informa apenas
+// produto, variacao e quantidade: preco e disponibilidade vem do banco.
+async function buildItems(rawItems) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    const error = new Error("Carrinho vazio.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (rawItems.length > 50) {
+    const error = new Error("Pedido com itens demais.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const ids = rawItems.map((item) => String(item.productId || "")).filter(Boolean);
+  const products = await prisma.publishedProduct.findMany({ where: { id: { in: ids } } });
+  const byId = new Map(products.map((product) => [product.id, product]));
+
+  const items = [];
+  const requestedByVariant = new Map();
+  let subtotal = 0;
+
+  for (const raw of rawItems) {
+    const product = byId.get(String(raw.productId || ""));
+    if (!product) {
+      const error = new Error("Produto indisponivel no catalogo.");
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const quantity = Math.trunc(Number(raw.quantity));
+    if (!Number.isFinite(quantity) || quantity < 1 || quantity > 999) {
+      const error = new Error(`Quantidade invalida para ${product.name}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    let variant = null;
+
+    if (variants.length > 0) {
+      const variantId = String(raw.variantId || "");
+      variant = variants.find((option) => String(option.id) === variantId) || null;
+
+      if (!variant) {
+        const error = new Error(`Escolha a variacao de ${product.name}.`);
+        error.statusCode = 400;
+        throw error;
+      }
+
+      const already = requestedByVariant.get(variantId) || 0;
+      if (already + quantity > Number(variant.stockQuantity || 0)) {
+        const error = new Error(`Estoque insuficiente para ${product.name}.`);
+        error.statusCode = 400;
+        throw error;
+      }
+
+      requestedByVariant.set(variantId, already + quantity);
+    } else if (quantity > product.available) {
+      const error = new Error(`Estoque insuficiente para ${product.name}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const unitPrice = Number(
+      (resolveUnitPrice(product, quantity) + Number(variant?.priceDelta || 0)).toFixed(2)
+    );
+    const lineTotal = Number((unitPrice * quantity).toFixed(2));
+    subtotal += lineTotal;
+
+    items.push({
+      productId: product.id,
+      sku: product.sku,
+      name: product.name,
+      quantity,
+      unitPrice,
+      lineTotal,
+      variantId: variant?.id || null,
+      variantLabel: variant ? [variant.color, variant.size].filter(Boolean).join(" / ") : "",
+      personalization: raw.personalization ? String(raw.personalization).trim().slice(0, 500) : "",
+    });
+  }
+
+  return { items, subtotal: Number(subtotal.toFixed(2)) };
+}
+
+router.post("/", checkoutLimiter, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const customerName = String(body.customerName || "").trim();
+    const phone = String(body.phone || "").trim();
+
+    if (customerName.length < 3) return res.status(400).json({ message: "Informe o nome completo." });
+    if (onlyDigits(phone).length < 10) return res.status(400).json({ message: "Informe um telefone valido." });
+
+    const customerEmail = String(body.customerEmail || "").trim().toLowerCase();
+    if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+      return res.status(400).json({ message: "Informe um e-mail valido." });
+    }
+
+    const { items, subtotal } = await buildItems(body.items);
+
+    const order = await prisma.storeOrder.create({
+      data: {
+        reference: `LOJA-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
+        customerName,
+        customerEmail,
+        phone,
+        document: onlyDigits(body.document).slice(0, 14),
+        address: String(body.address || "").trim().slice(0, 300),
+        items,
+        subtotal,
+        total: subtotal,
+        notes: String(body.notes || "").trim().slice(0, 500),
+      },
+    });
+
+    // Devolve o minimo: o cliente so precisa da referencia e do total
+    return res.status(201).json({
+      reference: order.reference,
+      total: Number(order.total),
+      status: order.status,
+      createdAt: order.createdAt,
+    });
+  } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
+
+    console.error("[store-api] pedido:", error.message);
+    return res.status(500).json({ message: "Nao foi possivel registrar o pedido." });
+  }
+});
+
+// Acompanhamento pelo cliente: exige referencia + telefone, para nao expor
+// pedido de terceiros so com o codigo
+router.post("/track", async (req, res) => {
+  const reference = String(req.body?.reference || "").trim().toUpperCase();
+  const phone = onlyDigits(req.body?.phone);
+
+  if (!reference || !phone) {
+    return res.status(400).json({ message: "Informe a referencia e o telefone do pedido." });
+  }
+
+  const order = await prisma.storeOrder.findUnique({ where: { reference } });
+
+  if (!order || onlyDigits(order.phone) !== phone) {
+    return res.status(404).json({ message: "Pedido nao encontrado." });
+  }
+
+  return res.json({
+    reference: order.reference,
+    status: order.status,
+    total: Number(order.total),
+    items: order.items,
+    createdAt: order.createdAt,
+  });
+});
+
+module.exports = router;

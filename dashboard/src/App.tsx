@@ -19,6 +19,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  Menu,
   MessageSquare,
   Package,
   PackageSearch,
@@ -760,17 +761,42 @@ async function saveCompanyConfig(formData: CompanySettingsFormState) {
   return data;
 }
 
+// A barra lateral fica sempre visivel no desktop e vira gaveta no celular.
+// Usamos matchMedia em vez de classe utilitaria para o estado nao depender de
+// o CSS utilitario ter sido gerado para aquela combinacao.
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches,
+  );
+
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1024px)');
+    const update = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
+
+    setIsDesktop(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+
+  return isDesktop;
+}
+
 function AdminSidebar({
   activeView,
   setView,
   onLogout,
   currentUser,
+  isOpen,
+  onClose,
 }: {
   activeView: string;
   setView: (view: string) => void;
   onLogout: () => void;
   currentUser: AdminUser | null;
+  isOpen: boolean;
+  onClose: () => void;
 }) {
+  const isDesktop = useIsDesktop();
   const displayName = currentUser?.name || 'Operador';
   const allowedMenuItems = getAllowedMenuItems(currentUser);
   const initials = displayName
@@ -782,10 +808,41 @@ function AdminSidebar({
     .toUpperCase();
 
   return (
-    <aside className="fixed left-0 top-0 z-[100] hidden h-screen w-72 flex-col border-r border-white/10 bg-brand-bg lg:flex">
-      <div className="border-b border-white/5 p-8">
-        <img src={companyLogo} alt="JD Personalizacoes" className="mb-3 h-20 w-auto object-contain" />
-        <div className="text-[10px] font-bold uppercase tracking-widest text-white/20">Admin Panel v2.0</div>
+    <>
+      {/* No celular a barra vira gaveta; o fundo escuro fecha ao toque */}
+      {isOpen && !isDesktop && (
+        <button
+          type="button"
+          aria-label="Fechar menu"
+          onClick={onClose}
+          className="fixed inset-0 z-[90] bg-black/60 backdrop-blur-sm lg:hidden"
+        />
+      )}
+
+      <aside
+        className="fixed top-0 z-[100] flex h-screen w-72 max-w-[85vw] flex-col border-r border-white/10 bg-brand-bg"
+        style={{
+          // Estilo inline de proposito: as utilitarias de transform do Tailwind v4
+          // disputavam entre si e prendiam a barra fora da tela no celular.
+          left: isDesktop || isOpen ? '0px' : '-19rem',
+          transform: 'none',
+          translate: 'none',
+          transition: 'left 300ms ease',
+        }}
+      >
+      <div className="flex items-start justify-between border-b border-white/5 p-6 lg:p-8">
+        <div>
+          <img src={companyLogo} alt="JD Personalizacoes" className="mb-3 h-16 w-auto object-contain lg:h-20" />
+          <div className="text-[10px] font-bold uppercase tracking-widest text-white/20">Admin Panel v2.0</div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar menu"
+          className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 text-white/50 transition hover:text-white lg:hidden"
+        >
+          <X size={18} />
+        </button>
       </div>
 
       <div className="scrollbar-hide flex-1 space-y-8 overflow-y-auto px-4 py-6">
@@ -799,7 +856,10 @@ function AdminSidebar({
               {groupItems.map((item) => (
                 <button
                   key={item.id}
-                  onClick={() => setView(item.id)}
+                  onClick={() => {
+                    setView(item.id);
+                    onClose();
+                  }}
                   className={cn(
                     'mb-1 flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition-all',
                     activeView === item.id
@@ -835,7 +895,8 @@ function AdminSidebar({
           Sair
         </button>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }
 
@@ -6738,6 +6799,7 @@ export default function App() {
   const [isCheckingAuth, setIsCheckingAuth] = useState(() => Boolean(getAuthToken()));
   const [activeView, setActiveView] = useState('dashboard');
   const [productEditRequest, setProductEditRequest] = useState<Product | null>(null);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -6892,6 +6954,7 @@ export default function App() {
       )
       .slice(0, 6);
   }, [products, query]);
+  const currentMenuLabel = menuItems.find((item) => item.id === activeView)?.label || activeView;
   const visibleActiveView = currentUser && !canAccessView(currentUser, activeView) ? defaultViewByRole[currentUser.role] : activeView;
   const handleCategorySaved = (category: Category, mode: 'create' | 'edit') => {
     setCategories((current) => {
@@ -6936,14 +6999,29 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen bg-[#050505] font-sans text-white">
-      <AdminSidebar activeView={visibleActiveView} setView={setActiveView} onLogout={handleLogout} currentUser={currentUser} />
+      <AdminSidebar
+        activeView={visibleActiveView}
+        setView={setActiveView}
+        onLogout={handleLogout}
+        currentUser={currentUser}
+        isOpen={isMenuOpen}
+        onClose={() => setIsMenuOpen(false)}
+      />
 
       <main className="flex-1 lg:ml-72">
         <header className="sticky top-0 z-50 flex min-h-20 flex-col gap-4 border-b border-white/5 bg-black/50 px-6 py-4 backdrop-blur-md lg:flex-row lg:items-center lg:justify-between lg:px-12">
-          <div className="flex items-center gap-4 text-white/40">
-            <LayoutDashboard size={18} />
-            <ChevronRight size={14} />
-            <span className="text-sm font-bold uppercase tracking-widest text-white">{visibleActiveView}</span>
+          <div className="flex items-center gap-3 text-white/40">
+            <button
+              type="button"
+              onClick={() => setIsMenuOpen(true)}
+              aria-label="Abrir menu"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/60 transition hover:border-brand-accent/50 hover:text-brand-accent lg:hidden"
+            >
+              <Menu size={18} />
+            </button>
+            <LayoutDashboard size={18} className="hidden sm:block" />
+            <ChevronRight size={14} className="hidden sm:block" />
+            <span className="truncate text-sm font-bold uppercase tracking-widest text-white">{currentMenuLabel}</span>
           </div>
 
           <div className="flex flex-col gap-4 md:flex-row md:items-center">

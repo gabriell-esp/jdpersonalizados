@@ -5,6 +5,7 @@ const roleMiddleware = require("../middlewares/roleMiddleware");
 const { fetchCosmosCestByNcm } = require("../lib/cosmos");
 const { fetchIbptProductTax } = require("../lib/ibpt");
 const { slugify } = require("../lib/slug");
+const { publishAll, publishProduct, unpublishProduct } = require("../lib/publishCatalog");
 
 const router = express.Router();
 
@@ -451,6 +452,9 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
       include: productInclude,
     });
 
+    // Espelha na loja o que o cliente acabou de salvar
+    publishProduct(product.id);
+
     scheduleIbptEnrichment(product.id, {
       ncm: parsed.ncm,
       description: body.shortDescription || body.longDescription || body.description || body.name,
@@ -547,6 +551,9 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
       include: productInclude,
     });
 
+    // Espelha na loja o que o cliente acabou de salvar
+    publishProduct(product.id);
+
     scheduleIbptEnrichment(product.id, {
       ncm: parsed.ncm,
       description: body.shortDescription || body.longDescription || body.description || body.name,
@@ -575,12 +582,27 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
   }
 });
 
+// Republica todo o catalogo na loja (util apos configurar a loja ou corrigir dados)
+router.post("/publish", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
+  try {
+    const result = await publishAll();
+    if (result.skipped) return res.status(400).json({ message: result.reason });
+
+    return res.json({ message: `Catalogo publicado: ${result.published} produto(s) na loja.`, ...result });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Erro interno ao publicar o catalogo." });
+  }
+});
+
 router.delete("/:id", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
   try {
     const existing = await prisma.product.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ message: "Produto nao encontrado." });
 
     await prisma.product.delete({ where: { id: req.params.id } });
+    await unpublishProduct(req.params.id);
+
     return res.json({ message: "Produto excluido com sucesso.", id: req.params.id });
   } catch (error) {
     console.error(error);

@@ -34,6 +34,21 @@ model UserInvite {
   updatedAt DateTime @updatedAt
 }
 
+// Pedido de redefinicao de senha. O token vai por link; guardamos so o hash
+// dele, para que um vazamento do banco nao permita redefinir a senha de
+// ninguem. Expira em pouco tempo e vale uma unica vez.
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
 model Product {
   id                 String         @id @default(uuid())
   sku                String         @unique

@@ -69,7 +69,7 @@ const FacebookPixel = () => {
   const [config, setConfig] = useState<MarketingConfig | null>(null);
 
   useEffect(() => {
-    fetch('/api/marketing-config')
+    fetch('/api/catalog/settings/marketing')
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => setConfig(data))
       .catch(() => setConfig(null));
@@ -754,7 +754,7 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
 
   useEffect(() => {
-    fetch('/api/products').then(res => res.json()).then(setProducts);
+    fetch('/api/catalog/products').then(res => res.json()).then(setProducts);
     
     const savedCart = localStorage.getItem('lux_cart');
     if (savedCart) setCart(JSON.parse(savedCart));

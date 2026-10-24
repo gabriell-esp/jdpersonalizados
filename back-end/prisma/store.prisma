@@ -1,0 +1,66 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/store-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("STORE_DATABASE_URL")
+}
+
+// Catalogo publicado pelo sistema interno. Guarda apenas o que a vitrine
+// precisa mostrar: nada de custo, NCM, CEST, imposto ou estoque minimo.
+model PublishedProduct {
+  id               String   @id
+  sku              String   @unique
+  name             String
+  slug             String   @unique
+  shortDescription String   @default("")
+  longDescription  String   @default("")
+  price            Decimal  @db.Decimal(10, 2)
+  promotionalPrice Decimal? @db.Decimal(10, 2)
+  available        Int      @default(0)
+  unit             String   @default("UN")
+  categoryName     String   @default("")
+  categorySlug     String   @default("")
+  parentCategory   String   @default("")
+  images           Json
+  priceTiers       Json
+  variants         Json
+  personalization  Json
+  isPersonalizable Boolean  @default(false)
+  weight           Decimal  @default(0) @db.Decimal(10, 3)
+  publishedAt      DateTime @default(now())
+
+  @@index([categorySlug])
+}
+
+// Pedido feito na loja. Fica no banco da loja; o sistema interno le daqui.
+model StoreOrder {
+  id            String   @id @default(uuid())
+  reference     String   @unique
+  customerName  String
+  customerEmail String   @default("")
+  phone         String
+  document      String   @default("")
+  address       String   @default("")
+  items         Json
+  subtotal      Decimal  @db.Decimal(10, 2)
+  total         Decimal  @db.Decimal(10, 2)
+  status        String   @default("pending")
+  notes         String   @default("")
+  importedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+}
+
+// Configuracoes publicas publicadas pelo sistema interno (ex.: pixel de
+// marketing). Nada sensivel: e tudo o que ja apareceria no HTML da loja.
+model StoreSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

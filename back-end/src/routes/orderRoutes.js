@@ -4,6 +4,7 @@ const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const { normalizeCustomerDocument } = require("../lib/documents");
 const { resolveUnitPrice } = require("../lib/pricing");
+const { storeDb } = require("../lib/storeDb");
 
 const router = express.Router();
 
@@ -176,12 +177,53 @@ async function buildOrderItems(rawItems) {
   return { items, subtotal: Number(subtotal.toFixed(2)) };
 }
 
+// Converte um pedido da loja no mesmo formato dos pedidos internos, para o
+// painel listar tudo junto sem precisar saber de onde veio.
+function mapStoreOrder(order) {
+  return {
+    id: `store:${order.id}`,
+    createdAt: order.createdAt,
+    customerName: order.customerName,
+    address: order.address,
+    phone: order.phone,
+    items: Array.isArray(order.items) ? order.items : [],
+    total: Number(order.total),
+    discount: 0,
+    status: order.status,
+    channel: "site",
+    paymentMethod: "",
+    sellerName: "",
+    notes: order.notes,
+    customerType: order.document.length > 11 ? "cnpj" : "cpf",
+    customerDocument: order.document,
+    reference: order.reference,
+    customerEmail: order.customerEmail,
+  };
+}
+
 router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
   const orders = await prisma.order.findMany({
     orderBy: { createdAt: "desc" },
   });
 
-  return res.json(orders.map(mapOrder));
+  // Leitura do banco da loja: so de ida, e uma falha la nao derruba o painel
+  let storeOrders = [];
+  const store = storeDb();
+
+  if (store) {
+    try {
+      const rows = await store.storeOrder.findMany({ orderBy: { createdAt: "desc" }, take: 200 });
+      storeOrders = rows.map(mapStoreOrder);
+    } catch (error) {
+      console.error("Nao foi possivel ler os pedidos da loja.", error.message);
+    }
+  }
+
+  const todos = [...orders.map(mapOrder), ...storeOrders].sort(
+    (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+  );
+
+  return res.json(todos);
 });
 
 // Venda direta registrada pelo vendedor no painel (PDV)
@@ -256,6 +298,19 @@ router.patch("/:id/status", authMiddleware, roleMiddleware(["admin", "seller"]),
       return res.status(400).json({ message: "Status invalido." });
     }
 
+    // Pedido da loja: o status mora no banco da loja
+    if (req.params.id.startsWith("store:")) {
+      const store = storeDb();
+      if (!store) return res.status(400).json({ message: "Loja nao configurada." });
+
+      const storeId = req.params.id.slice("store:".length);
+      const pedido = await store.storeOrder.findUnique({ where: { id: storeId } });
+      if (!pedido) return res.status(404).json({ message: "Pedido nao encontrado." });
+
+      const atualizado = await store.storeOrder.update({ where: { id: storeId }, data: { status } });
+      return res.json(mapStoreOrder(atualizado));
+    }
+
     const existing = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ message: "Pedido nao encontrado." });
     if (existing.status === status) return res.json(mapOrder(existing));
@@ -286,38 +341,8 @@ router.patch("/:id/status", authMiddleware, roleMiddleware(["admin", "seller"]),
   }
 });
 
-// Pedido vindo da loja (checkout publico)
-router.post("/", async (req, res) => {
-  try {
-    const { customerName, address, phone, items, total, status } = req.body;
-
-    if (!customerName || !address || !phone || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ message: "Dados do pedido incompletos." });
-    }
-
-    const numericTotal = Number(total);
-
-    if (!Number.isFinite(numericTotal) || numericTotal < 0) {
-      return res.status(400).json({ message: "Total do pedido invalido." });
-    }
-
-    const order = await prisma.order.create({
-      data: {
-        customerName: String(customerName).trim(),
-        address: String(address).trim(),
-        phone: String(phone).trim(),
-        items,
-        total: numericTotal,
-        status: status || "pending",
-        channel: "site",
-      },
-    });
-
-    return res.status(201).json(mapOrder(order));
-  } catch (error) {
-    console.error(error);
-    return res.status(500).json({ message: "Erro interno ao criar pedido." });
-  }
-});
+// O checkout publico saiu daqui: ele vive no store-api, que confere preco e
+// estoque no catalogo publicado. Esta API interna nao aceita mais pedido
+// anonimo - antes ela confiava no total enviado pelo navegador.
 
 module.exports = router;

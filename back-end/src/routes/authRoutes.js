@@ -1,5 +1,11 @@
 const express = require("express");
 const { SUPPORT_MASTER_USER, acceptInvite, getInvite, login } = require("../controllers/authController");
+const {
+  applyReset,
+  changePassword,
+  checkReset,
+  requestReset,
+} = require("../controllers/passwordController");
 const authMiddleware = require("../middlewares/authMiddleware");
 const prisma = require("../lib/prisma");
 
@@ -50,5 +56,11 @@ router.get("/me", authMiddleware, (req, res) => {
 
 router.get("/invite/:token", getInvite);
 router.post("/invite/:token/accept", acceptInvite);
+
+// Recuperacao de senha
+router.post("/password/forgot", requestReset);
+router.get("/password/reset/:token", checkReset);
+router.post("/password/reset/:token", applyReset);
+router.post("/password/change", authMiddleware, changePassword);
 
 module.exports = router;
