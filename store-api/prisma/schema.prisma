@@ -51,6 +51,17 @@ model StoreOrder {
   notes         String   @default("")
   importedAt    DateTime?
 
+  // Pagamento e nota fiscal, preenchidos pelo sistema interno
+  paymentId     String?
+  paymentUrl    String?
+  paymentStatus String    @default("pending")
+  paidAt        DateTime?
+  invoiceId     String?
+  invoiceUrl    String?
+  invoiceStatus String    @default("none")
+  emailsSent    Json?
+
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

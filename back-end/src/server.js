@@ -18,6 +18,8 @@ const companyConfigRoutes = require("./routes/companyConfigRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 const taxRoutes = require("./routes/taxRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
+const webhookRoutes = require("./routes/webhookRoutes");
+const { processPendingOrders } = require("./services/orderFlow");
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -106,6 +108,7 @@ app.use("/api/company-config", companyConfigRoutes);
 app.use("/api/uploads", uploadRoutes);
 app.use("/api/taxes", taxRoutes);
 app.use("/api/integrations", integrationRoutes);
+app.use("/webhooks", webhookRoutes);
 app.use("/email-config", emailConfigRoutes);
 
 // Erro inesperado nunca devolve pilha para o cliente
@@ -124,4 +127,20 @@ app.listen(PORT, (error) => {
 
   console.log(`Servidor interno rodando na porta ${PORT}`);
   console.log(`Loja: ${process.env.STORE_DATABASE_URL ? "banco separado configurado" : "nao configurada"}`);
+
+  // O sistema interno puxa os pedidos novos da loja para criar a cobranca.
+  // A loja nunca precisa alcancar daqui para dentro.
+  if (process.env.STORE_DATABASE_URL) {
+    const intervalo = Number(process.env.ORDER_WORKER_SECONDS || 30) * 1000;
+
+    const rodar = () => {
+      processPendingOrders().catch((error) =>
+        console.error("[pedidos] falha ao processar fila da loja:", error.message)
+      );
+    };
+
+    rodar();
+    setInterval(rodar, intervalo).unref();
+    console.log(`Fila de pedidos da loja: a cada ${intervalo / 1000}s`);
+  }
 });

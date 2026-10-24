@@ -1,0 +1,135 @@
+const nodemailer = require("nodemailer");
+const prisma = require("./prisma");
+
+// Envio de e-mail usando o servidor SMTP cadastrado em Configuracoes.
+// Sem SMTP configurado nada quebra: a mensagem e registrada no log e o fluxo
+// segue, para o pedido nunca ficar preso por causa de e-mail.
+
+function currency(value) {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(value || 0));
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]
+  );
+}
+
+async function loadTransport() {
+  const config = await prisma.emailConfig.findFirst({ orderBy: { createdAt: "desc" } });
+
+  if (!config?.smtpHost || !config?.smtpUser) return null;
+
+  return {
+    transporter: nodemailer.createTransport({
+      host: config.smtpHost,
+      port: config.smtpPort || 587,
+      secure: Boolean(config.smtpSecure),
+      auth: { user: config.smtpUser, pass: config.smtpPassword },
+    }),
+    from: `"${config.senderName || "JD Personalizacoes"}" <${config.senderEmail || config.smtpUser}>`,
+  };
+}
+
+async function sendEmail({ to, subject, html }) {
+  if (!to) return { sent: false, reason: "Pedido sem e-mail do cliente." };
+
+  const transport = await loadTransport();
+
+  if (!transport) {
+    console.log(`[email] SMTP nao configurado. Mensagem nao enviada: "${subject}" para ${to}`);
+    return { sent: false, reason: "SMTP nao configurado." };
+  }
+
+  try {
+    await transport.transporter.sendMail({ from: transport.from, to, subject, html });
+    return { sent: true };
+  } catch (error) {
+    console.error(`[email] Falha ao enviar "${subject}" para ${to}:`, error.message);
+    return { sent: false, reason: error.message };
+  }
+}
+
+function layout(titulo, corpo) {
+  return `<!doctype html>
+<html lang="pt-BR"><body style="margin:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#0b1a2b">
+  <div style="max-width:560px;margin:0 auto;padding:24px">
+    <div style="background:#001529;color:#FFC200;padding:20px 24px;border-radius:12px 12px 0 0">
+      <strong style="font-size:18px;letter-spacing:1px">JD PERSONALIZACOES</strong>
+    </div>
+    <div style="background:#fff;padding:24px;border-radius:0 0 12px 12px;border:1px solid #e3e8ee;border-top:0">
+      <h1 style="margin:0 0 16px;font-size:20px">${escapeHtml(titulo)}</h1>
+      ${corpo}
+    </div>
+    <p style="color:#6b7a8c;font-size:12px;text-align:center;margin-top:16px">
+      Este e um e-mail automatico. Em caso de duvida, responda esta mensagem.
+    </p>
+  </div>
+</body></html>`;
+}
+
+function itemsTable(items) {
+  const linhas = (items || [])
+    .map(
+      (item) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #eef1f5">
+          ${escapeHtml(item.quantity)}x ${escapeHtml(item.name)}
+          ${item.variantLabel ? `<br><span style="color:#6b7a8c;font-size:12px">${escapeHtml(item.variantLabel)}</span>` : ""}
+          ${item.personalization ? `<br><span style="color:#8a6500;font-size:12px">Personalizado: ${escapeHtml(item.personalization)}</span>` : ""}
+        </td>
+        <td style="padding:8px 0;border-bottom:1px solid #eef1f5;text-align:right;white-space:nowrap">
+          ${currency(item.lineTotal)}
+        </td>
+      </tr>`
+    )
+    .join("");
+
+  return `<table style="width:100%;border-collapse:collapse;margin:16px 0">${linhas}</table>`;
+}
+
+function botao(url, texto) {
+  return `<p style="margin:24px 0">
+    <a href="${escapeHtml(url)}" style="background:#FFC200;color:#001529;padding:14px 24px;border-radius:8px;text-decoration:none;font-weight:bold;display:inline-block">
+      ${escapeHtml(texto)}
+    </a>
+  </p>`;
+}
+
+/** 1 de 3: pedido registrado, aqui esta o link para pagar. */
+function paymentEmail(order) {
+  const corpo = `
+    <p>Ola, ${escapeHtml(order.customerName)}!</p>
+    <p>Recebemos seu pedido <strong>${escapeHtml(order.reference)}</strong>. Para concluir, e so efetuar o pagamento:</p>
+    ${itemsTable(order.items)}
+    <p style="font-size:18px"><strong>Total: ${currency(order.total)}</strong></p>
+    ${order.paymentUrl ? botao(order.paymentUrl, "Pagar agora") : "<p>Em instantes enviaremos o link de pagamento.</p>"}
+    <p style="color:#6b7a8c;font-size:13px">Assim que o pagamento for confirmado, avisamos por e-mail.</p>`;
+
+  return { subject: `Pedido ${order.reference} - aguardando pagamento`, html: layout("Falta pouco!", corpo) };
+}
+
+/** 2 de 3: pagamento confirmado. */
+function confirmationEmail(order) {
+  const corpo = `
+    <p>Ola, ${escapeHtml(order.customerName)}!</p>
+    <p>Seu pagamento do pedido <strong>${escapeHtml(order.reference)}</strong> foi confirmado. Ja comecamos a preparar tudo.</p>
+    ${itemsTable(order.items)}
+    <p style="font-size:18px"><strong>Total pago: ${currency(order.total)}</strong></p>
+    ${order.address ? `<p style="color:#6b7a8c;font-size:13px">Entrega em: ${escapeHtml(order.address)}</p>` : ""}
+    <p style="color:#6b7a8c;font-size:13px">A nota fiscal chega em outro e-mail.</p>`;
+
+  return { subject: `Pagamento confirmado - pedido ${order.reference}`, html: layout("Pagamento confirmado", corpo) };
+}
+
+/** 3 de 3: nota fiscal emitida. */
+function invoiceEmail(order) {
+  const corpo = `
+    <p>Ola, ${escapeHtml(order.customerName)}!</p>
+    <p>A nota fiscal do pedido <strong>${escapeHtml(order.reference)}</strong> foi emitida.</p>
+    ${order.invoiceUrl ? botao(order.invoiceUrl, "Baixar nota fiscal") : "<p>A nota estara disponivel em instantes.</p>"}
+    <p style="color:#6b7a8c;font-size:13px">Guarde este documento: ele acompanha a garantia do produto.</p>`;
+
+  return { subject: `Nota fiscal do pedido ${order.reference}`, html: layout("Nota fiscal emitida", corpo) };
+}
+
+module.exports = { confirmationEmail, invoiceEmail, paymentEmail, sendEmail };
