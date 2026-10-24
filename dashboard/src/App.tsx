@@ -20,6 +20,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Moon,
   MessageSquare,
   Package,
   PackageSearch,
@@ -759,6 +760,197 @@ async function saveCompanyConfig(formData: CompanySettingsFormState) {
   }
 
   return data;
+}
+
+type AppTheme = 'dark' | 'light';
+
+const THEME_KEY = 'admin_theme';
+
+/** Tema escolhido pelo operador, lembrado entre sessoes. */
+function useTheme() {
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    const saved = window.localStorage.getItem(THEME_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_KEY, theme);
+    } catch {
+      // Navegador sem armazenamento: o tema vale so para esta sessao
+    }
+  }, [theme]);
+
+  return { theme, toggleTheme: () => setTheme((atual) => (atual === 'dark' ? 'light' : 'dark')) };
+}
+
+type AppNotification = {
+  id: string;
+  kind: 'stock' | 'order' | 'catalog';
+  title: string;
+  detail: string;
+  view: string;
+};
+
+/**
+ * Avisos montados a partir do que ja esta carregado: estoque no minimo,
+ * pedidos parados e produtos fora da vitrine. Sem rota nova no servidor.
+ */
+function buildNotifications(products: Product[], orders: Order[]): AppNotification[] {
+  const avisos: AppNotification[] = [];
+
+  for (const product of products) {
+    const minimo = product.minimumStock ?? 0;
+    const atual = product.stockQuantity ?? 0;
+
+    if (atual === 0) {
+      avisos.push({
+        id: `sem-estoque-${product.id}`,
+        kind: 'stock',
+        title: `${product.name} sem estoque`,
+        detail: 'O produto sai da vitrine enquanto estiver zerado.',
+        view: 'product-list',
+      });
+    } else if (minimo > 0 && atual <= minimo) {
+      avisos.push({
+        id: `estoque-baixo-${product.id}`,
+        kind: 'stock',
+        title: `${product.name} no estoque minimo`,
+        detail: `Restam ${atual} un. (minimo ${minimo}).`,
+        view: 'product-list',
+      });
+    }
+  }
+
+  const pendentes = orders.filter((order) => order.status === 'pending');
+  if (pendentes.length > 0) {
+    avisos.push({
+      id: 'pedidos-pendentes',
+      kind: 'order',
+      title: `${pendentes.length} pedido(s) aguardando`,
+      detail: 'Pedidos pendentes de confirmacao de pagamento.',
+      view: 'orders',
+    });
+  }
+
+  const aEnviar = orders.filter((order) => order.status === 'paid');
+  if (aEnviar.length > 0) {
+    avisos.push({
+      id: 'pedidos-a-enviar',
+      kind: 'order',
+      title: `${aEnviar.length} pedido(s) pago(s) a enviar`,
+      detail: 'Pagos e aguardando separacao.',
+      view: 'orders',
+    });
+  }
+
+  if (products.length === 0) {
+    avisos.push({
+      id: 'catalogo-vazio',
+      kind: 'catalog',
+      title: 'Catalogo vazio',
+      detail: 'Cadastre o primeiro produto para abrir a loja.',
+      view: 'products',
+    });
+  }
+
+  return avisos;
+}
+
+function NotificationBell({
+  notifications,
+  onOpenView,
+}: {
+  notifications: AppNotification[];
+  onOpenView: (view: string) => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+
+  // Clique fora fecha a lista
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const close = (event: MouseEvent) => {
+      const alvo = event.target as HTMLElement;
+      if (!alvo.closest('[data-notifications]')) setIsOpen(false);
+    };
+
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [isOpen]);
+
+  const icons: Record<AppNotification['kind'], typeof Package> = {
+    stock: Package,
+    order: ShoppingCart,
+    catalog: Inbox,
+  };
+
+  return (
+    <div className="relative" data-notifications>
+      <button
+        type="button"
+        onClick={() => setIsOpen((atual) => !atual)}
+        aria-label={`Notificacoes${notifications.length ? ` (${notifications.length})` : ''}`}
+        className="glass relative rounded-full p-2 text-white/40 transition hover:text-white"
+      >
+        <Bell size={18} />
+        {notifications.length > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-accent px-1 text-[9px] font-black text-brand-bg">
+            {notifications.length > 9 ? '9+' : notifications.length}
+          </span>
+        )}
+      </button>
+
+      {isOpen && (
+        <div className="absolute right-0 top-full z-[120] mt-2 w-80 max-w-[85vw] overflow-hidden rounded-2xl border border-white/10 bg-[#07111d] shadow-2xl">
+          <div className="border-b border-white/5 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-white/40">
+            Avisos
+          </div>
+
+          {notifications.length === 0 ? (
+            <div className="px-4 py-8 text-center text-[10px] font-black uppercase tracking-widest text-white/25">
+              Nada para avisar agora
+            </div>
+          ) : (
+            <div className="max-h-80 overflow-y-auto">
+              {notifications.map((aviso) => {
+                const Icone = icons[aviso.kind];
+
+                return (
+                  <button
+                    key={aviso.id}
+                    type="button"
+                    onClick={() => {
+                      onOpenView(aviso.view);
+                      setIsOpen(false);
+                    }}
+                    className="flex w-full items-start gap-3 border-b border-white/5 px-4 py-3 text-left transition last:border-0 hover:bg-white/5"
+                  >
+                    <span
+                      className={cn(
+                        'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+                        aviso.kind === 'stock' ? 'bg-amber-500/15 text-amber-200' : 'bg-brand-accent/15 text-brand-accent',
+                      )}
+                    >
+                      <Icone size={14} />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-black uppercase leading-tight">{aviso.title}</span>
+                      <span className="mt-1 block text-[10px] font-medium leading-relaxed text-white/40">
+                        {aviso.detail}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // A barra lateral fica sempre visivel no desktop e vira gaveta no celular.
@@ -6800,6 +6992,7 @@ export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
   const [productEditRequest, setProductEditRequest] = useState<Product | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const { theme, toggleTheme } = useTheme();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -6954,6 +7147,7 @@ export default function App() {
       )
       .slice(0, 6);
   }, [products, query]);
+  const notifications = useMemo(() => buildNotifications(products, orders), [products, orders]);
   const currentMenuLabel = menuItems.find((item) => item.id === activeView)?.label || activeView;
   const visibleActiveView = currentUser && !canAccessView(currentUser, activeView) ? defaultViewByRole[currentUser.role] : activeView;
   const handleCategorySaved = (category: Category, mode: 'create' | 'edit') => {
@@ -7036,11 +7230,15 @@ export default function App() {
             </label>
 
             <div className="flex gap-2">
-              <button className="glass rounded-full p-2 text-white/40 transition hover:text-white">
-                <Bell size={18} />
-              </button>
-              <button className="glass rounded-full p-2 text-white/40 transition hover:text-white">
-                <Sun size={18} />
+              <NotificationBell notifications={notifications} onOpenView={setActiveView} />
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? 'Mudar para tema claro' : 'Mudar para tema escuro'}
+                title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'}
+                className="glass rounded-full p-2 text-white/40 transition hover:text-white"
+              >
+                {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
               </button>
             </div>
           </div>

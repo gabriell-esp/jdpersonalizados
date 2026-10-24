@@ -52,3 +52,72 @@
     display: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Tema claro.
+   O painel foi construido com cores escuras fixas (text-white, bg-white/5...),
+   entao em vez de reescrever centenas de classes remapeamos as utilitarias
+   usadas quando [data-theme="light"] esta ativo. Primeira versao: cobre as
+   superficies e textos de uso geral.
+   --------------------------------------------------------------------------- */
+[data-theme='light'] body {
+  background: #eef1f5;
+  color: #0b1a2b;
+}
+
+[data-theme='light'] .glass {
+  background: rgba(255, 255, 255, 0.82);
+  border-color: rgba(0, 21, 41, 0.1);
+  box-shadow: 0 1px 3px rgba(0, 21, 41, 0.06);
+}
+
+/* Textos */
+[data-theme='light'] .text-white { color: #0b1a2b; }
+[data-theme='light'] .text-white\/70 { color: rgba(11, 26, 43, 0.78); }
+[data-theme='light'] .text-white\/60 { color: rgba(11, 26, 43, 0.72); }
+[data-theme='light'] .text-white\/50 { color: rgba(11, 26, 43, 0.64); }
+[data-theme='light'] .text-white\/45 { color: rgba(11, 26, 43, 0.6); }
+[data-theme='light'] .text-white\/40 { color: rgba(11, 26, 43, 0.58); }
+[data-theme='light'] .text-white\/35 { color: rgba(11, 26, 43, 0.55); }
+[data-theme='light'] .text-white\/30 { color: rgba(11, 26, 43, 0.5); }
+[data-theme='light'] .text-white\/25 { color: rgba(11, 26, 43, 0.45); }
+[data-theme='light'] .text-white\/20 { color: rgba(11, 26, 43, 0.4); }
+
+/* Superficies */
+[data-theme='light'] .bg-white\/5 { background-color: rgba(0, 21, 41, 0.04); }
+[data-theme='light'] .bg-white\/\[0\.03\] { background-color: rgba(0, 21, 41, 0.035); }
+[data-theme='light'] .bg-white\/\[0\.02\] { background-color: rgba(0, 21, 41, 0.025); }
+[data-theme='light'] .bg-\[\#07111d\] { background-color: #ffffff; }
+[data-theme='light'] .bg-brand-bg { background-color: #ffffff; }
+[data-theme='light'] .bg-black\/20,
+[data-theme='light'] .bg-black\/30 { background-color: rgba(0, 21, 41, 0.06); }
+
+/* Bordas */
+[data-theme='light'] .border-white\/10 { border-color: rgba(0, 21, 41, 0.14); }
+[data-theme='light'] .border-white\/5 { border-color: rgba(0, 21, 41, 0.08); }
+[data-theme='light'] .border-white\/15 { border-color: rgba(0, 21, 41, 0.18); }
+
+/* A barra lateral vira clara, mas o destaque continua o amarelo da marca */
+[data-theme='light'] aside { background-color: #ffffff; }
+[data-theme='light'] header { background-color: rgba(255, 255, 255, 0.85) !important; }
+
+/* Campos de formulario */
+[data-theme='light'] input,
+[data-theme='light'] select,
+[data-theme='light'] textarea { color: #0b1a2b; }
+[data-theme='light'] input::placeholder,
+[data-theme='light'] textarea::placeholder { color: rgba(11, 26, 43, 0.35); }
+
+/* Fundo raiz e areas de conteudo */
+[data-theme='light'] .bg-\[\#050505\] { background-color: #eef1f5; }
+[data-theme='light'] .bg-black\/50 { background-color: rgba(255, 255, 255, 0.85); }
+[data-theme='light'] .bg-black\/75 { background-color: rgba(11, 26, 43, 0.45); }
+[data-theme='light'] .bg-brand-accent\/\[0\.06\],
+[data-theme='light'] .bg-brand-accent\/\[0\.04\] { background-color: rgba(255, 194, 0, 0.12); }
+[data-theme='light'] .bg-brand-accent\/10 { background-color: rgba(255, 194, 0, 0.16); }
+
+/* O amarelo da marca precisa de texto escuro para continuar legivel */
+[data-theme='light'] .text-brand-accent { color: #8a6500; }
+[data-theme='light'] .border-brand-accent\/20,
+[data-theme='light'] .border-brand-accent\/25,
+[data-theme='light'] .border-brand-accent\/30 { border-color: rgba(138, 101, 0, 0.3); }
