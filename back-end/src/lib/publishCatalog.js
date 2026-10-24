@@ -127,6 +127,35 @@ async function publishSettings() {
       create: { key: "marketing", value },
     });
 
+    // Dados legais da empresa: o e-commerce e obrigado a exibi-los (razao
+    // social, CNPJ e endereco). Nada aqui e sigiloso - tudo ja precisa estar
+    // visivel no site.
+    const empresa = await prisma.companyConfig.findFirst({ orderBy: { createdAt: "desc" } });
+
+    if (empresa) {
+      const legal = {
+        legalName: empresa.legalName,
+        tradeName: empresa.tradeName,
+        cnpj: empresa.cnpj,
+        stateRegistration: empresa.stateRegistration,
+        email: empresa.email,
+        phone: empresa.phone,
+        cep: empresa.cep,
+        address: empresa.address,
+        number: empresa.number,
+        complement: empresa.complement,
+        district: empresa.district,
+        city: empresa.city,
+        uf: empresa.uf,
+      };
+
+      await store.storeSetting.upsert({
+        where: { key: "company" },
+        update: { value: legal },
+        create: { key: "company", value: legal },
+      });
+    }
+
     return { published: true };
   } catch (error) {
     console.error("Falha ao publicar as configuracoes da loja.", error.message);

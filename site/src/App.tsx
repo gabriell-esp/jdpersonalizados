@@ -5,6 +5,16 @@ import { cn } from './lib/utils';
 import { Product, CartItem } from './types';
 import confetti from 'canvas-confetti';
 import companyLogo from './assets/brand/logo-jd.png';
+import {
+  CompanyLegal,
+  LegalPageKey,
+  formatAddress,
+  formatCnpj,
+  formatPhone,
+  legalDocuments,
+  legalPageTitles,
+} from './legal';
+import { ConsentChoice, readConsent, saveConsent } from './consent';
 
 type MarketingConfig = {
   facebookPixelId?: string;
@@ -65,18 +75,22 @@ const SectionHeading = ({ title, subtitle, centered = false }: { title: string; 
   </div>
 );
 
-const FacebookPixel = () => {
+// O pixel so carrega com consentimento de marketing. Sem isso, nenhum script
+// de terceiro entra na pagina.
+const FacebookPixel = ({ allowed }: { allowed: boolean }) => {
   const [config, setConfig] = useState<MarketingConfig | null>(null);
 
   useEffect(() => {
+    if (!allowed) return;
+
     fetch('/api/catalog/settings/marketing')
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => setConfig(data))
       .catch(() => setConfig(null));
-  }, []);
+  }, [allowed]);
 
   useEffect(() => {
-    if (!config?.pixelEnabled || !config.facebookPixelId || window.fbq) return;
+    if (!allowed || !config?.pixelEnabled || !config.facebookPixelId || window.fbq) return;
 
     const script = document.createElement('script');
     script.async = true;
@@ -100,10 +114,10 @@ const FacebookPixel = () => {
   }, [config]);
 
   useEffect(() => {
-    if (config?.pixelEnabled && config.facebookPixelId && window.fbq) {
+    if (allowed && config?.pixelEnabled && config.facebookPixelId && window.fbq) {
       window.fbq('track', 'PageView');
     }
-  }, [config, window.location.pathname]);
+  }, [allowed, config]);
 
   return null;
 };
@@ -141,7 +155,7 @@ const Navbar = ({ cartCount, onOpenCart, onNavigate, currentPage }: { cartCount:
         className="cursor-pointer"
         onClick={() => onNavigate('home')}
       >
-        <img src={companyLogo} alt="JD Personalizacoes" className="h-14 w-auto object-contain" />
+        <img src={companyLogo} alt="JD Personalizacoes - pagina inicial" className="h-14 w-auto object-contain" />
       </div>
 
       <div className="hidden md:flex items-center gap-8 text-sm font-medium">
@@ -227,7 +241,7 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
           <div className="absolute inset-0 bg-gradient-to-tr from-brand-accent/20 to-transparent rounded-full blur-3xl opacity-30" />
           <img 
             src="https://images.unsplash.com/photo-1544991587-b842c27f8574?auto=format&fit=crop&q=80&w=1000" 
-            alt="Premium Cuia"
+            alt="Cuia de porungo personalizada, destaque da colecao"
             className="w-full h-full object-contain relative z-10 drop-shadow-[0_20px_50px_rgba(0,255,170,0.3)]"
             referrerPolicy="no-referrer"
           />
@@ -317,7 +331,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
 
   return (
     <div className="min-h-screen pt-32 pb-20 container mx-auto px-6">
-      <Button variant="ghost" onClick={onBack} className="mb-8 pl-0 text-white/40 hover:text-white">
+      <Button variant="ghost" onClick={onBack} className="mb-8 pl-0 text-white/65 hover:text-white">
         <ChevronLeft size={16} /> Voltar para o Catálogo
       </Button>
 
@@ -329,7 +343,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
              <div className="absolute inset-0 bg-brand-accent/5 blur-[120px] rounded-full opacity-50" />
              <img 
                src={assetUrl(product.images[0])} 
-               alt="Mockup Base" 
+               alt={`Previa do produto ${product.name} para personalizacao`} 
                className="w-full h-full object-contain pointer-events-none opacity-90 drop-shadow-[0_35px_35px_rgba(0,0,0,0.8)]"
                referrerPolicy="no-referrer"
              />
@@ -355,7 +369,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                       src={previewArtUrl} 
                       className="w-full h-full object-contain drop-shadow-lg opacity-40 mix-blend-overlay" 
                       draggable={false}
-                      alt="User Design"
+                      alt="Arte aplicada sobre o produto na previa"
                     />
                   )}
                   {product.isPersonalizable && text && (
@@ -367,7 +381,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
              </div>
 
              <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-4">
-                <div className="glass px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest text-white/40">Visualização Digital</div>
+                <div className="glass px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest text-white/65">Visualização Digital</div>
              </div>
           </div>
         </div>
@@ -377,7 +391,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
           <div className="space-y-2">
             <h1 className="text-3xl font-black uppercase leading-tight mb-2">{product.name}</h1>
             <div className="flex justify-between items-end">
-               <div className="text-[10px] uppercase font-bold text-white/40">Preço Total</div>
+               <div className="text-[10px] uppercase font-bold text-white/65">Preço Total</div>
                <div className="text-3xl font-black">R$ {product.price.toFixed(2)}</div>
             </div>
           </div>
@@ -385,7 +399,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
           <div className="space-y-6">
             {colorOptions.length > 0 && (
               <div>
-                <label className="text-[10px] uppercase font-bold text-white/40 block mb-3">Selecione a Cor</label>
+                <label className="text-[10px] uppercase font-bold text-white/65 block mb-3">Selecione a Cor</label>
                 <div className="flex gap-2">
                   {colorOptions.map(c => (
                     <button
@@ -408,7 +422,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
               <>
                 {predefinedArts.length > 0 && (
                   <div className="space-y-3">
-                    <label className="text-[10px] uppercase font-bold text-white/40 block">Artes disponiveis</label>
+                    <label className="text-[10px] uppercase font-bold text-white/65 block">Artes disponiveis</label>
                     <div className="grid grid-cols-3 gap-3">
                       {predefinedArts.map((art) => (
                         <button
@@ -431,7 +445,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                 )}
 
             <div className="space-y-3">
-              <label className="text-[10px] uppercase font-bold text-white/40 block">Texto para Gravação</label>
+              <label className="text-[10px] uppercase font-bold text-white/65 block">Texto para Gravação</label>
               <input 
                 type="text" 
                 value={text}
@@ -443,7 +457,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
             </div>
 
             <div className="space-y-3">
-              <label className="text-[10px] uppercase font-bold text-white/40 block">Upload de Logotipo</label>
+              <label className="text-[10px] uppercase font-bold text-white/65 block">Upload de Logotipo</label>
               <div 
                 className={cn(
                   'w-full border-2 border-dashed border-white/10 rounded-xl p-6 flex flex-col items-center justify-center gap-2 transition-all cursor-pointer bg-white/2',
@@ -454,14 +468,14 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                 onDrop={(e) => { e.preventDefault(); setIsDragOver(false); handleImageUpload({ target: { files: e.dataTransfer.files } } as any); }}
                 onClick={() => document.getElementById('file-upload')?.click()}
               >
-                <Upload className="text-white/20 w-6 h-6" />
-                <span className="text-[10px] text-white/40 font-bold uppercase">Clique para selecionar arquivo</span>
+                <Upload className="text-white/50 w-6 h-6" />
+                <span className="text-[10px] text-white/65 font-bold uppercase">Clique para selecionar arquivo</span>
                 <input id="file-upload" type="file" hidden accept="image/*" onChange={handleImageUpload} />
               </div>
               {imageUrl && (
                 <div className="flex items-center gap-4 mt-4 glass p-3 rounded-xl border-brand-accent/20">
                   <div className="w-10 h-10 rounded overflow-hidden">
-                    <img src={imageUrl} className="w-full h-full object-cover" />
+                    <img src={imageUrl} alt="Pre-visualizacao da arte que voce enviou" className="w-full h-full object-cover" />
                   </div>
                   <div className="flex-1 text-[10px] font-bold uppercase text-white/60">Sua arte carregada</div>
                   <button onClick={() => setImageUrl(null)} className="p-2 hover:text-brand-accent transition-colors">
@@ -475,8 +489,8 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
 
             {product.isPersonalizable && (previewArtUrl || text) && (
               <div className="space-y-4 pt-4 border-t border-white/10">
-                <label className="text-[10px] uppercase font-bold text-white/40 block">Ajuste da Arte</label>
-                <div className="flex items-center gap-4 text-[10px] font-bold text-white/40 uppercase">
+                <label className="text-[10px] uppercase font-bold text-white/65 block">Ajuste da Arte</label>
+                <div className="flex items-center gap-4 text-[10px] font-bold text-white/65 uppercase">
                   <span>Escala</span>
                   <input 
                     type="range" min="0.5" max="2" step="0.1" 
@@ -485,7 +499,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                     className="flex-1 accent-brand-accent"
                   />
                 </div>
-                <div className="flex items-center gap-4 text-[10px] font-bold text-white/40 uppercase">
+                <div className="flex items-center gap-4 text-[10px] font-bold text-white/65 uppercase">
                   <span>Posição X</span>
                   <input 
                     type="range" min="-150" max="150" step="1" 
@@ -494,7 +508,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                     className="flex-1 accent-brand-accent"
                   />
                 </div>
-                <div className="flex items-center gap-4 text-[10px] font-bold text-white/40 uppercase">
+                <div className="flex items-center gap-4 text-[10px] font-bold text-white/65 uppercase">
                   <span>Posição Y</span>
                   <input 
                     type="range" min="-150" max="150" step="1" 
@@ -511,7 +525,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
             <Button className="w-full h-16 shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
               Comprar Agora <ShoppingCart size={20} />
             </Button>
-            <div className="flex items-center justify-center gap-2 text-[10px] text-white/30 uppercase tracking-widest font-bold">
+            <div className="flex items-center justify-center gap-2 text-[10px] text-white/55 uppercase tracking-widest font-bold">
               <CreditCard size={12} /> Checkout Seguro & Criptografado
             </div>
           </div>
@@ -534,7 +548,7 @@ const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartIt
 
       <div className="flex-1 overflow-y-auto px-8 space-y-6">
         {items.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-gray-500 gap-4">
+          <div className="h-full flex flex-col items-center justify-center text-gray-300 gap-4">
             <ShoppingCart size={48} strokeWidth={1} />
             <p>Seu carrinho está vazio</p>
           </div>
@@ -542,12 +556,12 @@ const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartIt
           items.map((item, idx) => (
             <div key={`${item.id}-${idx}`} className="flex gap-4 glass p-4 rounded-2xl group">
               <div className="w-24 h-24 rounded-xl overflow-hidden bg-white/5">
-                <img src={assetUrl(item.images[0])} className="w-full h-full object-cover" />
+                <img src={assetUrl(item.images[0])} alt={item.name} className="w-full h-full object-cover" />
               </div>
               <div className="flex-1">
                 <div className="flex justify-between items-start">
                   <h4 className="font-bold">{item.name}</h4>
-                  <button onClick={() => onRemove(item.id)} className="text-gray-500 hover:text-red-400 p-1">
+                  <button onClick={() => onRemove(item.id)} className="text-gray-300 hover:text-red-400 p-1">
                     <X size={16} />
                   </button>
                 </div>
@@ -699,50 +713,289 @@ const Checkout = ({ items, onComplete, onBack }: { items: CartItem[]; onComplete
 
 // --- Footer ---
 
-const Footer = () => (
-  <footer className="pt-20 pb-10 border-t border-white/10">
-    <div className="container mx-auto px-6">
-      <div className="grid md:grid-cols-4 gap-12 mb-20">
-        <div className="col-span-1 md:col-span-2">
-           <img src={companyLogo} alt="JD Personalizacoes" className="mb-6 h-24 w-auto object-contain" />
-           <p className="text-white/40 max-w-sm mb-8">Redefinindo o conceito de exclusividade através de brindes e produtos personalizados de alto padrão com precisão cirúrgica.</p>
-           <div className="flex gap-4">
-              {[Instagram, Github, Twitter].map((Icon, idx) => (
-                <a key={idx} href="#" className="w-10 h-10 rounded-full border border-white/10 flex items-center justify-center hover:border-brand-accent hover:bg-brand-accent/5 transition-all group">
-                  <Icon size={18} className="group-hover:text-brand-accent transition-colors" />
-                </a>
-              ))}
-           </div>
-        </div>
-        <div>
-          <h4 className="font-bold uppercase tracking-widest text-sm mb-6">Links Úteis</h4>
-          <ul className="space-y-4 text-gray-500 text-sm">
-            <li><a href="#" className="hover:text-white transition-colors">Termos de Uso</a></li>
-            <li><a href="#" className="hover:text-white transition-colors">Privacidade</a></li>
-            <li><a href="#" className="hover:text-white transition-colors">Trocas e Devoluções</a></li>
-            <li><a href="#" className="hover:text-white transition-colors">Trabalhe Conosco</a></li>
-          </ul>
-        </div>
-        <div>
-          <h4 className="font-bold uppercase tracking-widest text-sm mb-6">Contato</h4>
-          <ul className="space-y-4 text-gray-500 text-sm">
-            <li>Email: contato@jdpersonalizacoes.com</li>
-            <li>WhatsApp: (51) 99999-9999</li>
-            <li>Endereço: Av. Premium, 1000 - RS</li>
-          </ul>
-        </div>
-      </div>
-      <div className="flex flex-col md:flex-row justify-between items-center pt-8 border-t border-white/5 text-[10px] uppercase font-bold tracking-widest text-gray-600 gap-4">
-        <div>© 2024 JD Personalizacoes. Todos os direitos reservados.</div>
-        <div className="flex gap-8">
-           <span>Pagamento Seguro</span>
-           <span>Frete Premium</span>
-           <span>Privacidade Garantida</span>
+// --- Consentimento de cookies ---
+
+const CookieBanner = ({
+  onDecide,
+  onOpenPolicy,
+}: {
+  onDecide: (choice: { analytics: boolean; marketing: boolean }) => void;
+  onOpenPolicy: (page: LegalPageKey) => void;
+}) => {
+  const [showDetails, setShowDetails] = useState(false);
+  const [analytics, setAnalytics] = useState(false);
+  const [marketing, setMarketing] = useState(false);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="false"
+      aria-labelledby="cookie-title"
+      className="fixed inset-x-0 bottom-0 z-[200] border-t border-brand-accent/30 bg-[#001018] p-4 shadow-2xl sm:p-6"
+    >
+      <div className="container mx-auto max-w-4xl">
+        <h2 id="cookie-title" className="text-base font-bold text-white">
+          Sua privacidade
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-gray-300">
+          Usamos cookies necessários para a loja funcionar. Cookies de análise e de marketing só são ativados se
+          você autorizar.{' '}
+          <button
+            type="button"
+            onClick={() => onOpenPolicy('cookies')}
+            className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+          >
+            Ler a Política de Cookies
+          </button>
+        </p>
+
+        {showDetails && (
+          <fieldset className="mt-4 space-y-3 rounded-xl border border-white/10 p-4">
+            <legend className="px-2 text-xs font-bold uppercase tracking-widest text-gray-300">
+              Escolha o que autoriza
+            </legend>
+
+            <label className="flex items-start gap-3 text-sm text-gray-300">
+              <input type="checkbox" checked disabled className="mt-1 h-4 w-4 accent-brand-accent" />
+              <span>
+                <strong className="text-white">Necessários</strong> — mantêm o carrinho e a sua escolha de cookies.
+                Sempre ativos.
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={analytics}
+                onChange={(event) => setAnalytics(event.target.checked)}
+                className="mt-1 h-4 w-4 accent-brand-accent"
+              />
+              <span>
+                <strong className="text-white">Análise</strong> — medem o uso das páginas, de forma agregada.
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-3 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                checked={marketing}
+                onChange={(event) => setMarketing(event.target.checked)}
+                className="mt-1 h-4 w-4 accent-brand-accent"
+              />
+              <span>
+                <strong className="text-white">Marketing</strong> — medem anúncios e podem compartilhar dados com
+                plataformas de terceiros.
+              </span>
+            </label>
+          </fieldset>
+        )}
+
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:justify-end">
+          {/* Recusar precisa ser tao facil quanto aceitar */}
+          <Button
+            variant="outline"
+            className="h-11 w-full sm:w-auto"
+            onClick={() => onDecide({ analytics: false, marketing: false })}
+          >
+            Recusar todos
+          </Button>
+
+          {showDetails ? (
+            <Button className="h-11 w-full sm:w-auto" onClick={() => onDecide({ analytics, marketing })}>
+              Salvar escolha
+            </Button>
+          ) : (
+            <Button variant="outline" className="h-11 w-full sm:w-auto" onClick={() => setShowDetails(true)}>
+              Personalizar
+            </Button>
+          )}
+
+          <Button
+            className="h-11 w-full sm:w-auto"
+            onClick={() => onDecide({ analytics: true, marketing: true })}
+          >
+            Aceitar todos
+          </Button>
         </div>
       </div>
     </div>
-  </footer>
-);
+  );
+};
+
+// --- Paginas legais ---
+
+const LegalPage = ({
+  page,
+  company,
+  onNavigate,
+}: {
+  page: LegalPageKey;
+  company: CompanyLegal;
+  onNavigate: (destino: LegalPageKey | null) => void;
+}) => {
+  const doc = legalDocuments[page](company);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+    document.title = `${doc.title} | ${company.tradeName || 'JD Personalizacoes'}`;
+  }, [page, doc.title, company.tradeName]);
+
+  return (
+    <main id="conteudo" className="min-h-screen pt-32 pb-20">
+      <div className="container mx-auto max-w-3xl px-6">
+        <Button variant="ghost" className="mb-8 h-11 px-4" onClick={() => onNavigate(null)}>
+          <ChevronLeft size={18} aria-hidden="true" /> Voltar para a loja
+        </Button>
+
+        <h1 className="text-3xl font-bold md:text-4xl">{doc.title}</h1>
+        <p className="mt-2 text-sm text-gray-400">Última atualização: {doc.updatedAt}</p>
+        <p className="mt-6 leading-relaxed text-gray-300">{doc.intro}</p>
+
+        <div className="mt-10 space-y-10">
+          {doc.sections.map((section) => (
+            <section key={section.heading || section.paragraphs[0]}>
+              {section.heading && <h2 className="mb-3 text-xl font-bold text-white">{section.heading}</h2>}
+
+              {section.paragraphs.map((paragraph) => (
+                <p key={paragraph} className="mb-3 leading-relaxed text-gray-300">
+                  {paragraph}
+                </p>
+              ))}
+
+              {section.list && (
+                <ul className="mt-3 space-y-2">
+                  {section.list.map((item) => (
+                    <li key={item} className="flex gap-3 leading-relaxed text-gray-300">
+                      <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-accent" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </div>
+
+        <div className="mt-12 border-t border-white/10 pt-6">
+          <h2 className="mb-3 text-sm font-bold uppercase tracking-widest text-gray-300">Outros documentos</h2>
+          <div className="flex flex-wrap gap-3">
+            {(Object.keys(legalPageTitles) as LegalPageKey[])
+              .filter((key) => key !== page)
+              .map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => onNavigate(key)}
+                  className="rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-gray-300 transition hover:border-brand-accent hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                >
+                  {legalPageTitles[key]}
+                </button>
+              ))}
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+};
+
+const Footer = ({
+  company,
+  onOpenLegal,
+  onReviewCookies,
+}: {
+  company: CompanyLegal;
+  onOpenLegal: (page: LegalPageKey) => void;
+  onReviewCookies: () => void;
+}) => {
+  const endereco = formatAddress(company);
+
+  return (
+    <footer className="border-t border-white/10 pb-10 pt-20">
+      <div className="container mx-auto px-6">
+        <div className="mb-16 grid gap-12 md:grid-cols-4">
+          <div className="col-span-1 md:col-span-2">
+            <img
+              src={companyLogo}
+              alt={`Logotipo da ${company.tradeName || 'JD Personalizacoes'}`}
+              className="mb-6 h-24 w-auto object-contain"
+            />
+            <p className="mb-8 max-w-sm text-gray-300">
+              Brindes e produtos personalizados, produzidos sob medida para o seu nome, a sua marca ou a sua história.
+            </p>
+          </div>
+
+          <nav aria-label="Documentos e políticas">
+            <h2 className="mb-6 text-sm font-bold uppercase tracking-widest">Documentos</h2>
+            <ul className="space-y-4 text-sm text-gray-300">
+              {(Object.keys(legalPageTitles) as LegalPageKey[]).map((key) => (
+                <li key={key}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegal(key)}
+                    className="rounded text-left transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    {legalPageTitles[key]}
+                  </button>
+                </li>
+              ))}
+              <li>
+                <button
+                  type="button"
+                  onClick={onReviewCookies}
+                  className="rounded text-left transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                >
+                  Preferências de cookies
+                </button>
+              </li>
+            </ul>
+          </nav>
+
+          <div>
+            <h2 className="mb-6 text-sm font-bold uppercase tracking-widest">Atendimento</h2>
+            <ul className="space-y-4 text-sm text-gray-300">
+              {company.email && (
+                <li>
+                  <a
+                    href={`mailto:${company.email}`}
+                    className="rounded transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    {company.email}
+                  </a>
+                </li>
+              )}
+              {company.phone && (
+                <li>
+                  <a
+                    href={`tel:+55${String(company.phone).replace(/\D/g, '')}`}
+                    className="rounded transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    {formatPhone(company.phone)}
+                  </a>
+                </li>
+              )}
+            </ul>
+          </div>
+        </div>
+
+        {/* Identificacao do fornecedor: obrigatoria no comercio eletronico
+            (Decreto 7.962/2013, art. 2o, I) */}
+        <div className="border-t border-white/5 pt-8 text-xs leading-relaxed text-gray-400">
+          {company.legalName && (
+            <p>
+              <span className="text-gray-300">{company.legalName}</span>
+              {company.cnpj && ` — CNPJ ${formatCnpj(company.cnpj)}`}
+            </p>
+          )}
+          {endereco && <p className="mt-1">{endereco}</p>}
+          <p className="mt-4 text-[11px] uppercase tracking-widest text-gray-300">
+            © {new Date().getFullYear()} {company.tradeName || company.legalName || 'JD Personalizacoes'}. Todos os
+            direitos reservados.
+          </p>
+        </div>
+      </div>
+    </footer>
+  );
+};
 
 // --- Main App ---
 
@@ -752,6 +1005,29 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [company, setCompany] = useState<CompanyLegal>({});
+  const [legalPage, setLegalPage] = useState<LegalPageKey | null>(null);
+  const [consent, setConsent] = useState<ConsentChoice | null>(() => readConsent());
+  const [askConsent, setAskConsent] = useState(() => readConsent() === null);
+
+  const abrirLegal = (page: LegalPageKey) => {
+    setLegalPage(page);
+    setSelectedProduct(null);
+    setCartOpen(false);
+  };
+
+  const decidirCookies = (escolha: { analytics: boolean; marketing: boolean }) => {
+    setConsent(saveConsent(escolha));
+    setAskConsent(false);
+  };
+
+  useEffect(() => {
+    // Dados legais publicados pelo sistema interno
+    fetch('/api/catalog/settings/company')
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data) => setCompany(data || {}))
+      .catch(() => setCompany({}));
+  }, []);
 
   useEffect(() => {
     fetch('/api/catalog/products').then(res => res.json()).then(setProducts);
@@ -814,7 +1090,17 @@ export default function App() {
 
   return (
     <div className="bg-brand-bg text-white selection:bg-brand-accent selection:text-brand-bg">
-      <FacebookPixel />
+      <a
+        href="#conteudo"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[300] focus:rounded-lg focus:bg-brand-accent focus:px-4 focus:py-2 focus:font-bold focus:text-brand-bg"
+      >
+        Pular para o conteudo
+      </a>
+
+      <FacebookPixel allowed={Boolean(consent?.marketing)} />
+
+      {askConsent && <CookieBanner onDecide={decidirCookies} onOpenPolicy={abrirLegal} />}
+
       <Navbar 
         cartCount={cart.length} 
         onOpenCart={() => setCartOpen(true)} 
@@ -822,8 +1108,16 @@ export default function App() {
         currentPage={currentPage}
       />
 
+      {legalPage && (
+        <LegalPage
+          page={legalPage}
+          company={company}
+          onNavigate={(destino) => setLegalPage(destino)}
+        />
+      )}
+
       <AnimatePresence mode="wait">
-        {currentPage === 'home' && !selectedProduct && (
+        {!legalPage && currentPage === 'home' && !selectedProduct && (
           <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Hero onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })} />
             
@@ -838,26 +1132,12 @@ export default function App() {
                 ))}
               </div>
             </section>
-
-            {/* Why Us / Social Proof */}
-            <section className="py-24 bg-white/5">
-               <div className="container mx-auto px-6 grid md:grid-cols-3 gap-12 text-center text-gray-400 text-sm uppercase tracking-widest font-bold">
-                  <div className="space-y-4">
-                     <div className="text-brand-accent text-3xl font-black mb-2">10k+</div>
-                     <p>Clientes Satisfeitos</p>
-                  </div>
-                  <div className="space-y-4">
-                     <div className="text-brand-accent text-3xl font-black mb-2">48h</div>
-                     <p>Produção Ágil</p>
-                  </div>
-                  <div className="space-y-4">
-                     <div className="text-brand-accent text-3xl font-black mb-2">100%</div>
-                     <p>Qualidade Garantida</p>
-                  </div>
-               </div>
-            </section>
             
-            <Footer />
+            <Footer
+              company={company}
+              onOpenLegal={abrirLegal}
+              onReviewCookies={() => setAskConsent(true)}
+            />
           </motion.div>
         )}
 

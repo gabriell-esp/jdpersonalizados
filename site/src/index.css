@@ -56,3 +56,42 @@
     mix-blend-mode: overlay;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Acessibilidade
+   --------------------------------------------------------------------------- */
+
+/* Foco visivel em tudo que recebe teclado. Sem isso quem navega por Tab se
+   perde: o navegador ate move o foco, mas nada indica onde ele esta. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #FFC200;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* O mouse nao precisa do contorno */
+:where(a, button):focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* Respeita quem pediu menos animacao no sistema */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Area de toque minima nos controles, para quem usa o site no celular */
+@media (pointer: coarse) {
+  button,
+  a[href],
+  input[type='checkbox'],
+  input[type='radio'] {
+    min-height: 44px;
+  }
+}
