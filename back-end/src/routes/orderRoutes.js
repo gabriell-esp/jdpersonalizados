@@ -1,6 +1,7 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
+const permissionMiddleware = require("../middlewares/permissionMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const { normalizeCustomerDocument } = require("../lib/documents");
 const { resolveUnitPrice } = require("../lib/pricing");
@@ -17,6 +18,8 @@ function mapOrder(order) {
     ...order,
     total: Number(order.total),
     discount: Number(order.discount || 0),
+    commissionPercent: Number(order.commissionPercent || 0),
+    commissionValue: Number(order.commissionValue || 0),
     items: Array.isArray(order.items) ? order.items : [],
   };
 }
@@ -201,6 +204,9 @@ function mapStoreOrder(order) {
     // LGPD: marketing so para quem autorizou, e com prova de quando aceitou
     marketingOptIn: Boolean(order.marketingOptIn),
     termsAcceptedAt: order.termsAcceptedAt,
+    sellerId: null,
+    commissionPercent: 0,
+    commissionValue: 0,
   };
 }
 
@@ -230,7 +236,7 @@ router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req,
 });
 
 // Venda direta registrada pelo vendedor no painel (PDV)
-router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
+router.post("/sales", authMiddleware, permissionMiddleware("sales.create"), async (req, res) => {
   try {
     const body = req.body || {};
     const customerName = String(body.customerName || "").trim();
@@ -258,6 +264,17 @@ router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async
     const total = Number((subtotal - discount).toFixed(2));
     const status = ORDER_STATUSES.includes(body.status) ? body.status : "pending";
 
+    // Quem vendeu sai do token, nunca do formulario: senao qualquer um poderia
+    // lancar venda no nome de outro vendedor e levar a comissao dele.
+    // A porcentagem fica gravada no pedido, entao mudar a comissao do vendedor
+    // depois nao reescreve o historico.
+    const sellerId = req.user.supportMaster ? null : req.user.id;
+    const sellerName = req.user.supportMaster
+      ? String(body.sellerName || "Suporte").trim()
+      : req.user.name || "";
+    const commissionPercent = sellerId ? Number(req.user.commissionPercent || 0) : 0;
+    const commissionValue = Number(((total * commissionPercent) / 100).toFixed(2));
+
     // Pedido e baixa de estoque na mesma transacao
     const order = await prisma.$transaction(async (tx) => {
       const created = await tx.order.create({
@@ -271,7 +288,10 @@ router.post("/sales", authMiddleware, roleMiddleware(["admin", "seller"]), async
           status,
           channel: "direct",
           paymentMethod: String(body.paymentMethod || "").trim(),
-          sellerName: String(body.sellerName || "").trim(),
+          sellerId,
+          sellerName,
+          commissionPercent,
+          commissionValue,
           notes: String(body.notes || "").trim(),
           customerType: documentResult.type,
           customerDocument: documentResult.document,

@@ -20,6 +20,9 @@ router.get("/me", authMiddleware, (req, res) => {
       user: {
         ...SUPPORT_MASTER_USER,
         username: process.env.SUPPORT_MASTER_USERNAME || SUPPORT_MASTER_USER.username,
+        permissions: req.user.permissions,
+        cargo: null,
+        commissionPercent: 0,
       },
     });
   }
@@ -36,6 +39,8 @@ router.get("/me", authMiddleware, (req, res) => {
         isActive: true,
         createdAt: true,
         acceptedAt: true,
+        commissionPercent: true,
+        cargo: { select: { id: true, name: true, commissionPercent: true } },
       },
     })
     .then((user) => {
@@ -43,9 +48,18 @@ router.get("/me", authMiddleware, (req, res) => {
         return res.status(401).json({ message: "Usuario nao encontrado ou inativo." });
       }
 
+      // As permissoes vem do middleware, que ja leu o cargo: assim a tela
+      // reflete uma mudanca de cargo sem a pessoa precisar entrar de novo
       return res.json({
         message: "Rota protegida acessada com sucesso.",
-        user,
+        user: {
+          ...user,
+          permissions: req.user.permissions,
+          commissionPercent: req.user.commissionPercent,
+          cargo: user.cargo
+            ? { ...user.cargo, commissionPercent: Number(user.cargo.commissionPercent) }
+            : null,
+        },
       });
     })
     .catch((error) => {

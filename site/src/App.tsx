@@ -1162,6 +1162,121 @@ const PedidoConfirmado = ({
   );
 };
 
+// --- Pagina nao encontrada (404) ---
+
+const PaginaNaoEncontrada = ({
+  company,
+  produtos,
+  onIrParaLoja,
+  onVerProduto,
+  onOpenLegal,
+}: {
+  company: CompanyLegal;
+  produtos: Product[];
+  onIrParaLoja: () => void;
+  onVerProduto: (p: Product) => void;
+  onOpenLegal: (page: LegalPageKey) => void;
+}) => {
+  // O endereco digitado some da barra depois que o visitante sai daqui,
+  // entao guardamos o que ele tentou abrir
+  const [tentado] = useState(() => {
+    try {
+      return window.location.pathname + window.location.search;
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+    document.title = `Página não encontrada | ${company.tradeName || 'JD Personalizações'}`;
+  }, [company.tradeName]);
+
+  const sugestoes = produtos.slice(0, 3);
+
+  return (
+    <main id="conteudo" className="container mx-auto min-h-screen max-w-4xl px-6 pb-20 pt-32">
+      <div className="text-center">
+        <p className="text-sm font-bold uppercase tracking-[0.3em] text-brand-accent">Erro 404</p>
+
+        <h1 className="mt-4 text-4xl font-bold md:text-5xl">Esta página não existe</h1>
+
+        <p className="mx-auto mt-6 max-w-xl leading-relaxed text-gray-300">
+          O endereço pode ter mudado, ou o link que te trouxe aqui está incompleto. Nada se perdeu: seu carrinho
+          continua guardado.
+        </p>
+
+        {tentado && tentado !== '/' && (
+          <p className="mt-4 text-sm text-gray-400">
+            Você tentou abrir <span className="break-all font-mono text-gray-300">{tentado}</span>
+          </p>
+        )}
+
+        <div className="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
+          <Button className="h-12 w-full sm:w-auto" onClick={onIrParaLoja}>
+            Ir para a loja <ArrowRight size={18} aria-hidden="true" />
+          </Button>
+
+          {company.phone && (
+            <a
+              href={`https://wa.me/55${String(company.phone).replace(/\D/g, '')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-12 w-full items-center justify-center rounded-xl border border-white/15 px-6 text-xs font-bold uppercase tracking-widest text-gray-200 transition hover:border-brand-accent hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent sm:w-auto"
+            >
+              Falar no WhatsApp
+            </a>
+          )}
+        </div>
+      </div>
+
+      {sugestoes.length > 0 && (
+        <section className="mt-20">
+          <h2 className="mb-8 text-center text-sm font-bold uppercase tracking-widest text-gray-300">
+            Talvez você procurasse por isto
+          </h2>
+
+          <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+            {sugestoes.map((p) => (
+              <ProductCard key={p.id} product={p} onSelect={onVerProduto} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="mt-20 border-t border-white/10 pt-8 text-center text-sm text-gray-400">
+        <p>
+          Precisa de ajuda?{' '}
+          {company.email ? (
+            <a
+              href={`mailto:${company.email}`}
+              className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+            >
+              {company.email}
+            </a>
+          ) : (
+            'fale com o nosso atendimento'
+          )}
+          .
+        </p>
+
+        <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2">
+          {(Object.keys(legalPageTitles) as LegalPageKey[]).map((key) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onOpenLegal(key)}
+              className="rounded text-xs text-gray-400 underline decoration-white/20 underline-offset-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+            >
+              {legalPageTitles[key]}
+            </button>
+          ))}
+        </div>
+      </div>
+    </main>
+  );
+};
+
 // --- Footer ---
 
 // --- Consentimento de cookies ---
@@ -1451,7 +1566,15 @@ const Footer = ({
 // --- Main App ---
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState('home');
+  // O servidor devolve o index.html em qualquer endereco (a loja e uma SPA),
+  // entao e aqui que decidimos se a rota existe
+  const [currentPage, setCurrentPage] = useState(() => {
+    try {
+      return window.location.pathname === '/' ? 'home' : 'nao-encontrada';
+    } catch {
+      return 'home';
+    }
+  });
   const [cartOpen, setCartOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartItem[]>(() => {
@@ -1673,6 +1796,25 @@ export default function App() {
               product={selectedProduct} 
               onBack={() => setSelectedProduct(null)} 
               onAddToCart={addToCart}
+            />
+          </motion.div>
+        )}
+
+        {currentPage === 'nao-encontrada' && (
+          <motion.div key="nao-encontrada" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <PaginaNaoEncontrada
+              company={company}
+              produtos={products}
+              onIrParaLoja={() => {
+                window.history.replaceState(null, '', '/');
+                setCurrentPage('home');
+              }}
+              onVerProduto={(p) => {
+                window.history.replaceState(null, '', '/');
+                setCurrentPage('home');
+                setSelectedProduct(p);
+              }}
+              onOpenLegal={abrirLegal}
             />
           </motion.div>
         )}

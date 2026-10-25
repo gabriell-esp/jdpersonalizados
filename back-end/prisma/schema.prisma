@@ -8,14 +8,48 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(uuid())
-  name      String
-  username  String?  @unique
-  email     String?  @unique
-  password  String?
-  role      String   @default("client")
-  isActive  Boolean  @default(false)
+  id         String    @id @default(uuid())
+  name       String
+  username   String?   @unique
+  email      String?   @unique
+  password   String?
+  role       String    @default("client")
+  isActive   Boolean   @default(false)
   acceptedAt DateTime?
+
+  // Cargo: define o que a pessoa enxerga e faz no painel. O campo `role`
+  // continua existindo como base (admin/seller) para quem ainda nao tem cargo.
+  roleId String?
+  cargo  Role?   @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  // Comissao propria do vendedor. Vazio = usa a do cargo.
+  commissionPercent Decimal? @db.Decimal(5, 2)
+
+  orders Order[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([roleId])
+}
+
+// Cargo configuravel: o lojista cria os seus e marca o que cada um pode fazer.
+// Tributacao e integracoes ficam de fora de proposito - sao exclusivas do
+// login master de suporte e nao podem ser concedidas por cargo.
+model Role {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  slug        String  @unique
+  description String  @default("")
+  permissions Json
+  baseRole    String  @default("seller")
+  // Cargos do sistema (Administrador e Vendedor externo) nao podem ser apagados
+  isSystem    Boolean @default(false)
+
+  // Comissao padrao de quem tem este cargo, em porcentagem
+  commissionPercent Decimal @default(0) @db.Decimal(5, 2)
+
+  users User[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -25,6 +59,7 @@ model UserInvite {
   id             String    @id @default(uuid())
   token          String    @unique
   role           String
+  roleId         String?
   createdById    String?
   acceptedUserId String?
   expiresAt      DateTime
@@ -50,47 +85,47 @@ model PasswordReset {
 }
 
 model Product {
-  id                 String         @id @default(uuid())
-  sku                String         @unique
-  name               String
-  slug               String         @unique
-  shortDescription   String         @default("")
-  longDescription    String         @default("")
-  salePrice          Decimal        @db.Decimal(10, 2)
-  costPrice          Decimal?       @db.Decimal(10, 2)
-  promotionalPrice   Decimal?       @db.Decimal(10, 2)
-  stockQuantity      Int            @default(0)
-  minimumStock       Int            @default(0)
-  status             String         @default("active")
-  weight             Decimal        @default(0) @db.Decimal(10, 3)
-  length             Decimal?       @db.Decimal(10, 2)
-  width              Decimal?       @db.Decimal(10, 2)
-  height             Decimal?       @db.Decimal(10, 2)
-  unit               String         @default("UN")
-  ncm                String
-  cest               String?
-  origin             String         @default("0")
-  metaTitle          String         @default("")
-  metaDescription    String         @default("")
-  tags               String[]       @default([])
-  mainImageUrl       String?
-  isPersonalizable   Boolean        @default(false)
-  ibptNationalTax    Decimal?       @db.Decimal(10, 4)
-  ibptImportedTax    Decimal?       @db.Decimal(10, 4)
-  ibptStateTax       Decimal?       @db.Decimal(10, 4)
-  ibptMunicipalTax   Decimal?       @db.Decimal(10, 4)
-  ibptSource         String?
-  ibptVersion        String?
-  ibptValidFrom      DateTime?
-  ibptValidUntil     DateTime?
-  ibptFetchedAt      DateTime?
-  ibptRaw            Json?
-  categoryId         String?
-  category           Category?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  images             ProductImage[]
+  id                  String                      @id @default(uuid())
+  sku                 String                      @unique
+  name                String
+  slug                String                      @unique
+  shortDescription    String                      @default("")
+  longDescription     String                      @default("")
+  salePrice           Decimal                     @db.Decimal(10, 2)
+  costPrice           Decimal?                    @db.Decimal(10, 2)
+  promotionalPrice    Decimal?                    @db.Decimal(10, 2)
+  stockQuantity       Int                         @default(0)
+  minimumStock        Int                         @default(0)
+  status              String                      @default("active")
+  weight              Decimal                     @default(0) @db.Decimal(10, 3)
+  length              Decimal?                    @db.Decimal(10, 2)
+  width               Decimal?                    @db.Decimal(10, 2)
+  height              Decimal?                    @db.Decimal(10, 2)
+  unit                String                      @default("UN")
+  ncm                 String
+  cest                String?
+  origin              String                      @default("0")
+  metaTitle           String                      @default("")
+  metaDescription     String                      @default("")
+  tags                String[]                    @default([])
+  mainImageUrl        String?
+  isPersonalizable    Boolean                     @default(false)
+  ibptNationalTax     Decimal?                    @db.Decimal(10, 4)
+  ibptImportedTax     Decimal?                    @db.Decimal(10, 4)
+  ibptStateTax        Decimal?                    @db.Decimal(10, 4)
+  ibptMunicipalTax    Decimal?                    @db.Decimal(10, 4)
+  ibptSource          String?
+  ibptVersion         String?
+  ibptValidFrom       DateTime?
+  ibptValidUntil      DateTime?
+  ibptFetchedAt       DateTime?
+  ibptRaw             Json?
+  categoryId          String?
+  category            Category?                   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  images              ProductImage[]
   personalizationArts ProductPersonalizationArt[]
-  priceTiers         ProductPriceTier[]
-  variants           ProductVariant[]
+  priceTiers          ProductPriceTier[]
+  variants            ProductVariant[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -158,6 +193,8 @@ model Category {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([parentId])
 }
 
 model ProductImage {
@@ -174,39 +211,49 @@ model ProductImage {
 }
 
 model Order {
-  id           String   @id @default(uuid())
+  id           String  @id @default(uuid())
   customerName String
   address      String
   phone        String
   items        Json
-  total        Decimal  @db.Decimal(10, 2)
-  status       String   @default("pending")
+  total        Decimal @db.Decimal(10, 2)
+  status       String  @default("pending")
 
   // Campos de venda direta (PDV do vendedor)
-  channel          String  @default("site")
-  paymentMethod    String  @default("")
-  discount         Decimal @default(0) @db.Decimal(10, 2)
-  sellerName       String  @default("")
-  notes            String  @default("")
-  customerType     String  @default("cpf")
-  customerDocument String  @default("")
+  channel       String  @default("site")
+  paymentMethod String  @default("")
+  discount      Decimal @default(0) @db.Decimal(10, 2)
+  sellerName    String  @default("")
+  notes         String  @default("")
+
+  // Quem vendeu, pelo usuario autenticado - nao pelo que o formulario diz.
+  // A comissao fica congelada no pedido: mudar a porcentagem do vendedor
+  // depois nao reescreve o que ja foi vendido.
+  sellerId          String?
+  seller            User?   @relation(fields: [sellerId], references: [id], onDelete: SetNull)
+  commissionPercent Decimal @default(0) @db.Decimal(5, 2)
+  commissionValue   Decimal @default(0) @db.Decimal(10, 2)
+  customerType      String  @default("cpf")
+  customerDocument  String  @default("")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([sellerId])
 }
 
 model Invoice {
-  id                String   @id @default(uuid())
-  reference         String   @unique
-  type              String   @default("nfe")
-  status            String   @default("draft")
+  id                String    @id @default(uuid())
+  reference         String    @unique
+  type              String    @default("nfe")
+  status            String    @default("draft")
   number            String?
   series            String?
   accessKey         String?
   issuerCnpj        String?
   recipientName     String?
   recipientDocument String?
-  total             Decimal? @db.Decimal(10, 2)
+  total             Decimal?  @db.Decimal(10, 2)
   issuedAt          DateTime?
   authorizedAt      DateTime?
   cancelledAt       DateTime?
@@ -218,6 +265,9 @@ model Invoice {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([type])
 }
 
 // Imposto configuravel pelo suporte. A lista e livre: da para adicionar e
@@ -245,11 +295,11 @@ model TaxRule {
 
 // Parametros fiscais gerais (registro unico), tambem restritos ao suporte.
 model TaxSettings {
-  id           String  @id @default(uuid())
-  regime       String  @default("simples")
-  defaultCst   String  @default("")
-  defaultCsosn String  @default("")
-  notes        String  @default("")
+  id           String @id @default(uuid())
+  regime       String @default("simples")
+  defaultCst   String @default("")
+  defaultCsosn String @default("")
+  notes        String @default("")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -275,53 +325,53 @@ model Integration {
 }
 
 model EmailConfig {
-  id           String   @id @default(uuid())
-  senderName   String   @default("")
-  senderEmail  String   @default("")
-  smtpHost     String   @default("")
-  smtpPort     Int      @default(587)
-  smtpUser     String   @default("")
-  smtpPassword String   @default("")
-  smtpSecure   Boolean  @default(false)
+  id           String  @id @default(uuid())
+  senderName   String  @default("")
+  senderEmail  String  @default("")
+  smtpHost     String  @default("")
+  smtpPort     Int     @default(587)
+  smtpUser     String  @default("")
+  smtpPassword String  @default("")
+  smtpSecure   Boolean @default(false)
   imapHost     String?
   imapPort     Int?
   imapUser     String?
   imapPassword String?
-  imapSecure   Boolean  @default(true)
+  imapSecure   Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model MarketingConfig {
-  id              String   @id @default(uuid())
-  facebookPixelId String   @default("")
-  pixelEnabled    Boolean  @default(false)
+  id              String  @id @default(uuid())
+  facebookPixelId String  @default("")
+  pixelEnabled    Boolean @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model CompanyConfig {
-  id             String  @id @default(uuid())
-  legalName      String  @default("")
-  tradeName      String  @default("")
-  cnpj           String  @default("")
-  stateRegistration String @default("")
+  id                    String @id @default(uuid())
+  legalName             String @default("")
+  tradeName             String @default("")
+  cnpj                  String @default("")
+  stateRegistration     String @default("")
   municipalRegistration String @default("")
-  email          String  @default("")
-  phone          String  @default("")
-  cep            String  @default("")
-  address        String  @default("")
-  number         String  @default("")
-  complement     String  @default("")
-  district       String  @default("")
-  city           String  @default("")
-  uf             String  @default("")
-  ibptToken      String  @default("")
-  ibptApiBaseUrl String  @default("http://iws.ibpt.org.br")
-  cosmosToken    String  @default("")
-  cosmosApiBaseUrl String @default("https://api.cosmos.bluesoft.com.br")
+  email                 String @default("")
+  phone                 String @default("")
+  cep                   String @default("")
+  address               String @default("")
+  number                String @default("")
+  complement            String @default("")
+  district              String @default("")
+  city                  String @default("")
+  uf                    String @default("")
+  ibptToken             String @default("")
+  ibptApiBaseUrl        String @default("http://iws.ibpt.org.br")
+  cosmosToken           String @default("")
+  cosmosApiBaseUrl      String @default("https://api.cosmos.bluesoft.com.br")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -91,9 +91,23 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    // Express 5: o curinga precisa de nome
+    // Express 5: o curinga precisa de nome.
+    //
+    // A loja e uma SPA: so "/" existe de verdade. Qualquer outro endereco
+    // devolve a mesma pagina, mas com status 404 - o visitante ve a tela de
+    // "pagina nao encontrada" e o buscador recebe o codigo certo, em vez de
+    // um 200 em pagina que nao existe (soft 404). Um caminho com extensao
+    // (/foto.png) e arquivo que faltou: devolve 404 seco, sem o HTML.
     app.get('/*splat', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      const pedido = req.path;
+      const pareceArquivo = /\.[a-z0-9]{2,8}$/i.test(pedido);
+
+      if (pareceArquivo) {
+        res.status(404).type('txt').send('Nao encontrado');
+        return;
+      }
+
+      res.status(pedido === '/' ? 200 : 404).sendFile(path.join(distPath, 'index.html'));
     });
   }
 

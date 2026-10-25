@@ -25,6 +25,7 @@ import {
   Package,
   PackageSearch,
   Percent,
+  ChevronLeft,
   Pencil,
   Plus,
   Search,
@@ -56,7 +57,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, Invoice, Order, OrderItem, Product, ProductPriceTier, ProductVariant, TaxRule, TaxSettings, Integration } from './types';
+import { AdminUser, Category, Invoice, Order, OrderItem, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -123,6 +124,10 @@ const isValidCnpj = (value: string) => {
 
   return true;
 };
+
+/** Valor em reais no formato brasileiro. */
+const moeda = (valor: number) =>
+  valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2 });
 
 const paymentMethods = [
   'Dinheiro',
@@ -220,6 +225,8 @@ const menuItems = [
   { id: 'orders', label: 'Pedidos', icon: ShoppingCart, group: 'GERENCIAMENTO' },
   { id: 'invoices', label: 'Notas Fiscais', icon: FileText, group: 'GERENCIAMENTO' },
   { id: 'users', label: 'Usuarios', icon: Users, group: 'GERENCIAMENTO' },
+  { id: 'roles', label: 'Cargos e Permissoes', icon: ShieldCheck, group: 'GERENCIAMENTO' },
+  { id: 'commissions', label: 'Comissoes', icon: Percent, group: 'CONTABIL & RELATORIOS' },
   { id: 'chat', label: 'Chat', icon: MessageSquare, group: 'GERENCIAMENTO' },
   { id: 'reports', label: 'Relatorios', icon: BarChart, group: 'CONTABIL & RELATORIOS' },
   { id: 'settings', label: 'Configuracoes', icon: Settings, group: 'SISTEMA' },
@@ -230,7 +237,6 @@ const menuItems = [
 
 const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO', 'SUPORTE'];
 const colors = ['#FFC200', '#004488', '#00FFCC', '#FFFFFF', '#7C3AED', '#EF4444'];
-const sellerAllowedViews = ['sales', 'products', 'product-list', 'categories', 'orders'];
 
 // Modulos visiveis no menu. Para esconder um modulo em producao enquanto
 // ele nao estiver finalizado, basta remove-lo desta lista.
@@ -243,30 +249,57 @@ const enabledViews = [
   'orders',
   'invoices',
   'users',
+  'roles',
+  'commissions',
   'settings',
   'taxes',
   'integrations',
 ];
 
-const defaultViewByRole: Record<AdminUser['role'], string> = {
-  admin: 'products',
-  seller: 'products',
+// Cada tela pede uma permissao do cargo. O lojista monta os cargos na tela
+// de Cargos; aqui so dizemos o que cada modulo exige.
+const viewPermission: Record<string, string> = {
+  dashboard: 'dashboard.view',
+  sales: 'sales.create',
+  products: 'products.create',
+  'product-list': 'products.view',
+  categories: 'categories.manage',
+  orders: 'orders.view',
+  invoices: 'invoices.view',
+  users: 'users.manage',
+  roles: 'roles.manage',
+  commissions: 'commissions.viewAll',
+  settings: 'settings.manage',
 };
 
-// A tributacao fica fora do alcance de quem opera a loja: so o login master
-// de suporte enxerga e edita.
+// A tributacao e as integracoes ficam fora do alcance de quem opera a loja e
+// fora tambem do catalogo de permissoes: so o login master de suporte enxerga.
 const supportOnlyViews = ['taxes', 'integrations'];
+
+function temPermissao(user: AdminUser | null | undefined, permissao: string) {
+  if (!user) return false;
+  if (user.isSupportMaster) return true;
+  return (user.permissions || []).includes(permissao);
+}
 
 function canAccessView(user: AdminUser | null | undefined, view: string) {
   if (!enabledViews.includes(view)) return false;
   if (supportOnlyViews.includes(view)) return Boolean(user?.isSupportMaster);
-  if (user?.role === 'admin') return true;
-  if (user?.role === 'seller') return sellerAllowedViews.includes(view);
-  return view === 'products';
+
+  const exigida = viewPermission[view];
+  if (!exigida) return Boolean(user?.isSupportMaster);
+
+  return temPermissao(user, exigida);
 }
 
 function getAllowedMenuItems(user: AdminUser | null) {
   return menuItems.filter((item) => canAccessView(user, item.id));
+}
+
+/** Primeira tela que a pessoa enxerga, conforme o que o cargo libera. */
+function defaultViewFor(user: AdminUser | null | undefined) {
+  const ordem = ['dashboard', 'sales', 'product-list', 'products', 'orders', 'categories', 'users', 'roles'];
+  return ordem.find((view) => canAccessView(user, view)) || 'sem-acesso';
 }
 
 type ProductFormState = {
@@ -5443,6 +5476,505 @@ function ProductManagement({
   );
 }
 
+// --- Cargos e permissoes ---
+
+async function apiCargos<T>(rota: string, init?: RequestInit): Promise<T> {
+  const token = getAuthToken();
+
+  const response = await fetch(rota, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(init?.headers || {}),
+    },
+  });
+
+  if (response.status === 204) return undefined as T;
+
+  const dados = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((dados as { message?: string }).message || 'Nao foi possivel concluir.');
+
+  return dados as T;
+}
+
+const cargoVazio = {
+  name: '',
+  description: '',
+  baseRole: 'seller' as 'admin' | 'seller',
+  commissionPercent: '0',
+  permissions: [] as string[],
+};
+
+function RoleManagement() {
+  const [cargos, setCargos] = useState<Role[]>([]);
+  const [catalogo, setCatalogo] = useState<PermissionInfo[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [editando, setEditando] = useState<string | null>(null);
+  const [form, setForm] = useState(cargoVazio);
+
+  const carregar = async () => {
+    setCarregando(true);
+    setErro('');
+
+    try {
+      const [lista, permissoes] = await Promise.all([
+        apiCargos<Role[]>('/api/roles'),
+        apiCargos<PermissionInfo[]>('/api/roles/permissions'),
+      ]);
+
+      setCargos(lista);
+      setCatalogo(permissoes);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao carregar cargos.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  useEffect(() => {
+    carregar();
+  }, []);
+
+  const grupos = useMemo(() => {
+    const mapa = new Map<string, PermissionInfo[]>();
+    catalogo.forEach((item) => {
+      const atual = mapa.get(item.group) || [];
+      atual.push(item);
+      mapa.set(item.group, atual);
+    });
+    return [...mapa.entries()];
+  }, [catalogo]);
+
+  const abrirNovo = () => {
+    setEditando('novo');
+    setForm(cargoVazio);
+    setAviso('');
+    setErro('');
+  };
+
+  const abrirEdicao = (cargo: Role) => {
+    setEditando(cargo.id);
+    setForm({
+      name: cargo.name,
+      description: cargo.description,
+      baseRole: cargo.baseRole,
+      commissionPercent: String(cargo.commissionPercent),
+      permissions: [...cargo.permissions],
+    });
+    setAviso('');
+    setErro('');
+  };
+
+  const alternar = (chave: string) => {
+    setForm((atual) => ({
+      ...atual,
+      permissions: atual.permissions.includes(chave)
+        ? atual.permissions.filter((p) => p !== chave)
+        : [...atual.permissions, chave],
+    }));
+  };
+
+  const salvar = async () => {
+    setSalvando(true);
+    setErro('');
+    setAviso('');
+
+    try {
+      const corpo = {
+        name: form.name,
+        description: form.description,
+        baseRole: form.baseRole,
+        commissionPercent: form.commissionPercent,
+        permissions: form.permissions,
+      };
+
+      if (editando === 'novo') {
+        await apiCargos<Role>('/api/roles', { method: 'POST', body: JSON.stringify(corpo) });
+        setAviso('Cargo criado.');
+      } else {
+        await apiCargos<Role>(`/api/roles/${editando}`, { method: 'PUT', body: JSON.stringify(corpo) });
+        setAviso('Cargo salvo.');
+      }
+
+      setEditando(null);
+      await carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao salvar o cargo.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const remover = async (cargo: Role) => {
+    if (!window.confirm(`Remover o cargo "${cargo.name}"?`)) return;
+
+    setErro('');
+    setAviso('');
+
+    try {
+      await apiCargos(`/api/roles/${cargo.id}`, { method: 'DELETE' });
+      setAviso('Cargo removido.');
+      await carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao remover o cargo.');
+    }
+  };
+
+  const editandoSistema = cargos.find((c) => c.id === editando)?.isSystem;
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-black uppercase tracking-tight">Cargos e permissoes</h1>
+          <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+            Monte os cargos da sua equipe e marque o que cada um pode fazer. A comissao do cargo vale para todo mundo
+            que o tiver, e pode ser ajustada pessoa a pessoa na tela de usuarios.
+          </p>
+        </div>
+
+        <AdminButton onClick={abrirNovo} className="shrink-0">
+          <Plus size={16} /> Novo cargo
+        </AdminButton>
+      </header>
+
+      {erro && (
+        <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-5 py-4 text-sm font-bold text-brand-accent">
+          {aviso}
+        </p>
+      )}
+
+      {carregando ? (
+        <p className="text-sm font-bold uppercase tracking-widest text-white/40">Carregando cargos...</p>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {cargos.map((cargo) => (
+            <article key={cargo.id} className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-black uppercase tracking-tight">{cargo.name}</h2>
+                  {cargo.description && (
+                    <p className="mt-1 text-sm font-medium leading-relaxed text-white/45">{cargo.description}</p>
+                  )}
+                </div>
+
+                {cargo.isSystem && (
+                  <span className="shrink-0 rounded-full border border-white/15 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white/50">
+                    Padrao
+                  </span>
+                )}
+              </div>
+
+              <dl className="mt-5 grid grid-cols-3 gap-3 text-center">
+                <div className="rounded-2xl border border-white/10 bg-white/5 px-3 py-3">
+                  <dt className="text-[10px] font-black uppercase tracking-widest text-white/40">Pessoas</dt>
+                  <dd className="mt-1 text-xl font-black">{cargo.userCount}</dd>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 px-3 py-3">
+                  <dt className="text-[10px] font-black uppercase tracking-widest text-white/40">Permissoes</dt>
+                  <dd className="mt-1 text-xl font-black">{cargo.permissions.length}</dd>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-white/5 px-3 py-3">
+                  <dt className="text-[10px] font-black uppercase tracking-widest text-white/40">Comissao</dt>
+                  <dd className="mt-1 text-xl font-black text-brand-accent">{cargo.commissionPercent}%</dd>
+                </div>
+              </dl>
+
+              <div className="mt-5 flex flex-wrap gap-2">
+                <AdminButton variant="ghost" className="h-11" onClick={() => abrirEdicao(cargo)}>
+                  <Pencil size={14} /> Editar
+                </AdminButton>
+
+                {!cargo.isSystem && (
+                  <AdminButton variant="ghost" className="h-11 text-red-300" onClick={() => remover(cargo)}>
+                    <Trash2 size={14} /> Remover
+                  </AdminButton>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <Presence>
+        {editando && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[120] flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-6"
+          >
+            <motion.section
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-t-3xl border border-white/10 bg-brand-bg p-6 sm:rounded-3xl sm:p-8"
+            >
+              <header className="mb-6 flex items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-black uppercase tracking-tight">
+                    {editando === 'novo' ? 'Novo cargo' : 'Editar cargo'}
+                  </h2>
+                  {editandoSistema && (
+                    <p className="mt-1 text-xs font-bold uppercase tracking-widest text-white/40">
+                      Cargo padrao: o nome nao muda, as permissoes sim
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setEditando(null)}
+                  aria-label="Fechar"
+                  className="rounded-full p-2 text-white/50 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X size={20} />
+                </button>
+              </header>
+
+              <div className="space-y-5">
+                <div>
+                  <label htmlFor="cargo-nome" className={fieldLabelClass}>
+                    Nome do cargo
+                  </label>
+                  <input
+                    id="cargo-nome"
+                    className={`${inputClass} mt-2`}
+                    value={form.name}
+                    disabled={editandoSistema}
+                    placeholder="Ex.: Vendedor interno"
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="cargo-descricao" className={fieldLabelClass}>
+                    Descricao
+                  </label>
+                  <textarea
+                    id="cargo-descricao"
+                    className={`${textareaClass} mt-2`}
+                    value={form.description}
+                    placeholder="Para que serve este cargo"
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  />
+                </div>
+
+                <div>
+                  <div>
+                    <label htmlFor="cargo-comissao" className={fieldLabelClass}>
+                      Comissao padrao (%)
+                    </label>
+                    <input
+                      id="cargo-comissao"
+                      className={`${inputClass} mt-2`}
+                      inputMode="decimal"
+                      value={form.commissionPercent}
+                      onChange={(e) => setForm({ ...form, commissionPercent: e.target.value })}
+                    />
+                    <p className={`${hintClass} mt-2`}>Sobre o total da venda, ja descontado o desconto dado</p>
+                  </div>
+
+                </div>
+
+                <div>
+                  <h3 className={fieldLabelClass}>O que este cargo pode fazer</h3>
+
+                  <div className="mt-3 space-y-5">
+                    {grupos.map(([grupo, itens]) => (
+                      <fieldset key={grupo} className="rounded-2xl border border-white/10 p-4">
+                        <legend className="px-2 text-[10px] font-black uppercase tracking-widest text-brand-accent">
+                          {grupo}
+                        </legend>
+
+                        <div className="space-y-3">
+                          {itens.map((item) => (
+                            <div key={item.key} className="flex items-start gap-3">
+                              <input
+                                id={`perm-${item.key}`}
+                                type="checkbox"
+                                checked={form.permissions.includes(item.key)}
+                                onChange={() => alternar(item.key)}
+                                className="mt-1 h-5 w-5 shrink-0 accent-brand-accent"
+                              />
+                              <label htmlFor={`perm-${item.key}`} className="cursor-pointer">
+                                <span className="block text-sm font-bold">{item.label}</span>
+                                <span className="block text-xs font-medium leading-relaxed text-white/40">
+                                  {item.description}
+                                </span>
+                              </label>
+                            </div>
+                          ))}
+                        </div>
+                      </fieldset>
+                    ))}
+                  </div>
+
+                  <p className={`${hintClass} mt-4`}>
+                    Tributacao e integracoes nao aparecem aqui: sao exclusivas do suporte e nenhum cargo pode receber
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-end">
+                <AdminButton variant="ghost" className="h-12" onClick={() => setEditando(null)}>
+                  Cancelar
+                </AdminButton>
+                <AdminButton className="h-12" onClick={salvar} disabled={salvando}>
+                  {salvando ? 'Salvando...' : 'Salvar cargo'}
+                </AdminButton>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </Presence>
+    </div>
+  );
+}
+
+// --- Comissoes da equipe ---
+
+type ResumoComissoes = {
+  periodo: { from: string; to: string };
+  total: { vendido: number; comissao: number };
+  vendedores: { sellerId: string; sellerName: string; pedidos: number; vendido: number; comissao: number }[];
+};
+
+/** AAAA-MM-DD no fuso local, que e o que o filtro de data espera. */
+function dataISO(d: Date) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function CommissionManagement() {
+  const hoje = new Date();
+  const [de, setDe] = useState(dataISO(new Date(hoje.getFullYear(), hoje.getMonth(), 1)));
+  const [ate, setAte] = useState(dataISO(hoje));
+  const [dados, setDados] = useState<ResumoComissoes | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState('');
+
+  const carregar = async (inicio: string, fim: string) => {
+    setCarregando(true);
+    setErro('');
+
+    try {
+      setDados(await apiCargos<ResumoComissoes>(`/api/seller/comissoes?from=${inicio}&to=${fim}`));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao carregar as comissoes.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  useEffect(() => {
+    carregar(de, ate);
+  }, []);
+
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-3xl font-black uppercase tracking-tight">Comissoes</h1>
+        <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+          Quanto cada vendedor tem a receber no periodo. A porcentagem fica gravada em cada venda: mudar a comissao de
+          alguem hoje nao mexe no que ja foi vendido. Pedidos cancelados nao entram na conta.
+        </p>
+      </header>
+
+      <div className="flex flex-col gap-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5 sm:flex-row sm:items-end">
+        <div className="flex-1">
+          <label htmlFor="comissao-de" className={fieldLabelClass}>
+            De
+          </label>
+          <input
+            id="comissao-de"
+            type="date"
+            className={`${inputClass} mt-2`}
+            value={de}
+            onChange={(e) => setDe(e.target.value)}
+          />
+        </div>
+
+        <div className="flex-1">
+          <label htmlFor="comissao-ate" className={fieldLabelClass}>
+            Ate
+          </label>
+          <input
+            id="comissao-ate"
+            type="date"
+            className={`${inputClass} mt-2`}
+            value={ate}
+            onChange={(e) => setAte(e.target.value)}
+          />
+        </div>
+
+        <AdminButton className="h-12 shrink-0" onClick={() => carregar(de, ate)} disabled={carregando}>
+          {carregando ? 'Buscando...' : 'Aplicar'}
+        </AdminButton>
+      </div>
+
+      {erro && (
+        <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {dados && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+              <p className={fieldLabelClass}>Vendido no periodo</p>
+              <p className="mt-2 text-3xl font-black">{moeda(dados.total.vendido)}</p>
+            </div>
+            <div className="rounded-3xl border border-brand-accent/30 bg-brand-accent/10 p-6">
+              <p className={fieldLabelClass}>Comissao a pagar</p>
+              <p className="mt-2 text-3xl font-black text-brand-accent">{moeda(dados.total.comissao)}</p>
+            </div>
+          </div>
+
+          {dados.vendedores.length === 0 ? (
+            <p className="rounded-3xl border border-white/10 bg-white/[0.03] px-5 py-8 text-center text-sm font-bold uppercase tracking-widest text-white/40">
+              Nenhuma venda de vendedor neste periodo
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-3xl border border-white/10">
+              <table className="w-full min-w-[520px] text-left">
+                <thead className="bg-white/5">
+                  <tr>
+                    <th className="px-5 py-4 text-[10px] font-black uppercase tracking-widest text-white/40">Vendedor</th>
+                    <th className="px-5 py-4 text-[10px] font-black uppercase tracking-widest text-white/40">Vendas</th>
+                    <th className="px-5 py-4 text-[10px] font-black uppercase tracking-widest text-white/40">Vendido</th>
+                    <th className="px-5 py-4 text-[10px] font-black uppercase tracking-widest text-white/40">Comissao</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dados.vendedores.map((linha) => (
+                    <tr key={linha.sellerId} className="border-t border-white/5">
+                      <td className="px-5 py-4 text-sm font-bold">{linha.sellerName || 'Sem nome'}</td>
+                      <td className="px-5 py-4 text-sm font-medium text-white/60">{linha.pedidos}</td>
+                      <td className="px-5 py-4 text-sm font-medium text-white/60">{moeda(linha.vendido)}</td>
+                      <td className="px-5 py-4 text-sm font-black text-brand-accent">{moeda(linha.comissao)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function UserManagement({
   users,
   onUserUpdated,
@@ -5456,6 +5988,9 @@ function UserManagement({
   const [inviteLink, setInviteLink] = useState('');
   const [editingUser, setEditingUser] = useState<AdminUser | null>(null);
   const [editingRole, setEditingRole] = useState<AdminUser['role']>('seller');
+  const [cargos, setCargos] = useState<Role[]>([]);
+  const [editingCargoId, setEditingCargoId] = useState('');
+  const [editingCommission, setEditingCommission] = useState('');
   const [userPendingDelete, setUserPendingDelete] = useState<AdminUser | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -5469,6 +6004,14 @@ function UserManagement({
     return () => window.clearTimeout(timeout);
   }, [copyToast]);
 
+  useEffect(() => {
+    // Quem nao pode gerenciar cargos simplesmente nao recebe a lista: a tela
+    // continua funcionando so com o cargo antigo
+    apiCargos<Role[]>('/api/roles')
+      .then(setCargos)
+      .catch(() => setCargos([]));
+  }, []);
+
   const updateField = <K extends keyof UserFormState>(field: K, value: UserFormState[K]) => {
     setForm((current) => ({ ...current, [field]: value }));
   };
@@ -5476,6 +6019,10 @@ function UserManagement({
   const openUserEditor = (user: AdminUser) => {
     setEditingUser(user);
     setEditingRole(user.role);
+    setEditingCargoId(user.cargo?.id || '');
+    setEditingCommission(
+      user.commissionPercent === null || user.commissionPercent === undefined ? '' : String(user.commissionPercent),
+    );
   };
 
   const closeUserEditor = () => {
@@ -5506,7 +6053,18 @@ function UserManagement({
     setMessage('');
 
     try {
-      const data = await updateUserRole(editingUser.id, editingRole);
+      // Com cargos cadastrados, o cargo manda - inclusive no admin/seller de
+      // base. Sem eles, segue o comportamento antigo.
+      const data = cargos.length
+        ? await apiCargos<{ message?: string; user?: AdminUser }>(`/users/${editingUser.id}/cargo`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              roleId: editingCargoId || null,
+              commissionPercent: editingCommission.trim() === '' ? '' : editingCommission,
+            }),
+          })
+        : await updateUserRole(editingUser.id, editingRole);
+
       onUserUpdated(data.user || { ...editingUser, role: editingRole });
       closeUserEditor();
       setMessage(data.message || 'Cargo atualizado com sucesso.');
@@ -5705,18 +6263,55 @@ function UserManagement({
               <div className="space-y-6 p-6">
                 <label className="block space-y-2">
                   <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Cargo</span>
-                  <select
-                    value={editingRole}
-                    onChange={(event) => setEditingRole(event.target.value as AdminUser['role'])}
-                    className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                  >
-                    {Object.entries(roleLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+                  {cargos.length > 0 ? (
+                    <select
+                      value={editingCargoId}
+                      onChange={(event) => setEditingCargoId(event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                    >
+                      <option value="">Sem cargo definido</option>
+                      {cargos.map((cargo) => (
+                        <option key={cargo.id} value={cargo.id}>
+                          {cargo.name} ({cargo.commissionPercent}% de comissao)
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select
+                      value={editingRole}
+                      onChange={(event) => setEditingRole(event.target.value as AdminUser['role'])}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                    >
+                      {Object.entries(roleLabels).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </label>
+
+                {cargos.length > 0 && (
+                  <label className="block space-y-2">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                      Comissao desta pessoa (%)
+                    </span>
+                    <input
+                      inputMode="decimal"
+                      value={editingCommission}
+                      placeholder={`Em branco usa a do cargo${
+                        editingCargoId
+                          ? `: ${cargos.find((c) => c.id === editingCargoId)?.commissionPercent ?? 0}%`
+                          : ''
+                      }`}
+                      onChange={(event) => setEditingCommission(event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    />
+                    <span className="block text-[10px] font-bold uppercase leading-relaxed text-white/35">
+                      Vale a partir das proximas vendas. O que ja foi vendido mantem a porcentagem da epoca
+                    </span>
+                  </label>
+                )}
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <AdminButton type="button" onClick={handleUserUpdate} disabled={isEditing} className="h-12 disabled:cursor-not-allowed disabled:opacity-50">
@@ -6524,6 +7119,1072 @@ type LoginResponse = {
   user?: AdminUser;
 };
 
+// --- Modulo do vendedor externo ---
+//
+// Tela propria para quem vende na rua: o catalogo e feito para virar o celular
+// e mostrar ao cliente, o PDV cabe numa mao so e a comissao fica a um toque.
+// Roda no mesmo endereco do painel: o cargo decide quem cai aqui.
+
+type AbaVendedor = 'catalogo' | 'venda' | 'comissao';
+
+function estoqueDoProduto(produto: Product) {
+  const variantes = produto.variants || [];
+  if (variantes.length > 0) {
+    return variantes.reduce((soma, v) => soma + Number(v.stockQuantity || 0), 0);
+  }
+  return Number(produto.stockQuantity ?? 0);
+}
+
+/** Mesma conta do servidor: promocao, depois faixa por quantidade. */
+function precoVendedor(produto: Product, quantidade = 1, variante?: ProductVariant | null) {
+  const base = basePriceOf(produto);
+  const faixa = nextPriceTierPrice(produto.priceTiers, quantidade);
+  const escolhido = faixa !== null && faixa < base ? faixa : base;
+  return Number((escolhido + Number(variante?.priceDelta || 0)).toFixed(2));
+}
+
+function nextPriceTierPrice(tiers: ProductPriceTier[] | undefined, quantidade: number) {
+  const ordenadas = sortedPriceTiers(tiers);
+  let escolhida: number | null = null;
+
+  for (const faixa of ordenadas) {
+    if (quantidade >= Number(faixa.minQuantity)) escolhida = Number(faixa.unitPrice);
+  }
+
+  return escolhida;
+}
+
+// --- Catalogo para mostrar ao cliente ---
+
+function CatalogoVendedor({
+  produtos,
+  onVender,
+}: {
+  produtos: Product[];
+  onVender: (produto: Product) => void;
+}) {
+  const [busca, setBusca] = useState('');
+  const [categoria, setCategoria] = useState('');
+  const [aberto, setAberto] = useState<Product | null>(null);
+
+  const categorias = useMemo(() => {
+    const nomes = new Set<string>();
+    produtos.forEach((p) => {
+      const nome = p.categoryName || p.category;
+      if (nome) nomes.add(nome);
+    });
+    return [...nomes].sort();
+  }, [produtos]);
+
+  const visiveis = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+
+    return produtos.filter((p) => {
+      if (categoria && (p.categoryName || p.category) !== categoria) return false;
+      if (!termo) return true;
+      return `${p.name} ${p.sku} ${p.shortDescription || ''}`.toLowerCase().includes(termo);
+    });
+  }, [produtos, busca, categoria]);
+
+  return (
+    <div className="space-y-5">
+      <div className="space-y-3">
+        <label htmlFor="vendedor-busca" className="sr-only">
+          Buscar produto
+        </label>
+        <div className="relative">
+          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
+          <input
+            id="vendedor-busca"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar por nome ou codigo"
+            className="h-14 w-full rounded-2xl border border-white/10 bg-white/5 pl-12 pr-4 text-base font-bold text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
+          />
+        </div>
+
+        {categorias.length > 0 && (
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+            <button
+              type="button"
+              onClick={() => setCategoria('')}
+              aria-pressed={categoria === ''}
+              className={cn(
+                'h-11 shrink-0 rounded-full border px-5 text-xs font-black uppercase tracking-widest transition',
+                categoria === ''
+                  ? 'border-brand-accent bg-brand-accent/15 text-brand-accent'
+                  : 'border-white/10 text-white/50',
+              )}
+            >
+              Todos
+            </button>
+
+            {categorias.map((nome) => (
+              <button
+                key={nome}
+                type="button"
+                onClick={() => setCategoria(nome)}
+                aria-pressed={categoria === nome}
+                className={cn(
+                  'h-11 shrink-0 rounded-full border px-5 text-xs font-black uppercase tracking-widest transition',
+                  categoria === nome
+                    ? 'border-brand-accent bg-brand-accent/15 text-brand-accent'
+                    : 'border-white/10 text-white/50',
+                )}
+              >
+                {nome}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {visiveis.length === 0 ? (
+        <p className="rounded-3xl border border-white/10 bg-white/[0.03] px-5 py-10 text-center text-sm font-bold uppercase tracking-widest text-white/40">
+          Nenhum produto encontrado
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {visiveis.map((produto) => {
+            const foto = produto.mainImageUrl || produto.images?.[0] || '';
+            const estoque = estoqueDoProduto(produto);
+
+            return (
+              <button
+                key={produto.id}
+                type="button"
+                onClick={() => setAberto(produto)}
+                className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] text-left transition active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+              >
+                <div className="relative aspect-square bg-white/5">
+                  {foto ? (
+                    <img src={foto} alt={produto.name} className="h-full w-full object-cover" loading="lazy" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[10px] font-black uppercase tracking-widest text-white/25">
+                      Sem foto
+                    </div>
+                  )}
+
+                  {estoque < 1 && (
+                    <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-1 text-[9px] font-black uppercase tracking-widest text-white/70">
+                      Sob encomenda
+                    </span>
+                  )}
+                </div>
+
+                <div className="p-3">
+                  <p className="line-clamp-2 text-sm font-black uppercase leading-tight">{produto.name}</p>
+                  <p className="mt-2 text-lg font-black text-brand-accent">{moeda(precoVendedor(produto))}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Ficha grande, para virar o celular e mostrar ao cliente */}
+      <Presence>
+        {aberto && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[150] overflow-y-auto bg-brand-bg"
+          >
+            <div className="mx-auto max-w-3xl px-5 pb-32 pt-6">
+              <button
+                type="button"
+                onClick={() => setAberto(null)}
+                className="mb-5 flex h-12 items-center gap-2 rounded-xl px-2 text-xs font-black uppercase tracking-widest text-white/50 transition hover:text-white"
+              >
+                <ChevronLeft size={18} /> Voltar ao catalogo
+              </button>
+
+              <div className="overflow-hidden rounded-[2rem] border border-white/10 bg-white/5">
+                {aberto.mainImageUrl || aberto.images?.[0] ? (
+                  <img
+                    src={aberto.mainImageUrl || aberto.images[0]}
+                    alt={aberto.name}
+                    className="aspect-square w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex aspect-square w-full items-center justify-center text-xs font-black uppercase tracking-widest text-white/25">
+                    Sem foto
+                  </div>
+                )}
+              </div>
+
+              <h2 className="mt-6 text-3xl font-black uppercase leading-tight">{aberto.name}</h2>
+
+              <p className="mt-3 text-4xl font-black text-brand-accent">{moeda(precoVendedor(aberto))}</p>
+
+              {aberto.shortDescription && (
+                <p className="mt-4 text-base font-medium leading-relaxed text-white/60">{aberto.shortDescription}</p>
+              )}
+
+              {sortedPriceTiers(aberto.priceTiers).length > 0 && (
+                <section className="mt-6 rounded-3xl border border-brand-accent/25 bg-brand-accent/5 p-5">
+                  <h3 className="text-[10px] font-black uppercase tracking-widest text-brand-accent">
+                    Quanto mais leva, menos paga
+                  </h3>
+                  <ul className="mt-3 space-y-2">
+                    {sortedPriceTiers(aberto.priceTiers).map((faixa) => (
+                      <li key={faixa.minQuantity} className="flex items-center justify-between text-sm font-bold">
+                        <span className="text-white/60">A partir de {faixa.minQuantity} un.</span>
+                        <span className="text-brand-accent">{moeda(Number(faixa.unitPrice))} cada</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {(aberto.variants || []).length > 0 && (
+                <section className="mt-6">
+                  <h3 className="text-[10px] font-black uppercase tracking-widest text-white/40">Opcoes</h3>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {(aberto.variants || []).map((v) => (
+                      <span
+                        key={v.id}
+                        className={cn(
+                          'rounded-xl border px-4 py-2 text-sm font-bold',
+                          Number(v.stockQuantity || 0) > 0
+                            ? 'border-white/15 text-white/70'
+                            : 'border-white/5 text-white/25 line-through',
+                        )}
+                      >
+                        {[v.color, v.size].filter(Boolean).join(' / ') || 'Padrao'}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {aberto.isPersonalizable && (
+                <p className="mt-6 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4 text-sm font-bold text-white/60">
+                  Esta peca pode ser personalizada com nome, marca ou arte.
+                </p>
+              )}
+            </div>
+
+            <div className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-brand-bg/95 p-4 backdrop-blur">
+              <div className="mx-auto flex max-w-3xl gap-3">
+                <AdminButton
+                  variant="ghost"
+                  className="h-14 flex-1 text-base"
+                  onClick={() => setAberto(null)}
+                >
+                  Fechar
+                </AdminButton>
+                <AdminButton
+                  className="h-14 flex-1 text-base"
+                  onClick={() => {
+                    onVender(aberto);
+                    setAberto(null);
+                  }}
+                >
+                  <ShoppingBag size={18} /> Vender
+                </AdminButton>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </Presence>
+    </div>
+  );
+}
+
+// --- Comissao do proprio vendedor ---
+
+function ComissaoVendedor() {
+  const [dados, setDados] = useState<SellerSummary | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState('');
+
+  const carregar = async () => {
+    setCarregando(true);
+    setErro('');
+
+    try {
+      setDados(await apiCargos<SellerSummary>('/api/seller/me'));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao carregar o resumo.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  useEffect(() => {
+    carregar();
+  }, []);
+
+  if (carregando) {
+    return <p className="py-10 text-center text-sm font-bold uppercase tracking-widest text-white/40">Carregando...</p>;
+  }
+
+  if (erro) {
+    return (
+      <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+        {erro}
+      </p>
+    );
+  }
+
+  if (!dados) return null;
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-[2rem] border border-brand-accent/30 bg-brand-accent/10 p-6">
+        <p className="text-[10px] font-black uppercase tracking-widest text-brand-accent/80">A receber neste mes</p>
+        <p className="mt-2 text-5xl font-black text-brand-accent">{moeda(dados.mesAtual.comissao)}</p>
+        <p className="mt-3 text-sm font-bold text-white/50">
+          {dados.mesAtual.pedidos} venda(s) · {moeda(dados.mesAtual.vendido)} vendidos ·{' '}
+          {dados.vendedor.commissionPercent}% de comissao
+        </p>
+      </section>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Ticket medio</p>
+          <p className="mt-2 text-2xl font-black">{moeda(dados.mesAtual.ticketMedio)}</p>
+        </div>
+        <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+          <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Vendas no periodo</p>
+          <p className="mt-2 text-2xl font-black">{dados.resumo.pedidos}</p>
+        </div>
+      </div>
+
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Suas vendas</h2>
+          <button
+            type="button"
+            onClick={carregar}
+            className="rounded-lg px-2 py-1 text-[10px] font-black uppercase tracking-widest text-brand-accent"
+          >
+            Atualizar
+          </button>
+        </div>
+
+        {dados.vendas.length === 0 ? (
+          <p className="rounded-3xl border border-white/10 bg-white/[0.03] px-5 py-10 text-center text-sm font-bold uppercase tracking-widest text-white/40">
+            Nenhuma venda registrada ainda
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {dados.vendas.map((venda) => (
+              <li key={venda.id} className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-black uppercase">{venda.customerName}</p>
+                    <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                      {new Date(venda.createdAt).toLocaleDateString('pt-BR')} · {venda.items.length} item(ns)
+                    </p>
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    <p className="text-sm font-black">{moeda(venda.total)}</p>
+                    <p className="mt-1 text-xs font-black text-brand-accent">+{moeda(venda.commissionValue)}</p>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// --- PDV do vendedor, pensado para o celular ---
+
+type LinhaPdv = {
+  lineId: string;
+  produto: Product;
+  variantId: string | null;
+  variantLabel: string;
+  quantidade: number;
+  personalizado: boolean;
+  personalizacao: string;
+};
+
+const campoPdv =
+  'h-14 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-base font-bold text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent';
+
+function PdvVendedor({
+  produtos,
+  comissaoPercent,
+  pedidoInicial,
+  onConsumirPedidoInicial,
+  onVendaRegistrada,
+  onIrAoCatalogo,
+}: {
+  produtos: Product[];
+  comissaoPercent: number;
+  pedidoInicial: Product | null;
+  onConsumirPedidoInicial: () => void;
+  onVendaRegistrada: (venda: Order) => void;
+  onIrAoCatalogo: () => void;
+}) {
+  const [linhas, setLinhas] = useState<LinhaPdv[]>([]);
+  const [busca, setBusca] = useState('');
+  const [tipoDocumento, setTipoDocumento] = useState<'cpf' | 'cnpj'>('cpf');
+  const [documento, setDocumento] = useState('');
+  const [nome, setNome] = useState('');
+  const [telefone, setTelefone] = useState('');
+  const [endereco, setEndereco] = useState('');
+  const [pagamento, setPagamento] = useState(paymentMethods[0]);
+  const [desconto, setDesconto] = useState('');
+  const [observacoes, setObservacoes] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState('');
+  const [concluida, setConcluida] = useState<Order | null>(null);
+
+  const adicionar = (produto: Product, variante?: ProductVariant | null) => {
+    setErro('');
+
+    setLinhas((atual) => {
+      const mesma = atual.find(
+        (l) => l.produto.id === produto.id && l.variantId === (variante?.id || null),
+      );
+
+      if (mesma) {
+        return atual.map((l) => (l.lineId === mesma.lineId ? { ...l, quantidade: l.quantidade + 1 } : l));
+      }
+
+      return [
+        ...atual,
+        {
+          lineId: `${produto.id}-${variante?.id || 'padrao'}-${Date.now()}`,
+          produto,
+          variantId: variante?.id || null,
+          variantLabel: variante ? [variante.color, variante.size].filter(Boolean).join(' / ') : '',
+          quantidade: 1,
+          personalizado: Boolean(produto.isPersonalizable),
+          personalizacao: '',
+        },
+      ];
+    });
+  };
+
+  // Produto escolhido no catalogo entra no carrinho ao abrir a aba.
+  // O ref evita a entrada dobrada: o aviso de "ja consumido" precisa valer na
+  // hora, e limpar o estado do pai so chega no render seguinte.
+  const jaAdicionado = useRef<Product | null>(null);
+
+  useEffect(() => {
+    if (!pedidoInicial || jaAdicionado.current === pedidoInicial) return;
+
+    jaAdicionado.current = pedidoInicial;
+    adicionar(pedidoInicial);
+    onConsumirPedidoInicial();
+  }, [pedidoInicial]);
+
+  const mudarQuantidade = (lineId: string, delta: number) => {
+    setLinhas((atual) =>
+      atual
+        .map((l) => (l.lineId === lineId ? { ...l, quantidade: Math.max(0, l.quantidade + delta) } : l))
+        .filter((l) => l.quantidade > 0),
+    );
+  };
+
+  const subtotal = linhas.reduce((soma, linha) => {
+    const variante = (linha.produto.variants || []).find((v) => v.id === linha.variantId) || null;
+    return soma + precoVendedor(linha.produto, linha.quantidade, variante) * linha.quantidade;
+  }, 0);
+
+  const descontoNumero = Math.max(0, Number(String(desconto).replace(',', '.')) || 0);
+  const total = Number(Math.max(0, subtotal - descontoNumero).toFixed(2));
+  const comissao = Number(((total * comissaoPercent) / 100).toFixed(2));
+
+  const digitos = onlyDigits(documento);
+  const documentoValido =
+    digitos.length === 0 || (tipoDocumento === 'cnpj' ? isValidCnpj(digitos) : isValidCpf(digitos));
+
+  const sugestoes = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    if (!termo) return [];
+    return produtos
+      .filter((p) => `${p.name} ${p.sku}`.toLowerCase().includes(termo))
+      .slice(0, 6);
+  }, [busca, produtos]);
+
+  const limpar = () => {
+    setLinhas([]);
+    setNome('');
+    setTelefone('');
+    setEndereco('');
+    setDocumento('');
+    setDesconto('');
+    setObservacoes('');
+    setPagamento(paymentMethods[0]);
+  };
+
+  const finalizar = async () => {
+    setErro('');
+
+    if (linhas.length === 0) return setErro('Adicione pelo menos um produto.');
+    if (nome.trim().length < 3) return setErro('Informe o nome do cliente.');
+    if (onlyDigits(telefone).length < 10) return setErro('Informe um telefone valido.');
+    if (!documentoValido) return setErro(`${tipoDocumento.toUpperCase()} invalido.`);
+    if (descontoNumero > subtotal) return setErro('O desconto nao pode ser maior que o subtotal.');
+
+    setEnviando(true);
+
+    try {
+      const venda = await apiCargos<Order>('/api/orders/sales', {
+        method: 'POST',
+        body: JSON.stringify({
+          customerType: tipoDocumento,
+          customerDocument: documento,
+          customerName: nome.trim(),
+          phone: telefone.trim(),
+          address: endereco.trim(),
+          paymentMethod: pagamento,
+          discount: descontoNumero,
+          notes: observacoes.trim(),
+          items: linhas.map((linha) => ({
+            productId: linha.produto.id,
+            variantId: linha.variantId,
+            quantity: linha.quantidade,
+            isPersonalized: linha.personalizado,
+            personalization: linha.personalizacao,
+          })),
+        }),
+      });
+
+      onVendaRegistrada(venda);
+      setConcluida(venda);
+      limpar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel registrar a venda.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  if (concluida) {
+    return (
+      <div className="space-y-5 text-center">
+        <div className="rounded-[2rem] border border-brand-accent/30 bg-brand-accent/10 p-8">
+          <CheckCircle2 size={56} className="mx-auto text-brand-accent" />
+          <h2 className="mt-5 text-2xl font-black uppercase">Venda registrada</h2>
+          <p className="mt-2 text-sm font-bold text-white/50">{concluida.customerName}</p>
+
+          <p className="mt-6 text-4xl font-black">{moeda(Number(concluida.total))}</p>
+
+          <p className="mt-3 text-base font-black text-brand-accent">
+            Sua comissao: {moeda(Number(concluida.commissionValue || 0))}
+          </p>
+        </div>
+
+        <AdminButton className="h-14 w-full text-base" onClick={() => setConcluida(null)}>
+          Nova venda
+        </AdminButton>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5 pb-4">
+      {/* Busca rapida */}
+      <div>
+        <label htmlFor="pdv-busca" className="sr-only">
+          Buscar produto para adicionar
+        </label>
+        <div className="relative">
+          <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" />
+          <input
+            id="pdv-busca"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Adicionar produto"
+            className={`${campoPdv} pl-12`}
+          />
+        </div>
+
+        {sugestoes.length > 0 && (
+          <ul className="mt-2 space-y-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2">
+            {sugestoes.map((produto) => (
+              <li key={produto.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    adicionar(produto);
+                    setBusca('');
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-white/5"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-black uppercase">{produto.name}</span>
+                    <span className="block text-[10px] font-bold uppercase tracking-widest text-white/35">
+                      {produto.sku} · {estoqueDoProduto(produto)} em estoque
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-sm font-black text-brand-accent">
+                    {moeda(precoVendedor(produto))}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* Carrinho */}
+      {linhas.length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-white/15 px-5 py-10 text-center">
+          <p className="text-sm font-bold uppercase tracking-widest text-white/40">Carrinho vazio</p>
+          <AdminButton variant="ghost" className="mt-4 h-12" onClick={onIrAoCatalogo}>
+            Abrir catalogo
+          </AdminButton>
+        </div>
+      ) : (
+        <ul className="space-y-3">
+          {linhas.map((linha) => {
+            const variante = (linha.produto.variants || []).find((v) => v.id === linha.variantId) || null;
+            const unitario = precoVendedor(linha.produto, linha.quantidade, variante);
+            const variantes = linha.produto.variants || [];
+
+            return (
+              <li key={linha.lineId} className="rounded-3xl border border-white/10 bg-white/[0.03] p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-black uppercase leading-tight">{linha.produto.name}</p>
+                    <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                      {moeda(unitario)} cada{linha.variantLabel ? ` · ${linha.variantLabel}` : ''}
+                    </p>
+                  </div>
+
+                  <p className="shrink-0 text-base font-black text-brand-accent">
+                    {moeda(unitario * linha.quantidade)}
+                  </p>
+                </div>
+
+                {variantes.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {variantes.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() =>
+                          setLinhas((atual) =>
+                            atual.map((l) =>
+                              l.lineId === linha.lineId
+                                ? {
+                                    ...l,
+                                    variantId: v.id,
+                                    variantLabel: [v.color, v.size].filter(Boolean).join(' / '),
+                                  }
+                                : l,
+                            ),
+                          )
+                        }
+                        aria-pressed={linha.variantId === v.id}
+                        className={cn(
+                          'h-11 rounded-xl border px-4 text-xs font-black uppercase transition',
+                          linha.variantId === v.id
+                            ? 'border-brand-accent bg-brand-accent/15 text-brand-accent'
+                            : 'border-white/10 text-white/50',
+                        )}
+                      >
+                        {[v.color, v.size].filter(Boolean).join(' / ') || 'Padrao'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => mudarQuantidade(linha.lineId, -1)}
+                      aria-label={`Diminuir ${linha.produto.name}`}
+                      className="h-12 w-12 rounded-xl border border-white/10 text-xl font-black text-white/70 transition active:scale-95"
+                    >
+                      -
+                    </button>
+                    <span className="min-w-12 text-center text-xl font-black">{linha.quantidade}</span>
+                    <button
+                      type="button"
+                      onClick={() => mudarQuantidade(linha.lineId, 1)}
+                      aria-label={`Aumentar ${linha.produto.name}`}
+                      className="h-12 w-12 rounded-xl border border-white/10 text-xl font-black text-white/70 transition active:scale-95"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setLinhas((atual) => atual.filter((l) => l.lineId !== linha.lineId))}
+                    aria-label={`Remover ${linha.produto.name}`}
+                    className="flex h-12 w-12 items-center justify-center rounded-xl border border-red-400/25 text-red-300 transition active:scale-95"
+                  >
+                    <Trash2 size={18} />
+                  </button>
+                </div>
+
+                {linha.produto.isPersonalizable && (
+                  <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                    <div className="flex items-center gap-3">
+                      <input
+                        id={`personalizar-${linha.lineId}`}
+                        type="checkbox"
+                        checked={linha.personalizado}
+                        onChange={(e) =>
+                          setLinhas((atual) =>
+                            atual.map((l) =>
+                              l.lineId === linha.lineId ? { ...l, personalizado: e.target.checked } : l,
+                            ),
+                          )
+                        }
+                        className="h-6 w-6 shrink-0 accent-brand-accent"
+                      />
+                      <label htmlFor={`personalizar-${linha.lineId}`} className="text-sm font-bold">
+                        Produto personalizado
+                      </label>
+                    </div>
+
+                    {linha.personalizado && (
+                      <>
+                        <label htmlFor={`texto-${linha.lineId}`} className="sr-only">
+                          O que gravar
+                        </label>
+                        <input
+                          id={`texto-${linha.lineId}`}
+                          value={linha.personalizacao}
+                          placeholder="Nome, marca ou arte a gravar"
+                          onChange={(e) =>
+                            setLinhas((atual) =>
+                              atual.map((l) =>
+                                l.lineId === linha.lineId ? { ...l, personalizacao: e.target.value } : l,
+                              ),
+                            )
+                          }
+                          className={campoPdv}
+                        />
+                      </>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {/* Cliente */}
+      <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Cliente</h2>
+
+        <div className="flex gap-2">
+          {(['cpf', 'cnpj'] as const).map((tipo) => (
+            <button
+              key={tipo}
+              type="button"
+              onClick={() => setTipoDocumento(tipo)}
+              aria-pressed={tipoDocumento === tipo}
+              className={cn(
+                'h-12 flex-1 rounded-xl border text-xs font-black uppercase tracking-widest transition',
+                tipoDocumento === tipo
+                  ? 'border-brand-accent bg-brand-accent/15 text-brand-accent'
+                  : 'border-white/10 text-white/50',
+              )}
+            >
+              {tipo.toUpperCase()}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <label htmlFor="pdv-nome" className="sr-only">
+            {tipoDocumento === 'cnpj' ? 'Razao social' : 'Nome do cliente'}
+          </label>
+          <input
+            id="pdv-nome"
+            value={nome}
+            onChange={(e) => setNome(e.target.value)}
+            placeholder={tipoDocumento === 'cnpj' ? 'Razao social' : 'Nome do cliente'}
+            className={campoPdv}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="pdv-documento" className="sr-only">
+            {tipoDocumento.toUpperCase()}
+          </label>
+          <input
+            id="pdv-documento"
+            value={documento}
+            inputMode="numeric"
+            onChange={(e) =>
+              setDocumento(
+                tipoDocumento === 'cnpj' ? formatCnpj(e.target.value) : formatCpf(e.target.value),
+              )
+            }
+            placeholder={tipoDocumento === 'cnpj' ? 'CNPJ (opcional)' : 'CPF (opcional)'}
+            className={cn(campoPdv, !documentoValido && 'border-red-400/60')}
+          />
+          {!documentoValido && (
+            <p className="mt-2 text-xs font-bold text-red-300">
+              {tipoDocumento.toUpperCase()} invalido
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor="pdv-telefone" className="sr-only">
+            Telefone
+          </label>
+          <input
+            id="pdv-telefone"
+            value={telefone}
+            type="tel"
+            inputMode="tel"
+            onChange={(e) => setTelefone(e.target.value)}
+            placeholder="Telefone / WhatsApp"
+            className={campoPdv}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="pdv-endereco" className="sr-only">
+            Endereco
+          </label>
+          <input
+            id="pdv-endereco"
+            value={endereco}
+            onChange={(e) => setEndereco(e.target.value)}
+            placeholder="Endereco de entrega (opcional)"
+            className={campoPdv}
+          />
+        </div>
+      </section>
+
+      {/* Pagamento */}
+      <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Pagamento</h2>
+
+        <div>
+          <label htmlFor="pdv-pagamento" className="sr-only">
+            Forma de pagamento
+          </label>
+          <select
+            id="pdv-pagamento"
+            value={pagamento}
+            onChange={(e) => setPagamento(e.target.value)}
+            className="h-14 w-full rounded-2xl border border-white/10 bg-[#07111d] px-4 text-base font-bold text-white outline-none transition focus:border-brand-accent"
+          >
+            {paymentMethods.map((metodo) => (
+              <option key={metodo} value={metodo}>
+                {metodo}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label htmlFor="pdv-desconto" className="sr-only">
+            Desconto em reais
+          </label>
+          <input
+            id="pdv-desconto"
+            value={desconto}
+            inputMode="decimal"
+            onChange={(e) => setDesconto(e.target.value)}
+            placeholder="Desconto em R$ (opcional)"
+            className={campoPdv}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="pdv-observacoes" className="sr-only">
+            Observacoes
+          </label>
+          <input
+            id="pdv-observacoes"
+            value={observacoes}
+            onChange={(e) => setObservacoes(e.target.value)}
+            placeholder="Observacoes (opcional)"
+            className={campoPdv}
+          />
+        </div>
+      </section>
+
+      {erro && (
+        <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {/* Fechamento */}
+      <section className="space-y-3 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+        <div className="flex items-center justify-between text-sm font-bold text-white/50">
+          <span>Subtotal</span>
+          <span>{moeda(subtotal)}</span>
+        </div>
+
+        {descontoNumero > 0 && (
+          <div className="flex items-center justify-between text-sm font-bold text-white/50">
+            <span>Desconto</span>
+            <span>- {moeda(descontoNumero)}</span>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between border-t border-white/10 pt-3 text-2xl font-black">
+          <span>Total</span>
+          <span>{moeda(total)}</span>
+        </div>
+
+        {comissaoPercent > 0 && (
+          <p className="text-sm font-black text-brand-accent">
+            Sua comissao: {moeda(comissao)} ({comissaoPercent}%)
+          </p>
+        )}
+      </section>
+
+      <AdminButton
+        className="h-16 w-full text-base"
+        onClick={finalizar}
+        disabled={enviando || linhas.length === 0}
+      >
+        {enviando ? 'Registrando...' : 'Fechar venda'}
+      </AdminButton>
+    </div>
+  );
+}
+
+// --- Casca do modulo ---
+
+function SellerApp({
+  user,
+  onLogout,
+  podeVerPainel,
+  onAbrirPainel,
+}: {
+  user: AdminUser;
+  onLogout: () => void;
+  podeVerPainel: boolean;
+  onAbrirPainel: () => void;
+}) {
+  const [aba, setAba] = useState<AbaVendedor>('catalogo');
+  const [produtos, setProdutos] = useState<Product[]>([]);
+  const [paraVender, setParaVender] = useState<Product | null>(null);
+  const [erro, setErro] = useState('');
+
+  const comissao = Number(user.effectiveCommission ?? user.commissionPercent ?? user.cargo?.commissionPercent ?? 0);
+
+  useEffect(() => {
+    apiCargos<Product[]>('/api/products')
+      .then((lista) => setProdutos(Array.isArray(lista) ? lista.filter((p) => p.status !== 'inactive') : []))
+      .catch(() => setErro('Nao foi possivel carregar o catalogo.'));
+  }, []);
+
+  const abas: { id: AbaVendedor; label: string; icon: typeof ShoppingBag }[] = [
+    { id: 'catalogo', label: 'Catalogo', icon: Package },
+    { id: 'venda', label: 'Vender', icon: ShoppingBag },
+    { id: 'comissao', label: 'Comissao', icon: Percent },
+  ];
+
+  return (
+    <div className="min-h-screen bg-brand-bg pb-24 text-white">
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-bg/95 backdrop-blur">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-4">
+          <div className="min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-widest text-brand-accent">Modulo do vendedor</p>
+            <p className="truncate text-sm font-black uppercase">{user.name}</p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {podeVerPainel && (
+              <button
+                type="button"
+                onClick={onAbrirPainel}
+                className="h-11 rounded-xl border border-white/10 px-4 text-[10px] font-black uppercase tracking-widest text-white/60 transition hover:text-white"
+              >
+                Painel
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Sair"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/60 transition hover:text-white"
+            >
+              <LogOut size={18} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main id="conteudo" className="mx-auto max-w-4xl px-5 py-6">
+        {erro && (
+          <p role="alert" className="mb-5 rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+            {erro}
+          </p>
+        )}
+
+        {aba === 'catalogo' && (
+          <CatalogoVendedor
+            produtos={produtos}
+            onVender={(produto) => {
+              setParaVender(produto);
+              setAba('venda');
+            }}
+          />
+        )}
+
+        {aba === 'venda' && (
+          <PdvVendedor
+            produtos={produtos}
+            comissaoPercent={comissao}
+            pedidoInicial={paraVender}
+            onConsumirPedidoInicial={() => setParaVender(null)}
+            onVendaRegistrada={() => {
+              // o estoque mudou: recarrega o catalogo
+              apiCargos<Product[]>('/api/products')
+                .then((lista) => setProdutos(Array.isArray(lista) ? lista : []))
+                .catch(() => undefined);
+            }}
+            onIrAoCatalogo={() => setAba('catalogo')}
+          />
+        )}
+
+        {aba === 'comissao' && <ComissaoVendedor />}
+      </main>
+
+      <nav
+        aria-label="Modulo do vendedor"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-brand-bg/95 backdrop-blur"
+      >
+        <div className="mx-auto flex max-w-4xl">
+          {abas.map((item) => {
+            const Icone = item.icon;
+            const ativa = aba === item.id;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setAba(item.id)}
+                aria-current={ativa ? 'page' : undefined}
+                className={cn(
+                  'flex flex-1 flex-col items-center gap-1 py-3 text-[10px] font-black uppercase tracking-widest transition',
+                  ativa ? 'text-brand-accent' : 'text-white/40',
+                )}
+              >
+                <Icone size={22} />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}
+
 function InviteAcceptPage() {
   const inviteToken = new URLSearchParams(window.location.search).get('token') || '';
   const [form, setForm] = useState<InviteAcceptFormState>(initialInviteAcceptForm);
@@ -6992,6 +8653,8 @@ export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
   const [productEditRequest, setProductEditRequest] = useState<Product | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  // O vendedor que tambem administra pode pedir o painel completo
+  const [forcarPainel, setForcarPainel] = useState(false);
   const { theme, toggleTheme } = useTheme();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -7083,7 +8746,7 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser || canAccessView(currentUser, activeView)) return;
-    setActiveView(defaultViewByRole[currentUser.role]);
+    setActiveView(defaultViewFor(currentUser));
   }, [activeView, currentUser]);
 
   const handleLogin = (token: string, user?: AdminUser) => {
@@ -7092,7 +8755,7 @@ export default function App() {
     if (user) {
       window.localStorage.setItem('admin_user', JSON.stringify(user));
       setCurrentUser(user);
-      setActiveView(defaultViewByRole[user.role]);
+      setActiveView(defaultViewFor(user));
     }
     setAuthToken(token);
   };
@@ -7149,7 +8812,12 @@ export default function App() {
   }, [products, query]);
   const notifications = useMemo(() => buildNotifications(products, orders), [products, orders]);
   const currentMenuLabel = menuItems.find((item) => item.id === activeView)?.label || activeView;
-  const visibleActiveView = currentUser && !canAccessView(currentUser, activeView) ? defaultViewByRole[currentUser.role] : activeView;
+  const visibleActiveView = currentUser && !canAccessView(currentUser, activeView) ? defaultViewFor(currentUser) : activeView;
+
+  // O painel so abre para quem tem alguma tela liberada nele
+  const podeVerPainel = Boolean(currentUser) && defaultViewFor(currentUser) !== 'sem-acesso';
+  const usarModuloVendedor =
+    temPermissao(currentUser, 'seller.module') && !forcarPainel;
   const handleCategorySaved = (category: Category, mode: 'create' | 'edit') => {
     setCategories((current) => {
       const next =
@@ -7188,6 +8856,19 @@ export default function App() {
       <div className="flex min-h-screen items-center justify-center bg-[#050505] font-sans text-white">
         <div className="text-xs font-black uppercase tracking-[0.2em] text-brand-accent">Validando acesso...</div>
       </div>
+    );
+  }
+
+  // Quem tem o cargo de vendedor externo cai direto no modulo proprio, feito
+  // para o celular. Quem tambem administra a loja alterna com o botao Painel.
+  if (currentUser && usarModuloVendedor) {
+    return (
+      <SellerApp
+        user={currentUser}
+        onLogout={handleLogout}
+        podeVerPainel={podeVerPainel}
+        onAbrirPainel={() => setForcarPainel(true)}
+      />
     );
   }
 
@@ -7479,6 +9160,10 @@ export default function App() {
                   .catch(() => undefined)
               }
             />
+          ) : visibleActiveView === 'roles' ? (
+            <RoleManagement />
+          ) : visibleActiveView === 'commissions' ? (
+            <CommissionManagement />
           ) : visibleActiveView === 'integrations' ? (
             <IntegrationManagement />
           ) : visibleActiveView === 'taxes' ? (
@@ -7486,7 +9171,7 @@ export default function App() {
           ) : visibleActiveView === 'settings' ? (
             <SettingsManagement />
           ) : (
-            <ModulePlaceholder activeView={visibleActiveView} onBack={() => setActiveView(currentUser ? defaultViewByRole[currentUser.role] : 'products')} />
+            <ModulePlaceholder activeView={visibleActiveView} onBack={() => setActiveView(currentUser ? defaultViewFor(currentUser) : 'products')} />
           )}
         </div>
       </main>

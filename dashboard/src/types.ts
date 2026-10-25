@@ -196,6 +196,9 @@ export interface Order {
   paymentMethod?: string;
   discount?: number;
   sellerName?: string;
+  sellerId?: string | null;
+  commissionPercent?: number;
+  commissionValue?: number;
   notes?: string;
   customerType?: 'cpf' | 'cnpj';
   customerDocument?: string;
@@ -235,4 +238,50 @@ export interface AdminUser {
   isSupportMaster?: boolean;
   inviteSentAt?: string;
   acceptedAt?: string;
+  /** Cargo configurado pelo lojista. Quem nao tem usa o padrao do `role`. */
+  cargo?: { id: string; name: string; commissionPercent: number } | null;
+  /** Comissao propria. Nulo = vale a do cargo. */
+  commissionPercent?: number | null;
+  /** Comissao que realmente vale para a pessoa. */
+  effectiveCommission?: number;
+  /** O que a pessoa pode fazer, vindo do cargo. */
+  permissions?: string[];
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  slug: string;
+  description: string;
+  permissions: string[];
+  baseRole: 'admin' | 'seller';
+  isSystem: boolean;
+  commissionPercent: number;
+  userCount: number;
+}
+
+export interface PermissionInfo {
+  key: string;
+  label: string;
+  group: string;
+  description: string;
+}
+
+/** Resumo que o vendedor ve no proprio modulo. */
+export interface SellerSummary {
+  vendedor: { id: string; name: string; commissionPercent: number };
+  periodo: { from: string; to: string };
+  resumo: { pedidos: number; vendido: number; comissao: number; ticketMedio: number };
+  mesAtual: { pedidos: number; vendido: number; comissao: number; ticketMedio: number };
+  vendas: {
+    id: string;
+    createdAt: string;
+    customerName: string;
+    total: number;
+    status: string;
+    paymentMethod?: string;
+    commissionPercent: number;
+    commissionValue: number;
+    items: OrderItem[];
+  }[];
 }
