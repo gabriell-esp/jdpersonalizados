@@ -43,6 +43,7 @@ model StoreOrder {
   customerEmail String   @default("")
   phone         String
   document      String   @default("")
+  documentType  String   @default("cpf")
   address       String   @default("")
   items         Json
   subtotal      Decimal  @db.Decimal(10, 2)
@@ -50,6 +51,11 @@ model StoreOrder {
   status        String   @default("pending")
   notes         String   @default("")
   importedAt    DateTime?
+
+  // LGPD: prova de que o cliente aceitou os termos e a politica de
+  // privacidade, e se autorizou (ou nao) contato de marketing
+  termsAcceptedAt DateTime?
+  marketingOptIn  Boolean  @default(false)
 
   // Pagamento e nota fiscal, preenchidos pelo sistema interno
   paymentId     String?
@@ -66,6 +72,7 @@ model StoreOrder {
   updatedAt DateTime @updatedAt
 
   @@index([status])
+  @@index([paymentStatus])
 }
 
 // Configuracoes publicas publicadas pelo sistema interno (ex.: pixel de

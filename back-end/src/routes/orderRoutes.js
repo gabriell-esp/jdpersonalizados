@@ -194,10 +194,13 @@ function mapStoreOrder(order) {
     paymentMethod: "",
     sellerName: "",
     notes: order.notes,
-    customerType: order.document.length > 11 ? "cnpj" : "cpf",
+    customerType: order.documentType === "cnpj" ? "cnpj" : "cpf",
     customerDocument: order.document,
     reference: order.reference,
     customerEmail: order.customerEmail,
+    // LGPD: marketing so para quem autorizou, e com prova de quando aceitou
+    marketingOptIn: Boolean(order.marketingOptIn),
+    termsAcceptedAt: order.termsAcceptedAt,
   };
 }
 

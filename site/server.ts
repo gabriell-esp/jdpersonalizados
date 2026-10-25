@@ -1,4 +1,5 @@
 import express from 'express';
+import helmet from 'helmet';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 
@@ -45,6 +46,37 @@ function proxyTo(baseUrl: string, stripApiPrefix = false) {
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3000);
+  const producao = process.env.NODE_ENV === 'production';
+
+  app.disable('x-powered-by');
+  // Atras de proxy/CDN em producao, para o IP real chegar aos limites de taxa
+  if (producao) app.set('trust proxy', 1);
+
+  // Cabecalhos de seguranca da loja publica. A CSP libera apenas o que o site
+  // realmente usa; o pixel so e carregado se o visitante consentir.
+  app.use(
+    helmet({
+      contentSecurityPolicy: producao
+        ? {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'", 'https://connect.facebook.net'],
+              connectSrc: ["'self'", 'https://connect.facebook.net', 'https://www.facebook.com'],
+              imgSrc: ["'self'", 'data:', 'https://images.unsplash.com', 'https://www.facebook.com'],
+              styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+              fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+              frameSrc: ["'none'"],
+              objectSrc: ["'none'"],
+              baseUri: ["'self'"],
+              formAction: ["'self'"],
+              upgradeInsecureRequests: [],
+            },
+          }
+        : false, // em desenvolvimento a CSP barraria o HMR do Vite
+      crossOriginEmbedderPolicy: false,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    })
+  );
 
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend sem corromper.
   app.use(STORE_ROUTES, express.raw({ type: '*/*', limit: '2mb' }), proxyTo(STORE_API_URL, true));
@@ -59,7 +91,8 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req, res) => {
+    // Express 5: o curinga precisa de nome
+    app.get('/*splat', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

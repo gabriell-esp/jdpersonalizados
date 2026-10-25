@@ -38,7 +38,7 @@ async function proxyToBackend(req: express.Request, res: express.Response) {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT || 3000);
+  const PORT = Number(process.env.PORT || 3001);
 
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend,
   // inclusive uploads multipart, sem corromper os dados.

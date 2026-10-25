@@ -86,12 +86,22 @@
   }
 }
 
-/* Area de toque minima nos controles, para quem usa o site no celular */
+/* Area de toque minima nos controles, para quem usa o site no celular.
+   Links dentro de um paragrafo ficam de fora: a WCAG dispensa alvo inline, e
+   esticar o link quebraria a linha do texto. */
 @media (pointer: coarse) {
   button,
-  a[href],
+  a[href]:not(p a),
   input[type='checkbox'],
   input[type='radio'] {
     min-height: 44px;
   }
+}
+
+/* Caixas de selecao: 24px de lado e o minimo da WCAG 2.5.8 para alvo de
+   ponteiro, em qualquer dispositivo */
+input[type='checkbox'],
+input[type='radio'] {
+  min-width: 24px;
+  min-height: 24px;
 }

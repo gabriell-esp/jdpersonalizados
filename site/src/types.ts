@@ -10,18 +10,33 @@ export interface Product {
   salePrice?: number;
   promotionalPrice?: number | null;
   category: string;
+  categoryName?: string;
+  categorySlug?: string;
   images: string[];
   mainImageUrl?: string | null;
   isPersonalizable?: boolean;
   personalizationArts?: ProductPersonalizationArt[];
   predefinedPersonalizationArts?: ProductPersonalizationArt[];
-  variations?: {
-    colors?: string[];
-    types?: string[];
-  };
+  /** Variacoes publicadas pelo sistema interno (cor/tamanho com estoque proprio). */
+  variants?: ProductVariant[];
+  priceTiers?: ProductPriceTier[];
+  available?: number;
   stock: number;
   stockQuantity?: number;
   status?: string;
+}
+
+export interface ProductVariant {
+  id: string;
+  color?: string;
+  size?: string;
+  stockQuantity?: number;
+  priceDelta?: number;
+}
+
+export interface ProductPriceTier {
+  minQuantity: number;
+  unitPrice: number;
 }
 
 export interface ProductPersonalizationArt {
@@ -33,6 +48,9 @@ export interface ProductPersonalizationArt {
 
 export interface CartItem extends Product {
   quantity: number;
+  /** Variacao escolhida: o servidor confere estoque e preco por ela. */
+  variantId?: string;
+  variantLabel?: string;
   selectedColor?: string;
   selectedType?: string;
   personalization?: {

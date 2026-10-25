@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const prisma = require("../lib/prisma");
+const { normalizeCustomerDocument } = require("../lib/documents");
 
 const router = express.Router();
 
@@ -128,9 +129,26 @@ router.post("/", checkoutLimiter, async (req, res) => {
     if (customerName.length < 3) return res.status(400).json({ message: "Informe o nome completo." });
     if (onlyDigits(phone).length < 10) return res.status(400).json({ message: "Informe um telefone valido." });
 
+    // O e-mail e obrigatorio na loja: e por ele que seguem a cobranca, a
+    // confirmacao e a nota fiscal
     const customerEmail = String(body.customerEmail || "").trim().toLowerCase();
-    if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
       return res.status(400).json({ message: "Informe um e-mail valido." });
+    }
+
+    // CPF/CNPJ: a nota fiscal exige o documento do destinatario
+    const documentType = String(body.documentType || "cpf").toLowerCase() === "cnpj" ? "cnpj" : "cpf";
+    const documento = normalizeCustomerDocument(documentType, body.document);
+    if (!documento.ok) return res.status(400).json({ message: documento.message });
+    if (!documento.document) {
+      return res.status(400).json({ message: "Informe o CPF ou CNPJ para a emissao da nota fiscal." });
+    }
+
+    // LGPD art. 8: o aceite precisa ser registrado para poder ser comprovado
+    if (body.acceptedTerms !== true) {
+      return res.status(400).json({
+        message: "E necessario aceitar os Termos de Servico e a Politica de Privacidade.",
+      });
     }
 
     const { items, subtotal } = await buildItems(body.items);
@@ -141,8 +159,11 @@ router.post("/", checkoutLimiter, async (req, res) => {
         customerName,
         customerEmail,
         phone,
-        document: onlyDigits(body.document).slice(0, 14),
+        document: onlyDigits(documento.document).slice(0, 14),
+        documentType,
         address: String(body.address || "").trim().slice(0, 300),
+        termsAcceptedAt: new Date(),
+        marketingOptIn: body.marketingOptIn === true,
         items,
         subtotal,
         total: subtotal,

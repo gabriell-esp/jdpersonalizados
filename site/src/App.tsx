@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ShoppingCart, User, Menu, X, ChevronRight, Github, Instagram, Twitter, Search, Package, Star, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, CreditCard, Home } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, CreditCard } from 'lucide-react';
 import { cn } from './lib/utils';
-import { Product, CartItem } from './types';
+import { Product, CartItem, ProductVariant } from './types';
 import confetti from 'canvas-confetti';
 import companyLogo from './assets/brand/logo-jd.png';
 import {
@@ -21,11 +21,40 @@ type MarketingConfig = {
   pixelEnabled?: boolean;
 };
 
+type StoreCategory = { name: string; slug: string; parent?: string };
+
 const assetUrl = (url?: string | null) => {
   if (!url) return '';
   // Caminhos relativos (/uploads/...) passam pelo proxy do proprio site.
   return url.startsWith('http') || url.startsWith('data:') ? url : url;
 };
+
+// Preco unitario pela mesma regra do servidor (store-api): promocao vence o
+// preco cheio, faixa por quantidade vence a promocao se for menor, e a
+// variacao escolhida soma seu acrescimo. Assim a vitrine nunca anuncia um
+// valor diferente do que sera cobrado (CDC art. 30).
+const unitPrice = (product: Product, quantity = 1, variant?: ProductVariant | null) => {
+  const base =
+    product.promotionalPrice !== null && product.promotionalPrice !== undefined
+      ? Number(product.promotionalPrice)
+      : Number(product.price);
+
+  const faixa = (product.priceTiers || [])
+    .filter((tier) => Number(tier.minQuantity) > 0)
+    .sort((a, b) => Number(a.minQuantity) - Number(b.minQuantity))
+    .reduce<number | null>(
+      (escolhida, tier) => (quantity >= Number(tier.minQuantity) ? Number(tier.unitPrice) : escolhida),
+      null
+    );
+
+  const escolhido = faixa !== null && faixa < base ? faixa : base;
+  return Number((escolhido + Number(variant?.priceDelta || 0)).toFixed(2));
+};
+
+const itemTotal = (item: CartItem) =>
+  Number((unitPrice(item, item.quantity, (item.variants || []).find((v) => v.id === item.variantId)) * item.quantity).toFixed(2));
+
+const cartTotal = (items: CartItem[]) => items.reduce((soma, item) => soma + itemTotal(item), 0);
 
 // --- Shared Components ---
 
@@ -137,7 +166,23 @@ declare global {
 
 // --- Navbar ---
 
-const Navbar = ({ cartCount, onOpenCart, onNavigate, currentPage }: { cartCount: number; onOpenCart: () => void; onNavigate: (page: string) => void; currentPage: string }) => {
+const Navbar = ({
+  cartCount,
+  onOpenCart,
+  onNavigate,
+  currentPage,
+  categories,
+  onSelectCategory,
+  activeCategory,
+}: {
+  cartCount: number;
+  onOpenCart: () => void;
+  onNavigate: (page: string) => void;
+  currentPage: string;
+  categories: StoreCategory[];
+  onSelectCategory: (slug: string) => void;
+  activeCategory: string;
+}) => {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -151,37 +196,54 @@ const Navbar = ({ cartCount, onOpenCart, onNavigate, currentPage }: { cartCount:
       'fixed top-0 left-0 right-0 z-50 transition-all duration-500 py-4 px-6 md:px-12 flex items-center justify-between',
       scrolled ? 'bg-black/50 backdrop-blur-md border-b border-white/10 py-3' : 'bg-transparent'
     )}>
-      <div 
-        className="cursor-pointer"
+      <button
+        type="button"
         onClick={() => onNavigate('home')}
+        className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
       >
         <img src={companyLogo} alt="JD Personalizacoes - pagina inicial" className="h-14 w-auto object-contain" />
-      </div>
+      </button>
 
-      <div className="hidden md:flex items-center gap-8 text-sm font-medium">
-        {['Cuias', 'Stanley Series', 'Bombas', 'Corporativo'].map((item) => (
-          <a 
-            key={item} 
-            href="#" 
+      {/* Categorias vindas do catalogo publicado: antes eram nomes fixos com
+          href="#", que levavam a lugar nenhum */}
+      {categories.length > 0 && (
+        <div className="hidden items-center gap-8 text-sm font-medium md:flex">
+          <button
+            type="button"
+            onClick={() => onSelectCategory('')}
+            aria-current={activeCategory === '' ? 'true' : undefined}
             className={cn(
-              "hover:text-white transition-colors uppercase tracking-widest text-[10px] font-bold",
-              item === 'Stanley Series' ? "neon-text" : "text-white/60"
+              'rounded text-[10px] font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+              activeCategory === '' ? 'text-brand-accent' : 'text-white/70'
             )}
           >
-            {item}
-          </a>
-        ))}
-      </div>
+            Todos
+          </button>
+          {categories.map((item) => (
+            <button
+              key={item.slug}
+              type="button"
+              onClick={() => onSelectCategory(item.slug)}
+              aria-current={activeCategory === item.slug ? 'true' : undefined}
+              className={cn(
+                'rounded text-[10px] font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                activeCategory === item.slug ? 'text-brand-accent' : 'text-white/70'
+              )}
+            >
+              {item.name}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="flex items-center gap-4">
-        <button className="p-2 hover:bg-white/10 rounded-full transition-colors">
-          <Search size={20} />
-        </button>
-        <button 
+        <button
+          type="button"
           onClick={onOpenCart}
-          className="p-2 hover:bg-white/10 rounded-full transition-colors relative"
+          aria-label={cartCount > 0 ? `Abrir carrinho com ${cartCount} item(ns)` : 'Abrir carrinho, vazio'}
+          className="relative rounded-full p-2 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
         >
-          <ShoppingCart size={20} />
+          <ShoppingCart size={20} aria-hidden="true" />
           {cartCount > 0 && (
             <span className="absolute -top-1 -right-1 bg-brand-accent text-brand-bg text-[10px] font-bold w-5 h-5 rounded-full flex items-center justify-center">
               {cartCount}
@@ -222,7 +284,7 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
             <span className="text-brand-accent">Personalizada</span>
           </h1>
           <p className="text-gray-400 text-lg md:text-xl mb-10 max-w-xl leading-relaxed">
-            Produtos premium desenvolvidos para quem não abre mão da exclusividade. Grave seu nome, sua marca ou sua história em itens que duram uma vida toda.
+            Produtos feitos sob medida para quem não abre mão da exclusividade. Grave seu nome, sua marca ou sua história em peças escolhidas uma a uma.
           </p>
           <div className="flex flex-wrap gap-4">
             <Button onClick={onShopNow}>
@@ -251,8 +313,10 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
             transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
             className="absolute top-1/4 right-0 glass px-6 py-4 rounded-2xl z-20"
           >
-            <div className="text-gray-400 text-xs font-bold uppercase tracking-widest mb-1">Cuias Premium</div>
-            <div className="text-2xl font-bold">R$ 189,90</div>
+            {/* Sem preco fixo aqui: valor anunciado vincula a oferta
+                (CDC art. 30), e esta etiqueta nao vem do catalogo */}
+            <div className="mb-1 text-xs font-bold uppercase tracking-widest text-gray-300">Feito para voce</div>
+            <div className="text-lg font-bold">Personalizacao inclusa</div>
           </motion.div>
         </motion.div>
       </div>
@@ -262,35 +326,72 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
 
 // --- Product Listing ---
 
-const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }> = ({ product, onSelect }) => (
-  <motion.div 
-    whileHover={{ y: -10 }}
-    className="group relative glass rounded-[2rem] overflow-hidden"
-    onClick={() => onSelect(product)}
-  >
-    <div className="aspect-[4/5] overflow-hidden bg-white/5 relative">
-      <img 
-        src={assetUrl(product.images[0])} 
-        alt={product.name}
-        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-        referrerPolicy="no-referrer"
-      />
-      <div className="absolute inset-0 bg-gradient-to-t from-brand-bg/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-6">
-        <Button className="w-full">{product.isPersonalizable ? 'Personalizar' : 'Ver produto'}</Button>
-      </div>
-      <div className="absolute top-4 right-4 bg-brand-accent/20 backdrop-blur-md px-3 py-1 rounded-full text-[10px] font-bold text-brand-accent uppercase border border-brand-accent/30">
-        Pronta Entrega
-      </div>
-    </div>
-    <div className="p-6">
-      <div className="flex justify-between items-start mb-2">
-        <h3 className="text-xl font-bold">{product.name}</h3>
-        <span className="text-lg font-bold text-brand-accent">R$ {product.price.toFixed(2)}</span>
-      </div>
-      <p className="text-gray-400 text-sm line-clamp-2">{product.description}</p>
-    </div>
-  </motion.div>
-);
+const estoqueDisponivel = (product: Product) => {
+  const variants = product.variants || [];
+  if (variants.length > 0) {
+    return variants.reduce((soma, option) => soma + Number(option.stockQuantity || 0), 0);
+  }
+  return Number(product.available ?? product.stock ?? 0);
+};
+
+const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }> = ({ product, onSelect }) => {
+  const resumo = product.shortDescription || product.description || product.longDescription || '';
+  const emEstoque = estoqueDisponivel(product) > 0;
+  const foto = assetUrl(product.images?.[0]);
+
+  return (
+    <motion.article whileHover={{ y: -10 }} className="group relative glass overflow-hidden rounded-[2rem]">
+      {/* Um botao de verdade: funciona com Enter, Espaco e leitor de tela */}
+      <button
+        type="button"
+        onClick={() => onSelect(product)}
+        className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+        aria-label={`${product.isPersonalizable ? 'Personalizar' : 'Ver'} ${product.name}`}
+      >
+        <div className="relative aspect-[4/5] overflow-hidden bg-white/5">
+          {foto ? (
+            <img
+              src={foto}
+              alt={product.name}
+              className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-xs uppercase tracking-widest text-gray-400">
+              Foto em breve
+            </div>
+          )}
+          <div className="absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg/80 to-transparent p-6 opacity-0 transition-opacity group-hover:opacity-100">
+            <span className="w-full rounded-xl bg-brand-accent px-6 py-3 text-center text-sm font-bold uppercase text-brand-bg">
+              {product.isPersonalizable ? 'Personalizar' : 'Ver produto'}
+            </span>
+          </div>
+
+          {/* O selo segue o estoque real: anunciar pronta entrega sem ter e
+              oferta enganosa (CDC art. 37) */}
+          <div
+            className={cn(
+              'absolute right-4 top-4 rounded-full border px-3 py-1 text-[10px] font-bold uppercase backdrop-blur-md',
+              emEstoque
+                ? 'border-brand-accent/30 bg-brand-accent/20 text-brand-accent'
+                : 'border-white/20 bg-black/40 text-gray-200'
+            )}
+          >
+            {emEstoque ? 'Pronta entrega' : 'Sob encomenda'}
+          </div>
+        </div>
+
+        <div className="p-6">
+          <div className="mb-2 flex items-start justify-between gap-3">
+            <h3 className="text-xl font-bold">{product.name}</h3>
+            <span className="text-lg font-bold text-brand-accent">R$ {unitPrice(product).toFixed(2)}</span>
+          </div>
+          {resumo && <p className="line-clamp-2 text-sm text-gray-300">{resumo}</p>}
+        </div>
+      </button>
+    </motion.article>
+  );
+};
 
 // --- Personalizer ---
 
@@ -299,12 +400,16 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const predefinedArts = product.predefinedPersonalizationArts || product.personalizationArts || [];
   const [selectedPredefinedArt, setSelectedPredefinedArt] = useState(predefinedArts[0] || null);
-  const colorOptions = product.variations?.colors || [];
-  const [color, setColor] = useState(colorOptions[0] || '');
+  const variants = product.variants || [];
+  const [variantId, setVariantId] = useState(variants[0]?.id || '');
+  const variantSelecionada = variants.find((option) => option.id === variantId) || null;
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragOver, setIsDragOver] = useState(false);
   const previewArtUrl = imageUrl || assetUrl(selectedPredefinedArt?.url);
+
+  const variantLabel = (option: ProductVariant) =>
+    [option.color, option.size].filter(Boolean).join(' / ') || 'Padrao';
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -319,7 +424,9 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
     onAddToCart({
       ...product,
       quantity: 1,
-      selectedColor: color,
+      variantId: variantSelecionada?.id,
+      variantLabel: variantSelecionada ? variantLabel(variantSelecionada) : undefined,
+      selectedColor: variantSelecionada?.color,
       personalization: {
         text: product.isPersonalizable ? text : undefined,
         imageUrl: product.isPersonalizable ? previewArtUrl || undefined : undefined,
@@ -341,12 +448,14 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
           <div className="product-gradient rounded-[3rem] border border-white/10 p-12 aspect-square flex items-center justify-center relative overflow-hidden group">
             {/* The "Product" Mockup Background */}
              <div className="absolute inset-0 bg-brand-accent/5 blur-[120px] rounded-full opacity-50" />
-             <img 
-               src={assetUrl(product.images[0])} 
-               alt={`Previa do produto ${product.name} para personalizacao`} 
-               className="w-full h-full object-contain pointer-events-none opacity-90 drop-shadow-[0_35px_35px_rgba(0,0,0,0.8)]"
-               referrerPolicy="no-referrer"
-             />
+             {assetUrl(product.images?.[0]) && (
+               <img
+                 src={assetUrl(product.images[0])}
+                 alt={`Previa do produto ${product.name} para personalizacao`}
+                 className="pointer-events-none h-full w-full object-contain opacity-90 drop-shadow-[0_35px_35px_rgba(0,0,0,0.8)]"
+                 referrerPolicy="no-referrer"
+               />
+             )}
 
              {/* Personalization Layer */}
              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -392,30 +501,41 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
             <h1 className="text-3xl font-black uppercase leading-tight mb-2">{product.name}</h1>
             <div className="flex justify-between items-end">
                <div className="text-[10px] uppercase font-bold text-white/65">Preço Total</div>
-               <div className="text-3xl font-black">R$ {product.price.toFixed(2)}</div>
+               <div className="text-3xl font-black">R$ {unitPrice(product, 1, variantSelecionada).toFixed(2)}</div>
             </div>
           </div>
 
           <div className="space-y-6">
-            {colorOptions.length > 0 && (
-              <div>
-                <label className="text-[10px] uppercase font-bold text-white/65 block mb-3">Selecione a Cor</label>
-                <div className="flex gap-2">
-                  {colorOptions.map(c => (
-                    <button
-                      key={c}
-                      onClick={() => setColor(c)}
-                      className={cn(
-                        'w-8 h-8 rounded-full transition-all border-2 flex items-center justify-center',
-                        color === c ? 'border-brand-accent scale-110' : 'border-transparent'
-                      )}
-                      style={{ backgroundColor: c.toLowerCase() }}
-                    >
-                      {color === c && <CheckCircle2 className={c === 'White' || c === 'Silver' ? 'text-black' : 'text-white'} size={12} />}
-                    </button>
-                  ))}
+            {variants.length > 0 && (
+              <fieldset>
+                <legend className="mb-3 block text-[10px] font-bold uppercase text-white/65">
+                  Selecione a variacao
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                  {variants.map((option) => {
+                    const semEstoque = Number(option.stockQuantity || 0) < 1;
+                    const escolhida = variantId === option.id;
+
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={semEstoque}
+                        aria-pressed={escolhida}
+                        onClick={() => setVariantId(option.id)}
+                        className={cn(
+                          'min-h-11 rounded-xl border px-4 py-2 text-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                          escolhida ? 'border-brand-accent bg-brand-accent/10 text-white' : 'border-white/15 text-gray-300',
+                          semEstoque && 'cursor-not-allowed opacity-40'
+                        )}
+                      >
+                        {variantLabel(option)}
+                        {semEstoque && <span className="ml-2 text-xs">(sem estoque)</span>}
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
+              </fieldset>
             )}
 
             {product.isPersonalizable && (
@@ -525,8 +645,8 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
             <Button className="w-full h-16 shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
               Comprar Agora <ShoppingCart size={20} />
             </Button>
-            <div className="flex items-center justify-center gap-2 text-[10px] text-white/55 uppercase tracking-widest font-bold">
-              <CreditCard size={12} /> Checkout Seguro & Criptografado
+            <div className="flex items-center justify-center gap-2 text-[10px] font-bold uppercase tracking-widest text-white/70">
+              <CreditCard size={12} aria-hidden="true" /> Pagamento no ambiente do provedor
             </div>
           </div>
         </section>
@@ -537,8 +657,8 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
 
 // --- Cart ---
 
-const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartItem[]; onRemove: (id: string) => void; onUpdateQuantity: (id: string, q: number) => void; onCheckout: () => void }) => {
-  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartItem[]; onRemove: (index: number) => void; onUpdateQuantity: (index: number, q: number) => void; onCheckout: () => void }) => {
+  const total = cartTotal(items);
 
   return (
     <div className="flex flex-col h-full">
@@ -556,17 +676,21 @@ const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartIt
           items.map((item, idx) => (
             <div key={`${item.id}-${idx}`} className="flex gap-4 glass p-4 rounded-2xl group">
               <div className="w-24 h-24 rounded-xl overflow-hidden bg-white/5">
-                <img src={assetUrl(item.images[0])} alt={item.name} className="w-full h-full object-cover" />
+                {assetUrl(item.images?.[0]) ? (
+                  <img src={assetUrl(item.images[0])} alt={item.name} className="h-full w-full object-cover" />
+                ) : (
+                  <div aria-hidden="true" className="h-full w-full" />
+                )}
               </div>
               <div className="flex-1">
                 <div className="flex justify-between items-start">
                   <h4 className="font-bold">{item.name}</h4>
-                  <button onClick={() => onRemove(item.id)} className="text-gray-300 hover:text-red-400 p-1">
+                  <button onClick={() => onRemove(idx)} className="text-gray-300 hover:text-red-400 p-1">
                     <X size={16} />
                   </button>
                 </div>
                 <div className="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">
-                  Cor: {item.selectedColor || 'N/A'}
+                  {item.variantLabel ? `Variacao: ${item.variantLabel}` : 'Variacao padrao'}
                 </div>
                 {item.personalization?.text && (
                   <div className="text-[10px] text-brand-accent mt-1 uppercase font-bold">
@@ -580,11 +704,11 @@ const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartIt
                 )}
                 <div className="flex justify-between items-center mt-3">
                    <div className="flex items-center gap-3 bg-white/5 px-2 py-1 rounded-lg">
-                      <button onClick={() => onUpdateQuantity(item.id, Math.max(1, item.quantity - 1))} className="hover:text-brand-accent">-</button>
+                      <button onClick={() => onUpdateQuantity(idx, Math.max(1, item.quantity - 1))} className="hover:text-brand-accent">-</button>
                       <span className="text-xs font-bold w-4 text-center">{item.quantity}</span>
-                      <button onClick={() => onUpdateQuantity(item.id, item.quantity + 1)} className="hover:text-brand-accent">+</button>
+                      <button onClick={() => onUpdateQuantity(idx, item.quantity + 1)} className="hover:text-brand-accent">+</button>
                    </div>
-                   <div className="font-bold">R$ {(item.price * item.quantity).toFixed(2)}</div>
+                   <div className="font-bold">R$ {itemTotal(item).toFixed(2)}</div>
                 </div>
               </div>
             </div>
@@ -611,103 +735,430 @@ type CheckoutFormData = {
   name: string;
   email: string;
   phone: string;
+  documentType: 'cpf' | 'cnpj';
+  document: string;
   address: string;
   city: string;
   zip: string;
+  acceptedTerms: boolean;
+  marketingOptIn: boolean;
 };
 
-const Checkout = ({ items, onComplete, onBack }: { items: CartItem[]; onComplete: (formData: CheckoutFormData) => void; onBack: () => void }) => {
-  const [formData, setFormData] = useState({ name: '', email: '', phone: '', address: '', city: '', zip: '' });
-  const total = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+const checkoutFieldClass =
+  'w-full rounded-xl border border-white/15 bg-white/5 px-4 py-3 transition-colors focus:border-brand-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent';
+
+const CheckoutField = ({
+  id,
+  label,
+  hint,
+  children,
+}: {
+  id: string;
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
+}) => (
+  <div>
+    <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-gray-200">
+      {label}
+    </label>
+    {children}
+    {hint && (
+      <p id={`${id}-hint`} className="mt-1 text-xs text-gray-400">
+        {hint}
+      </p>
+    )}
+  </div>
+);
+
+const Checkout = ({
+  items,
+  onComplete,
+  onBack,
+  company,
+  onOpenLegal,
+  submitting,
+  error,
+}: {
+  items: CartItem[];
+  onComplete: (formData: CheckoutFormData) => void;
+  onBack: () => void;
+  company: CompanyLegal;
+  onOpenLegal: (page: LegalPageKey) => void;
+  submitting: boolean;
+  error: string;
+}) => {
+  const [formData, setFormData] = useState<CheckoutFormData>({
+    name: '',
+    email: '',
+    phone: '',
+    documentType: 'cpf',
+    document: '',
+    address: '',
+    city: '',
+    zip: '',
+    acceptedTerms: false,
+    marketingOptIn: false,
+  });
+  const total = cartTotal(items);
+  const isCnpj = formData.documentType === 'cnpj';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     onComplete(formData);
   };
 
+  const set = <K extends keyof CheckoutFormData>(key: K, value: CheckoutFormData[K]) =>
+    setFormData((atual) => ({ ...atual, [key]: value }));
+
   return (
-    <div className="min-h-screen pt-32 pb-20 container mx-auto px-6 max-w-4xl">
-      <SectionHeading title="Checkout" subtitle="Complete seus dados para finalizar o pedido premium." centered />
-      
-      <div className="grid md:grid-cols-2 gap-12">
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="space-y-4">
-            <h3 className="text-lg font-bold uppercase tracking-widest mb-4">Informações de Entrega</h3>
-            <input 
-              required 
-              placeholder="Nome Completo" 
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
-              value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})}
-            />
-            <input 
-              required type="email" 
-              placeholder="E-mail" 
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
-              value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})}
-            />
-            <input 
-              required placeholder="Telefone / WhatsApp" 
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
-              value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})}
-            />
-            <input 
-              required placeholder="Endereço Completo" 
-              className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
-              value={formData.address} onChange={e => setFormData({...formData, address: e.target.value})}
-            />
+    <main id="conteudo" className="container mx-auto min-h-screen max-w-4xl px-6 pb-20 pt-32">
+      <Button variant="ghost" onClick={onBack} className="mb-6 pl-0 text-white/65 hover:text-white">
+        <ChevronLeft size={18} aria-hidden="true" /> Voltar ao carrinho
+      </Button>
+
+      <SectionHeading title="Checkout" subtitle="Confirme seus dados para fecharmos o pedido." centered />
+
+      <div className="grid gap-12 md:grid-cols-2">
+        <form onSubmit={handleSubmit} className="space-y-8">
+          <fieldset className="space-y-4">
+            <legend className="mb-4 text-lg font-bold uppercase tracking-widest">Seus dados</legend>
+
+            <CheckoutField id="checkout-nome" label="Nome completo">
+              <input
+                id="checkout-nome"
+                name="name"
+                required
+                minLength={3}
+                autoComplete="name"
+                className={checkoutFieldClass}
+                value={formData.name}
+                onChange={(e) => set('name', e.target.value)}
+              />
+            </CheckoutField>
+
+            <CheckoutField
+              id="checkout-email"
+              label="E-mail"
+              hint="Para onde enviamos a cobranca, a confirmacao e a nota fiscal."
+            >
+              <input
+                id="checkout-email"
+                name="email"
+                type="email"
+                required
+                autoComplete="email"
+                aria-describedby="checkout-email-hint"
+                className={checkoutFieldClass}
+                value={formData.email}
+                onChange={(e) => set('email', e.target.value)}
+              />
+            </CheckoutField>
+
+            <CheckoutField
+              id="checkout-telefone"
+              label="Telefone / WhatsApp"
+              hint="Usamos para falar sobre a personalizacao e a entrega."
+            >
+              <input
+                id="checkout-telefone"
+                name="phone"
+                type="tel"
+                required
+                autoComplete="tel"
+                inputMode="tel"
+                aria-describedby="checkout-telefone-hint"
+                className={checkoutFieldClass}
+                value={formData.phone}
+                onChange={(e) => set('phone', e.target.value)}
+              />
+            </CheckoutField>
+
+            <div className="grid gap-4 sm:grid-cols-[auto_1fr]">
+              <CheckoutField id="checkout-tipo-documento" label="Tipo">
+                <select
+                  id="checkout-tipo-documento"
+                  name="documentType"
+                  className={checkoutFieldClass}
+                  value={formData.documentType}
+                  onChange={(e) => set('documentType', e.target.value === 'cnpj' ? 'cnpj' : 'cpf')}
+                >
+                  <option value="cpf">CPF</option>
+                  <option value="cnpj">CNPJ</option>
+                </select>
+              </CheckoutField>
+
+              <CheckoutField
+                id="checkout-documento"
+                label={isCnpj ? 'CNPJ' : 'CPF'}
+                hint="Obrigatorio por lei para emitirmos a nota fiscal do pedido."
+              >
+                <input
+                  id="checkout-documento"
+                  name="document"
+                  required
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={isCnpj ? 18 : 14}
+                  placeholder={isCnpj ? '00.000.000/0000-00' : '000.000.000-00'}
+                  aria-describedby="checkout-documento-hint"
+                  className={checkoutFieldClass}
+                  value={formData.document}
+                  onChange={(e) => set('document', e.target.value)}
+                />
+              </CheckoutField>
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-4">
+            <legend className="mb-4 text-lg font-bold uppercase tracking-widest">Endereco de entrega</legend>
+
+            <CheckoutField id="checkout-endereco" label="Endereco (rua, numero, bairro)">
+              <input
+                id="checkout-endereco"
+                name="address"
+                required
+                autoComplete="street-address"
+                className={checkoutFieldClass}
+                value={formData.address}
+                onChange={(e) => set('address', e.target.value)}
+              />
+            </CheckoutField>
+
             <div className="grid grid-cols-2 gap-4">
-              <input 
-                required placeholder="Cidade" 
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
-                value={formData.city} onChange={e => setFormData({...formData, city: e.target.value})}
-              />
-              <input 
-                required placeholder="CEP" 
-                className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 focus:border-brand-accent transition-colors"
-                value={formData.zip} onChange={e => setFormData({...formData, zip: e.target.value})}
-              />
+              <CheckoutField id="checkout-cidade" label="Cidade">
+                <input
+                  id="checkout-cidade"
+                  name="city"
+                  required
+                  autoComplete="address-level2"
+                  className={checkoutFieldClass}
+                  value={formData.city}
+                  onChange={(e) => set('city', e.target.value)}
+                />
+              </CheckoutField>
+
+              <CheckoutField id="checkout-cep" label="CEP">
+                <input
+                  id="checkout-cep"
+                  name="zip"
+                  required
+                  inputMode="numeric"
+                  autoComplete="postal-code"
+                  maxLength={9}
+                  placeholder="00000-000"
+                  className={checkoutFieldClass}
+                  value={formData.zip}
+                  onChange={(e) => set('zip', e.target.value)}
+                />
+              </CheckoutField>
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-4">
+            <legend className="mb-4 text-lg font-bold uppercase tracking-widest">Pagamento</legend>
+            <div className="glass rounded-2xl border-brand-accent/30 bg-brand-accent/5 p-6">
+              <div className="mb-2 flex items-center gap-3 text-brand-accent">
+                <CreditCard size={20} aria-hidden="true" />
+                <span className="font-bold">Cartao ou PIX</span>
+              </div>
+              <p className="text-sm text-gray-300">
+                Depois de confirmar, enviamos por e-mail o link de pagamento em ambiente seguro. Nenhum dado de cartao
+                passa por esta loja.
+              </p>
+            </div>
+          </fieldset>
+
+          {/* Transparencia no tratamento dos dados: LGPD art. 9 */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+            <h3 className="mb-2 text-sm font-bold uppercase tracking-widest text-gray-200">Uso dos seus dados</h3>
+            <p className="text-sm leading-relaxed text-gray-300">
+              Pedimos apenas o necessario para executar a compra: identificar voce, emitir a nota fiscal, cobrar e
+              entregar o pedido. Nao vendemos seus dados. Voce pode pedir acesso, correcao ou exclusao a qualquer
+              momento
+              {company.email ? (
+                <>
+                  {' '}
+                  em{' '}
+                  <a
+                    href={`mailto:${company.email}`}
+                    className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    {company.email}
+                  </a>
+                </>
+              ) : null}
+              .
+            </p>
+
+            <div className="mt-4 space-y-3">
+              {/* Os links ficam fora do <label>: dentro dele, o clique no link
+                  marcaria o checkbox e o leitor de tela perdia o nome do campo */}
+              <div className="flex items-start gap-3 text-sm text-gray-200">
+                <input
+                  id="checkout-aceite"
+                  type="checkbox"
+                  required
+                  aria-label="Li e aceito os Termos de Servico, a Politica de Privacidade e a Politica de Troca e Reembolso"
+                  checked={formData.acceptedTerms}
+                  onChange={(e) => set('acceptedTerms', e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 accent-brand-accent"
+                />
+                <p id="checkout-aceite-texto">
+                  <label htmlFor="checkout-aceite" className="cursor-pointer">
+                    Li e aceito
+                  </label>{' '}
+                  os{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegal('termos')}
+                    className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    Termos de Servico
+                  </button>
+                  , a{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegal('privacidade')}
+                    className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    Politica de Privacidade
+                  </button>{' '}
+                  e a{' '}
+                  <button
+                    type="button"
+                    onClick={() => onOpenLegal('trocas')}
+                    className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    Politica de Troca e Reembolso
+                  </button>
+                  . <span className="text-gray-400">(obrigatorio)</span>
+                </p>
+              </div>
+
+              {/* Marketing e finalidade distinta da compra: consentimento separado e opcional */}
+              <div className="flex items-start gap-3 text-sm text-gray-200">
+                <input
+                  id="checkout-marketing"
+                  type="checkbox"
+                  checked={formData.marketingOptIn}
+                  onChange={(e) => set('marketingOptIn', e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 accent-brand-accent"
+                />
+                <label htmlFor="checkout-marketing" className="cursor-pointer">
+                  Quero receber novidades e promocoes por e-mail ou WhatsApp.{' '}
+                  <span className="text-gray-400">(opcional, pode cancelar quando quiser)</span>
+                </label>
+              </div>
             </div>
           </div>
 
-          <div className="pt-8">
-            <h3 className="text-lg font-bold uppercase tracking-widest mb-4">Pagamento</h3>
-             <div className="glass p-6 rounded-2xl border-brand-accent/30 bg-brand-accent/5">
-                <div className="flex items-center gap-3 text-brand-accent mb-2">
-                  <CreditCard size={20} />
-                  <span className="font-bold">Cartao ou PIX</span>
-                </div>
-                <p className="text-sm text-gray-400">Você será redirecionado para o ambiente seguro após clicar em finalizar.</p>
-             </div>
-          </div>
+          {error && (
+            <p
+              role="alert"
+              className="rounded-xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+            >
+              {error}
+            </p>
+          )}
 
-          <Button type="submit" className="w-full h-14">Confirmar Pedido</Button>
+          <Button type="submit" className="h-14 w-full" disabled={submitting}>
+            {submitting ? 'Enviando pedido...' : 'Confirmar pedido'}
+          </Button>
         </form>
 
         <div className="space-y-6">
-          <div className="glass p-8 rounded-[2rem] sticky top-32">
-             <h3 className="text-lg font-bold uppercase tracking-widest mb-6">Resumo do Pedido</h3>
-             <div className="space-y-4 mb-6 max-h-[300px] overflow-y-auto">
-                {items.map((item, idx) => (
-                  <div key={idx} className="flex justify-between text-sm">
-                    <span className="text-gray-400">{item.quantity}x {item.name}</span>
-                    <span className="font-bold">R$ {(item.price * item.quantity).toFixed(2)}</span>
-                  </div>
-                ))}
-             </div>
-             <div className="pt-6 border-t border-white/10 space-y-2">
-                <div className="flex justify-between text-gray-400 text-sm">
-                  <span>Frete</span>
-                  <span className="text-brand-accent font-bold">GRÁTIS</span>
-                </div>
-                <div className="flex justify-between text-2xl font-bold pt-2">
-                   <span>Total</span>
-                   <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
-                </div>
-             </div>
+          <div className="glass sticky top-32 rounded-[2rem] p-8">
+            <h2 className="mb-6 text-lg font-bold uppercase tracking-widest">Resumo do pedido</h2>
+            <ul className="mb-6 max-h-[300px] space-y-4 overflow-y-auto">
+              {items.map((item, idx) => (
+                <li key={idx} className="flex justify-between text-sm">
+                  <span className="text-gray-300">
+                    {item.quantity}x {item.name}
+                  </span>
+                  <span className="font-bold">R$ {itemTotal(item).toFixed(2)}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="space-y-2 border-t border-white/10 pt-6">
+              <div className="flex justify-between text-sm text-gray-300">
+                <span>Frete</span>
+                <span className="font-bold text-brand-accent">A combinar</span>
+              </div>
+              <div className="flex justify-between pt-2 text-2xl font-bold">
+                <span>Total</span>
+                <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
+              </div>
+              <p className="pt-2 text-xs text-gray-400">
+                O valor do frete e confirmado junto com o link de pagamento, antes de qualquer cobranca.
+              </p>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </main>
+  );
+};
+
+// --- Pedido confirmado ---
+
+const PedidoConfirmado = ({
+  pedido,
+  company,
+  onVoltar,
+}: {
+  pedido: { reference: string; total: number };
+  company: CompanyLegal;
+  onVoltar: () => void;
+}) => {
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  return (
+    <main id="conteudo" className="container mx-auto min-h-screen max-w-2xl px-6 pb-20 pt-32">
+      <div className="glass rounded-[2rem] p-8 text-center md:p-12">
+        <CheckCircle2 size={56} className="mx-auto mb-6 text-brand-accent" aria-hidden="true" />
+
+        <h1 className="text-3xl font-bold md:text-4xl">Pedido registrado</h1>
+        <p className="mt-4 leading-relaxed text-gray-300">
+          Recebemos seu pedido. Em instantes enviamos ao seu e-mail o link de pagamento em ambiente seguro. A nota
+          fiscal chega por e-mail depois da confirmacao do pagamento.
+        </p>
+
+        <dl className="mt-8 space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-left">
+          <div className="flex items-center justify-between gap-4">
+            <dt className="text-sm text-gray-400">Codigo do pedido</dt>
+            <dd className="font-mono text-lg font-bold text-brand-accent">{pedido.reference}</dd>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <dt className="text-sm text-gray-400">Total dos produtos</dt>
+            <dd className="font-bold">R$ {pedido.total.toFixed(2)}</dd>
+          </div>
+        </dl>
+
+        <p className="mt-6 text-sm text-gray-400">
+          Guarde o codigo acima: ele identifica seu pedido no atendimento.
+        </p>
+
+        {company.email && (
+          <p className="mt-2 text-sm text-gray-400">
+            Duvidas?{' '}
+            <a
+              href={`mailto:${company.email}`}
+              className="rounded underline decoration-brand-accent underline-offset-2 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+            >
+              {company.email}
+            </a>
+          </p>
+        )}
+
+        <Button className="mt-8 h-12 w-full sm:w-auto" onClick={onVoltar}>
+          Voltar para a loja
+        </Button>
+      </div>
+    </main>
   );
 };
 
@@ -1003,12 +1454,30 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState('home');
   const [cartOpen, setCartOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const salvo = localStorage.getItem('lux_cart');
+      const itens = salvo ? JSON.parse(salvo) : [];
+      return Array.isArray(itens) ? itens : [];
+    } catch {
+      return [];
+    }
+  });
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [company, setCompany] = useState<CompanyLegal>({});
+  const [categories, setCategories] = useState<StoreCategory[]>([]);
+  const [activeCategory, setActiveCategory] = useState('');
   const [legalPage, setLegalPage] = useState<LegalPageKey | null>(null);
   const [consent, setConsent] = useState<ConsentChoice | null>(() => readConsent());
   const [askConsent, setAskConsent] = useState(() => readConsent() === null);
+  const [enviandoPedido, setEnviandoPedido] = useState(false);
+  const [erroPedido, setErroPedido] = useState('');
+  const [pedidoConfirmado, setPedidoConfirmado] = useState<{ reference: string; total: number } | null>(null);
+
+  const categoriaAtual = categories.find((item) => item.slug === activeCategory) || null;
+  const produtosVisiveis = activeCategory
+    ? products.filter((p) => p.categorySlug === activeCategory)
+    : products;
 
   const abrirLegal = (page: LegalPageKey) => {
     setLegalPage(page);
@@ -1030,14 +1499,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetch('/api/catalog/products').then(res => res.json()).then(setProducts);
-    
-    const savedCart = localStorage.getItem('lux_cart');
-    if (savedCart) setCart(JSON.parse(savedCart));
+    fetch('/api/catalog/products')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((lista) => setProducts(Array.isArray(lista) ? lista : []))
+      .catch(() => setProducts([]));
+
+    fetch('/api/catalog/categories')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((lista) => setCategories(Array.isArray(lista) ? lista : []))
+      .catch(() => setCategories([]));
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('lux_cart', JSON.stringify(cart));
+    try {
+      localStorage.setItem('lux_cart', JSON.stringify(cart));
+    } catch {
+      // navegador sem armazenamento: o carrinho vale so para esta visita
+    }
   }, [cart]);
 
   const addToCart = (item: CartItem) => {
@@ -1047,44 +1525,70 @@ export default function App() {
     setSelectedProduct(null);
   };
 
-  const removeFromCart = (id: string) => {
-    setCart(cart.filter(item => item.id !== id));
+  const removeFromCart = (index: number) => {
+    setCart((atual) => atual.filter((_, i) => i !== index));
   };
 
-  const updateQuantity = (id: string, q: number) => {
-    setCart(cart.map(item => item.id === id ? { ...item, quantity: q } : item));
+  const updateQuantity = (index: number, q: number) => {
+    setCart((atual) => atual.map((item, i) => (i === index ? { ...item, quantity: q } : item)));
   };
 
   const handleCheckoutComplete = async (checkoutData: CheckoutFormData) => {
-    const total = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    setErroPedido('');
+    setEnviandoPedido(true);
+
+    // O preco quem decide e o servidor, a partir do catalogo publicado:
+    // daqui vao so o produto, a variacao, a quantidade e a personalizacao
     const order = {
       customerName: checkoutData.name,
-      address: `${checkoutData.address}, ${checkoutData.city} - ${checkoutData.zip}`,
+      customerEmail: checkoutData.email,
       phone: checkoutData.phone,
-      items: cart,
-      total,
-      status: 'pending'
+      documentType: checkoutData.documentType,
+      document: checkoutData.document,
+      address: `${checkoutData.address}, ${checkoutData.city} - CEP ${checkoutData.zip}`,
+      items: cart.map((item) => ({
+        productId: item.id,
+        quantity: item.quantity,
+        variantId: item.variantId,
+        personalization: [
+          item.personalization?.text,
+          item.personalization?.predefinedArtName && `Arte: ${item.personalization.predefinedArtName}`,
+        ]
+          .filter(Boolean)
+          .join(' | '),
+      })),
+      acceptedTerms: checkoutData.acceptedTerms,
+      marketingOptIn: checkoutData.marketingOptIn,
     };
 
     try {
-      await fetch('/api/orders', {
+      const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(order)
+        body: JSON.stringify(order),
       });
-      
+
+      const dados = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setErroPedido(dados.message || 'Nao foi possivel registrar o pedido. Tente novamente.');
+        return;
+      }
+
       confetti({
         particleCount: 150,
         spread: 70,
         origin: { y: 0.6 },
-        colors: ['#FFC200', '#ffffff', '#002244']
+        colors: ['#FFC200', '#ffffff', '#002244'],
       });
 
       setCart([]);
-      setCurrentPage('home');
-      alert('Pedido realizado com sucesso! Em breve entraremos em contato.');
-    } catch (err) {
-      console.error(err);
+      setPedidoConfirmado({ reference: dados.reference, total: Number(dados.total) || 0 });
+      setCurrentPage('pedido-confirmado');
+    } catch {
+      setErroPedido('Falha de conexao. Confira sua internet e tente novamente.');
+    } finally {
+      setEnviandoPedido(false);
     }
   };
 
@@ -1101,11 +1605,20 @@ export default function App() {
 
       {askConsent && <CookieBanner onDecide={decidirCookies} onOpenPolicy={abrirLegal} />}
 
-      <Navbar 
-        cartCount={cart.length} 
-        onOpenCart={() => setCartOpen(true)} 
+      <Navbar
+        cartCount={cart.length}
+        onOpenCart={() => setCartOpen(true)}
         onNavigate={setCurrentPage}
         currentPage={currentPage}
+        categories={categories}
+        activeCategory={activeCategory}
+        onSelectCategory={(slug) => {
+          setActiveCategory(slug);
+          setLegalPage(null);
+          setSelectedProduct(null);
+          setCurrentPage('home');
+          document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
+        }}
       />
 
       {legalPage && (
@@ -1121,16 +1634,29 @@ export default function App() {
           <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Hero onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })} />
             
-            <section id="shop" className="py-24 container mx-auto px-6">
-              <SectionHeading 
-                title="Destaques da Semana" 
-                subtitle="Nossas peças mais desejadas, selecionadas curadoria premium para você."
+            <section id="shop" className="container mx-auto px-6 py-24">
+              <SectionHeading
+                title={categoriaAtual ? categoriaAtual.name : 'Nossos produtos'}
+                subtitle={
+                  categoriaAtual
+                    ? `Pecas da categoria ${categoriaAtual.name}, prontas para receber a sua personalizacao.`
+                    : 'Pecas feitas sob medida para o seu nome, a sua marca ou a sua historia.'
+                }
               />
-              <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-8">
-                {products.map(p => (
-                  <ProductCard key={p.id} product={p} onSelect={setSelectedProduct} />
-                ))}
-              </div>
+
+              {produtosVisiveis.length === 0 ? (
+                <p className="text-center text-gray-300">
+                  {products.length === 0
+                    ? 'Nosso catalogo esta sendo atualizado. Volte em instantes.'
+                    : 'Nenhum produto nesta categoria por enquanto.'}
+                </p>
+              ) : (
+                <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-4">
+                  {produtosVisiveis.map((p) => (
+                    <ProductCard key={p.id} product={p} onSelect={setSelectedProduct} />
+                  ))}
+                </div>
+              )}
             </section>
             
             <Footer
@@ -1151,9 +1677,30 @@ export default function App() {
           </motion.div>
         )}
 
+        {currentPage === 'pedido-confirmado' && pedidoConfirmado && (
+          <motion.div key="pedido-confirmado" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <PedidoConfirmado
+              pedido={pedidoConfirmado}
+              company={company}
+              onVoltar={() => {
+                setPedidoConfirmado(null);
+                setCurrentPage('home');
+              }}
+            />
+          </motion.div>
+        )}
+
         {currentPage === 'checkout' && (
           <motion.div key="checkout" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Checkout items={cart} onBack={() => setCurrentPage('home')} onComplete={handleCheckoutComplete} />
+            <Checkout
+              items={cart}
+              onBack={() => setCurrentPage('home')}
+              onComplete={handleCheckoutComplete}
+              company={company}
+              onOpenLegal={abrirLegal}
+              submitting={enviandoPedido}
+              error={erroPedido}
+            />
           </motion.div>
         )}
       </AnimatePresence>
