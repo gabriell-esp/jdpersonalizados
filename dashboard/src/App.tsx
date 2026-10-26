@@ -7528,12 +7528,50 @@ function CatalogoVendedor({
   );
 }
 
+/**
+ * Mostrar ou esconder os valores da comissao.
+ *
+ * O vendedor atende na rua, com o cliente do lado: um toque esconde o quanto
+ * ele ganha. A escolha fica no aparelho, entao continua valendo na proxima
+ * vez que ele abrir - esconder e lembrar e o que protege de quem chega sem
+ * avisar.
+ */
+const CHAVE_VALORES_OCULTOS = 'jd_vendedor_ocultar_comissao';
+
+function useValoresOcultos() {
+  const [ocultos, setOcultos] = useState(() => {
+    try {
+      return window.localStorage.getItem(CHAVE_VALORES_OCULTOS) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const alternar = () => {
+    setOcultos((atual) => {
+      const proximo = !atual;
+      try {
+        window.localStorage.setItem(CHAVE_VALORES_OCULTOS, proximo ? '1' : '0');
+      } catch {
+        // navegador sem armazenamento: vale so para esta visita
+      }
+      return proximo;
+    });
+  };
+
+  /** Troca o valor por um borrao do mesmo tamanho, para o layout nao pular. */
+  const emReais = (valor: number) => (ocultos ? '••••••' : moeda(valor));
+
+  return { ocultos, alternar, emReais };
+}
+
 // --- Comissao do proprio vendedor ---
 
 function ComissaoVendedor() {
   const [dados, setDados] = useState<SellerSummary | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
+  const { ocultos, alternar, emReais } = useValoresOcultos();
 
   const carregar = async () => {
     setCarregando(true);
@@ -7569,18 +7607,39 @@ function ComissaoVendedor() {
   return (
     <div className="space-y-5">
       <section className="rounded-[2rem] border border-brand-accent/30 bg-brand-accent/10 p-6">
-        <p className="text-[10px] font-black uppercase tracking-widest text-brand-accent/80">A receber neste mes</p>
-        <p className="mt-2 text-5xl font-black text-brand-accent">{moeda(dados.mesAtual.comissao)}</p>
+        <div className="flex items-start justify-between gap-4">
+          <p className="text-[10px] font-black uppercase tracking-widest text-brand-accent/80">A receber neste mes</p>
+
+          <button
+            type="button"
+            onClick={alternar}
+            aria-pressed={ocultos}
+            aria-label={ocultos ? 'Mostrar os valores' : 'Ocultar os valores'}
+            title={ocultos ? 'Mostrar os valores' : 'Ocultar os valores'}
+            className="-mr-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-brand-accent/70 transition active:scale-95 hover:text-brand-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+          >
+            {ocultos ? <EyeOff size={20} /> : <Eye size={20} />}
+          </button>
+        </div>
+
+        <p className="mt-1 text-5xl font-black text-brand-accent">{emReais(dados.mesAtual.comissao)}</p>
+
         <p className="mt-3 text-sm font-bold text-white/50">
-          {dados.mesAtual.pedidos} venda(s) · {moeda(dados.mesAtual.vendido)} vendidos ·{' '}
+          {dados.mesAtual.pedidos} venda(s) · {emReais(dados.mesAtual.vendido)} vendidos ·{' '}
           {dados.vendedor.commissionPercent}% de comissao
         </p>
+
+        {ocultos && (
+          <p className="mt-3 text-[10px] font-bold uppercase tracking-widest text-white/35">
+            Valores ocultos · toque no olho para ver
+          </p>
+        )}
       </section>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
           <p className={rotuloVendedor}>Ticket medio</p>
-          <p className="text-2xl font-black">{moeda(dados.mesAtual.ticketMedio)}</p>
+          <p className="text-2xl font-black">{emReais(dados.mesAtual.ticketMedio)}</p>
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
           <p className={rotuloVendedor}>Vendas no periodo</p>
@@ -7617,8 +7676,8 @@ function ComissaoVendedor() {
                   </div>
 
                   <div className="shrink-0 text-right">
-                    <p className="text-sm font-black">{moeda(venda.total)}</p>
-                    <p className="mt-1 text-xs font-black text-brand-accent">+{moeda(venda.commissionValue)}</p>
+                    <p className="text-sm font-black">{emReais(venda.total)}</p>
+                    <p className="mt-1 text-xs font-black text-brand-accent">{ocultos ? '••••' : `+${moeda(venda.commissionValue)}`}</p>
                   </div>
                 </div>
               </li>
@@ -7870,6 +7929,10 @@ function PdvVendedor({
   const [erro, setErro] = useState('');
   const [concluida, setConcluida] = useState<Order | null>(null);
 
+  // Segue a escolha feita na aba de comissao: quem esconde la nao quer o
+  // valor aparecendo aqui, de frente para o cliente
+  const { ocultos: comissaoOculta } = useValoresOcultos();
+
   const adicionar = (produto: Product, variante?: ProductVariant | null) => {
     setErro('');
 
@@ -8076,7 +8139,7 @@ function PdvVendedor({
           <p className="mt-6 text-4xl font-black">{moeda(Number(concluida.total))}</p>
 
           <p className="mt-3 text-base font-black text-brand-accent">
-            Sua comissao: {moeda(Number(concluida.commissionValue || 0))}
+            Sua comissao: {comissaoOculta ? '••••••' : moeda(Number(concluida.commissionValue || 0))}
           </p>
         </div>
 
@@ -8574,7 +8637,9 @@ function PdvVendedor({
                 </p>
                 <p className="text-2xl font-black leading-tight">{moeda(total)}</p>
                 {comissaoPercent > 0 && (
-                  <p className="text-xs font-black text-brand-accent">Comissao {moeda(comissao)}</p>
+                  <p className="text-xs font-black text-brand-accent">
+                    Comissao {comissaoOculta ? '••••' : moeda(comissao)}
+                  </p>
                 )}
               </div>
 
