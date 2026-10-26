@@ -46,6 +46,75 @@
   select option:disabled {
     color: rgba(243, 244, 246, 0.4);
   }
+
+  /* Lista do select desenhada pela pagina.
+     As regras acima pintam a lista que o sistema desenha, e nela nao da para
+     arredondar canto nem trocar a cor de selecao. Onde o navegador aceita
+     `appearance: base-select` a lista passa a ser desenhada pela propria
+     pagina, e ai ela recebe o mesmo acabamento dos outros campos. Quem nao
+     aceitar continua com a lista do sistema, ja pintada acima. */
+  @supports (appearance: base-select) {
+    select,
+    ::picker(select) {
+      appearance: base-select;
+    }
+
+    select {
+      justify-content: space-between;
+      gap: 0.75rem;
+      text-align: left;
+    }
+
+    select::picker-icon {
+      color: rgba(255, 255, 255, 0.45);
+      transition: transform 0.2s ease;
+    }
+
+    select:open::picker-icon {
+      transform: rotate(180deg);
+    }
+
+    ::picker(select) {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 1rem;
+      background: var(--color-brand-bg);
+      padding: 0.375rem;
+      margin-top: 0.375rem;
+      max-height: 18rem;
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.6);
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 194, 0, 0.35) transparent;
+    }
+
+    select option {
+      border-radius: 0.75rem;
+      padding: 0.7rem 0.85rem;
+      background: transparent;
+      color: #f3f4f6;
+    }
+
+    select option:hover,
+    select option:focus {
+      background: rgba(255, 194, 0, 0.12);
+      color: var(--color-brand-accent);
+      outline: none;
+    }
+
+    select option:checked {
+      background: rgba(255, 194, 0, 0.18);
+      color: var(--color-brand-accent);
+    }
+
+    select option:disabled {
+      background: transparent;
+      color: rgba(243, 244, 246, 0.4);
+    }
+
+    /* O certinho da opcao escolhida sai: o fundo amarelo ja mostra qual e */
+    select option::checkmark {
+      display: none;
+    }
+  }
   
   h1, h2, h3, h4 {
     font-family: var(--font-display);
