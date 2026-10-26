@@ -60,6 +60,10 @@
     }
 
     select {
+      /* `base-select` transforma o campo num flex container, e por padrao o
+         conteudo estica no eixo vertical - o valor escolhido subia para o
+         topo em vez de ficar no meio da altura do campo. */
+      align-items: center;
       justify-content: space-between;
       gap: 0.75rem;
       text-align: left;
