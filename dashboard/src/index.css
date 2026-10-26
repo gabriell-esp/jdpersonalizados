@@ -10,9 +10,41 @@
 }
 
 @layer base {
+  /* Sem isto o navegador desenha a lista do <select>, os seletores de data e
+     as barras de rolagem no tema claro do sistema, mesmo com o painel
+     escuro - a lista abria branca com o texto branco por cima. */
+  :root {
+    color-scheme: dark;
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+
   body {
     @apply bg-[#050505] text-white antialiased;
     font-family: var(--font-sans);
+  }
+
+  /* As opcoes do <select> sao desenhadas pelo sistema, nao pela pagina.
+     O fundo e o texto podem ser pintados, e e o que deixa a lista com a cara
+     do painel em vez do cinza cru do navegador. */
+  select option,
+  select optgroup {
+    background-color: #07111d;
+    color: #ffffff;
+    font-family: var(--font-sans);
+    font-weight: 700;
+  }
+
+  select option:checked,
+  select option:hover {
+    background-color: var(--color-brand-surface);
+    color: var(--color-brand-accent);
+  }
+
+  select option:disabled {
+    color: rgba(255, 255, 255, 0.35);
   }
   
   h1, h2, h3, h4 {
@@ -71,23 +103,43 @@
   box-shadow: 0 1px 3px rgba(0, 21, 41, 0.06);
 }
 
-/* Textos */
+/* Textos.
+   Sobre fundo claro o texto precisa ser mais forte do que sobre o escuro:
+   abaixo de 62% de opacidade o cinza ficava com menos de 4,5:1 de contraste e
+   os rotulos pequenos sumiam. A escala continua existindo, so que comprimida. */
 [data-theme='light'] .text-white { color: #0b1a2b; }
-[data-theme='light'] .text-white\/70 { color: rgba(11, 26, 43, 0.78); }
-[data-theme='light'] .text-white\/60 { color: rgba(11, 26, 43, 0.72); }
-[data-theme='light'] .text-white\/50 { color: rgba(11, 26, 43, 0.64); }
-[data-theme='light'] .text-white\/45 { color: rgba(11, 26, 43, 0.6); }
-[data-theme='light'] .text-white\/40 { color: rgba(11, 26, 43, 0.58); }
-[data-theme='light'] .text-white\/35 { color: rgba(11, 26, 43, 0.55); }
-[data-theme='light'] .text-white\/30 { color: rgba(11, 26, 43, 0.5); }
-[data-theme='light'] .text-white\/25 { color: rgba(11, 26, 43, 0.45); }
-[data-theme='light'] .text-white\/20 { color: rgba(11, 26, 43, 0.4); }
+[data-theme='light'] .text-white\/70 { color: rgba(11, 26, 43, 0.86); }
+[data-theme='light'] .text-white\/60 { color: rgba(11, 26, 43, 0.82); }
+[data-theme='light'] .text-white\/50 { color: rgba(11, 26, 43, 0.76); }
+[data-theme='light'] .text-white\/45 { color: rgba(11, 26, 43, 0.72); }
+[data-theme='light'] .text-white\/40 { color: rgba(11, 26, 43, 0.7); }
+[data-theme='light'] .text-white\/35 { color: rgba(11, 26, 43, 0.68); }
+[data-theme='light'] .text-white\/30 { color: rgba(11, 26, 43, 0.66); }
+[data-theme='light'] .text-white\/25 { color: rgba(11, 26, 43, 0.64); }
+[data-theme='light'] .text-white\/20 { color: rgba(11, 26, 43, 0.62); }
 
 /* Superficies */
 [data-theme='light'] .bg-white\/5 { background-color: rgba(0, 21, 41, 0.04); }
 [data-theme='light'] .bg-white\/\[0\.03\] { background-color: rgba(0, 21, 41, 0.035); }
 [data-theme='light'] .bg-white\/\[0\.02\] { background-color: rgba(0, 21, 41, 0.025); }
 [data-theme='light'] .bg-\[\#07111d\] { background-color: #ffffff; }
+
+/* A lista do select acompanha o tema claro */
+[data-theme='light'] select option,
+[data-theme='light'] select optgroup {
+  background-color: #ffffff;
+  color: #0b1a2b;
+}
+
+[data-theme='light'] select option:checked,
+[data-theme='light'] select option:hover {
+  background-color: #fff6d6;
+  color: #0b1a2b;
+}
+
+[data-theme='light'] select option:disabled {
+  color: rgba(11, 26, 43, 0.4);
+}
 [data-theme='light'] .bg-brand-bg { background-color: #ffffff; }
 [data-theme='light'] .bg-black\/20,
 [data-theme='light'] .bg-black\/30 { background-color: rgba(0, 21, 41, 0.06); }

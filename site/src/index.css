@@ -14,9 +14,37 @@
 }
 
 @layer base {
+  /* A loja e escura: sem isto o navegador abre a lista do <select>, os
+     seletores de data e as barras de rolagem no tema claro do sistema -
+     texto branco sobre fundo branco. */
+  :root {
+    color-scheme: dark;
+  }
+
   body {
     @apply bg-brand-bg text-gray-100 antialiased;
     font-family: var(--font-sans);
+  }
+
+  /* As opcoes do <select> sao desenhadas pelo sistema, nao pela pagina.
+     Da para pintar o fundo e o texto, e e o que deixa a lista com a cara da
+     loja em vez do cinza cru do navegador. */
+  select option,
+  select optgroup {
+    background-color: var(--color-brand-bg);
+    color: #f3f4f6;
+    font-family: var(--font-sans);
+    font-weight: 600;
+  }
+
+  select option:checked,
+  select option:hover {
+    background-color: var(--color-brand-surface);
+    color: #ffffff;
+  }
+
+  select option:disabled {
+    color: rgba(243, 244, 246, 0.4);
   }
   
   h1, h2, h3, h4 {
