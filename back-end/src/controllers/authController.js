@@ -148,8 +148,15 @@ async function getInvite(req, res) {
       return res.status(404).json({ message: "Convite invalido, expirado ou ja utilizado." });
     }
 
+    // O nome do cargo aparece na tela de aceite, para a pessoa saber com o que
+    // esta entrando
+    const cargo = invite.roleId
+      ? await prisma.role.findUnique({ where: { id: invite.roleId }, select: { name: true } })
+      : null;
+
     return res.json({
       role: invite.role,
+      roleName: cargo?.name || null,
       expiresAt: invite.expiresAt,
     });
   } catch (error) {
@@ -203,6 +210,7 @@ async function acceptInvite(req, res) {
           username,
           password: hashedPassword,
           role: invite.role,
+          roleId: invite.roleId || null,
           isActive: true,
           acceptedAt: new Date(),
         },

@@ -54,12 +54,69 @@ async function countActiveAdmins(exceptUserId = null) {
   });
 }
 
-router.post("/invites", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
+/**
+ * Proprio cadastro.
+ *
+ * Qualquer pessoa logada mexe no seu nome e e-mail - e so no dela: o id sai
+ * do token, nao da URL. Cargo e comissao ficam de fora de proposito, senao o
+ * vendedor se daria um aumento.
+ */
+router.patch("/me", authMiddleware, async (req, res) => {
   try {
-    const role = String(req.body.role || "");
+    if (req.user.supportMaster) {
+      return res.status(400).json({ message: "O login de suporte e configurado no .env do servidor." });
+    }
+
+    const dados = {};
+
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name).trim();
+      if (name.length < 3) return res.status(400).json({ message: "Informe seu nome completo." });
+      dados.name = name.slice(0, 120);
+    }
+
+    if (req.body?.email !== undefined) {
+      const email = String(req.body.email).trim().toLowerCase();
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ message: "Informe um e-mail valido." });
+      }
+
+      const emUso = await prisma.user.findFirst({ where: { email, NOT: { id: req.user.id } } });
+      if (emUso) return res.status(409).json({ message: "Este e-mail ja esta em uso." });
+
+      dados.email = email;
+    }
+
+    if (Object.keys(dados).length === 0) {
+      return res.status(400).json({ message: "Nada para atualizar." });
+    }
+
+    const user = await prisma.user.update({ where: { id: req.user.id }, data: dados, select: selectUser() });
+
+    return res.json({ message: "Cadastro atualizado.", user: mapUser(user) });
+  } catch (error) {
+    console.error("Falha ao atualizar o proprio cadastro:", error.message);
+    return res.status(500).json({ message: "Erro interno ao atualizar o cadastro." });
+  }
+});
+
+router.post("/invites", authMiddleware, permissionMiddleware("users.manage"), async (req, res) => {
+  try {
+    // O convite ja carrega o cargo: quem aceita entra com as permissoes e a
+    // comissao certas, sem passar por um ajuste depois
+    const roleId = req.body.roleId ? String(req.body.roleId) : null;
+    let cargo = null;
+
+    if (roleId) {
+      cargo = await prisma.role.findUnique({ where: { id: roleId } });
+      if (!cargo) return res.status(400).json({ message: "Cargo nao encontrado." });
+    }
+
+    const role = cargo ? (cargo.baseRole === "admin" ? "admin" : "seller") : String(req.body.role || "");
 
     if (!INTERNAL_ROLES.includes(role)) {
-      return res.status(400).json({ message: "Cargo invalido para convite." });
+      return res.status(400).json({ message: "Escolha o cargo do convite." });
     }
 
     const token = crypto.randomBytes(32).toString("hex");
@@ -68,6 +125,7 @@ router.post("/invites", authMiddleware, roleMiddleware(["admin"]), async (req, r
       data: {
         token,
         role,
+        roleId: cargo?.id || null,
         createdById: req.user.id,
         expiresAt,
       },
@@ -79,6 +137,8 @@ router.post("/invites", authMiddleware, roleMiddleware(["admin"]), async (req, r
       invite: {
         id: invite.id,
         role: invite.role,
+        roleId: invite.roleId,
+        roleName: cargo?.name || null,
         expiresAt: invite.expiresAt,
         createdAt: invite.createdAt,
       },

@@ -8,6 +8,14 @@
     <link rel="apple-touch-icon" href="/favicon.png" />
     <meta name="description" content="Painel administrativo da JD Personalizacoes." />
     <meta name="theme-color" content="#001529" />
+
+    <!-- Instalacao na tela inicial do celular, usada pelo modulo do vendedor.
+         O service worker e registrado so quando esse modulo abre. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="JD Vendedor" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icone-vendedor-192.png" />
   </head>
   <body>
     <div id="root"></div>

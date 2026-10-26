@@ -25,6 +25,7 @@ import {
   Package,
   PackageSearch,
   Percent,
+  AlertTriangle,
   ChevronLeft,
   Pencil,
   Plus,
@@ -363,6 +364,8 @@ type NcmSuggestion = {
 
 type UserFormState = {
   role: AdminUser['role'];
+  /** Cargo que a pessoa recebe ao aceitar o convite. */
+  roleId: string;
 };
 
 type InviteAcceptFormState = {
@@ -463,6 +466,8 @@ type InviteResponse = {
 type InviteDetailsResponse = {
   message?: string;
   role?: AdminUser['role'];
+  /** Nome do cargo escolhido por quem convidou. */
+  roleName?: string | null;
   expiresAt?: string;
 };
 
@@ -500,6 +505,7 @@ const clearStoredAuthToken = () => {
 };
 
 async function createInvite(payload: UserFormState) {
+  // Com cargos cadastrados vai o cargo; sem eles, o nivel antigo
   const token = getAuthToken();
   const response = await fetch('/users/invites', {
     method: 'POST',
@@ -607,6 +613,7 @@ const units = ['UN', 'KG', 'G', 'LT', 'ML', 'CX', 'PC'];
 
 const initialUserForm: UserFormState = {
   role: 'seller',
+  roleId: '',
 };
 
 const initialInviteAcceptForm: InviteAcceptFormState = {
@@ -5991,6 +5998,9 @@ function UserManagement({
   const [cargos, setCargos] = useState<Role[]>([]);
   const [editingCargoId, setEditingCargoId] = useState('');
   const [editingCommission, setEditingCommission] = useState('');
+  // O erro da edicao fica dentro do modal: na lateral da pagina ele passava
+  // despercebido, e a pessoa nao entendia por que o cargo nao mudou
+  const [erroEdicao, setErroEdicao] = useState('');
   const [userPendingDelete, setUserPendingDelete] = useState<AdminUser | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -6016,7 +6026,10 @@ function UserManagement({
     setForm((current) => ({ ...current, [field]: value }));
   };
 
+  const cargoEscolhido = cargos.find((cargo) => cargo.id === form.roleId) || null;
+
   const openUserEditor = (user: AdminUser) => {
+    setErroEdicao('');
     setEditingUser(user);
     setEditingRole(user.role);
     setEditingCargoId(user.cargo?.id || '');
@@ -6027,6 +6040,7 @@ function UserManagement({
 
   const closeUserEditor = () => {
     setEditingUser(null);
+    setErroEdicao('');
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -6035,6 +6049,10 @@ function UserManagement({
     setMessage('');
 
     try {
+      if (cargos.length > 0 && !form.roleId) {
+        throw new Error('Escolha o cargo que a pessoa tera ao aceitar o convite.');
+      }
+
       const data = await createInvite(form);
 
       setForm(initialUserForm);
@@ -6051,6 +6069,7 @@ function UserManagement({
     if (!editingUser) return;
     setIsEditing(true);
     setMessage('');
+    setErroEdicao('');
 
     try {
       // Com cargos cadastrados, o cargo manda - inclusive no admin/seller de
@@ -6069,7 +6088,7 @@ function UserManagement({
       closeUserEditor();
       setMessage(data.message || 'Cargo atualizado com sucesso.');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Erro ao atualizar cargo.');
+      setErroEdicao(error instanceof Error ? error.message : 'Erro ao atualizar cargo.');
     } finally {
       setIsEditing(false);
     }
@@ -6138,22 +6157,52 @@ function UserManagement({
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <label className="block space-y-2">
-              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nivel de acesso</span>
-              <select
-                value={form.role}
-                onChange={(event) => updateField('role', event.target.value as AdminUser['role'])}
-                className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-              >
-                {Object.entries(roleLabels).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Cargo</span>
+              {cargos.length > 0 ? (
+                <select
+                  value={form.roleId}
+                  onChange={(event) => updateField('roleId', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                >
+                  <option value="">Escolha o cargo</option>
+                  {cargos.map((cargo) => (
+                    <option key={cargo.id} value={cargo.id}>
+                      {cargo.name} ({cargo.commissionPercent}% de comissao)
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  value={form.role}
+                  onChange={(event) => updateField('role', event.target.value as AdminUser['role'])}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                >
+                  {Object.entries(roleLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </label>
 
+            {cargoEscolhido && (
+              <div className="rounded-2xl border border-brand-accent/25 bg-brand-accent/5 p-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-brand-accent">
+                  O que este cargo libera
+                </p>
+                <p className="mt-2 text-xs font-medium leading-relaxed text-white/55">
+                  {cargoEscolhido.description || 'Sem descricao cadastrada.'}
+                </p>
+                <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-white/35">
+                  {cargoEscolhido.permissions.length} permissao(oes) · {cargoEscolhido.commissionPercent}% de comissao
+                </p>
+              </div>
+            )}
+
             <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-4 text-xs font-medium leading-relaxed text-white/45">
-              O administrador gera um link seguro. A pessoa convidada preenche nome, email e senha em um formulario padrao do sistema.
+              O link e seguro e vale por 7 dias. A pessoa preenche nome, email e senha, e ja entra com o cargo
+              escolhido aqui.
             </div>
 
             <AdminButton type="submit" disabled={isSaving} className="h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
@@ -6311,6 +6360,21 @@ function UserManagement({
                       Vale a partir das proximas vendas. O que ja foi vendido mantem a porcentagem da epoca
                     </span>
                   </label>
+                )}
+
+                {erroEdicao && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-3 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-4"
+                  >
+                    <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-300" />
+                    <div>
+                      <p className="text-xs font-black uppercase tracking-widest text-red-200">
+                        Nao foi possivel salvar
+                      </p>
+                      <p className="mt-1 text-sm font-medium leading-relaxed text-red-100/80">{erroEdicao}</p>
+                    </div>
+                  </div>
                 )}
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -7125,7 +7189,12 @@ type LoginResponse = {
 // e mostrar ao cliente, o PDV cabe numa mao so e a comissao fica a um toque.
 // Roda no mesmo endereco do painel: o cargo decide quem cai aqui.
 
-type AbaVendedor = 'catalogo' | 'venda' | 'comissao';
+type AbaVendedor = 'catalogo' | 'venda' | 'comissao' | 'perfil';
+
+const ESTADOS_BR = [
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
+  'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+];
 
 function estoqueDoProduto(produto: Product) {
   const variantes = produto.variants || [];
@@ -7133,14 +7202,6 @@ function estoqueDoProduto(produto: Product) {
     return variantes.reduce((soma, v) => soma + Number(v.stockQuantity || 0), 0);
   }
   return Number(produto.stockQuantity ?? 0);
-}
-
-/** Mesma conta do servidor: promocao, depois faixa por quantidade. */
-function precoVendedor(produto: Product, quantidade = 1, variante?: ProductVariant | null) {
-  const base = basePriceOf(produto);
-  const faixa = nextPriceTierPrice(produto.priceTiers, quantidade);
-  const escolhido = faixa !== null && faixa < base ? faixa : base;
-  return Number((escolhido + Number(variante?.priceDelta || 0)).toFixed(2));
 }
 
 function nextPriceTierPrice(tiers: ProductPriceTier[] | undefined, quantidade: number) {
@@ -7152,6 +7213,67 @@ function nextPriceTierPrice(tiers: ProductPriceTier[] | undefined, quantidade: n
   }
 
   return escolhida;
+}
+
+/** Mesma conta do servidor: promocao, depois faixa por quantidade. */
+function precoVendedor(produto: Product, quantidade = 1, variante?: ProductVariant | null) {
+  const base = basePriceOf(produto);
+  const faixa = nextPriceTierPrice(produto.priceTiers, quantidade);
+  const escolhido = faixa !== null && faixa < base ? faixa : base;
+  return Number((escolhido + Number(variante?.priceDelta || 0)).toFixed(2));
+}
+
+// Classes repetidas do modulo: campo alto, alvo grande, pensado para o dedo
+const campoVendedor =
+  'h-14 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-base font-bold text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent';
+const selectVendedor =
+  'h-14 w-full rounded-2xl border border-white/10 bg-[#07111d] px-4 text-base font-bold text-white outline-none transition focus:border-brand-accent';
+const rotuloVendedor = 'mb-2 block text-[10px] font-black uppercase tracking-widest text-white/40';
+
+/** Secao que abre e fecha: no celular, o formulario inteiro aberto e rolagem demais. */
+function BlocoVendedor({
+  titulo,
+  resumo,
+  aberto,
+  onAlternar,
+  alerta,
+  children,
+}: {
+  titulo: string;
+  resumo?: string;
+  aberto: boolean;
+  onAlternar: () => void;
+  alerta?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <section
+      className={cn(
+        'overflow-hidden rounded-3xl border bg-white/[0.03]',
+        alerta ? 'border-red-400/40' : 'border-white/10',
+      )}
+    >
+      <button
+        type="button"
+        onClick={onAlternar}
+        aria-expanded={aberto}
+        className="flex min-h-16 w-full items-center justify-between gap-4 px-5 py-4 text-left"
+      >
+        <span className="min-w-0">
+          <span className="block text-[10px] font-black uppercase tracking-widest text-white/40">{titulo}</span>
+          {resumo && <span className="mt-1 block truncate text-sm font-bold text-white/70">{resumo}</span>}
+        </span>
+
+        <ChevronRight
+          size={20}
+          aria-hidden="true"
+          className={cn('shrink-0 text-white/40 transition-transform', aberto && 'rotate-90')}
+        />
+      </button>
+
+      {aberto && <div className="space-y-4 px-5 pb-5">{children}</div>}
+    </section>
+  );
 }
 
 // --- Catalogo para mostrar ao cliente ---
@@ -7199,7 +7321,7 @@ function CatalogoVendedor({
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
             placeholder="Buscar por nome ou codigo"
-            className="h-14 w-full rounded-2xl border border-white/10 bg-white/5 pl-12 pr-4 text-base font-bold text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
+            className={`${campoVendedor} pl-12`}
           />
         </div>
 
@@ -7250,33 +7372,47 @@ function CatalogoVendedor({
             const estoque = estoqueDoProduto(produto);
 
             return (
-              <button
+              <article
                 key={produto.id}
-                type="button"
-                onClick={() => setAberto(produto)}
-                className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] text-left transition active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]"
               >
-                <div className="relative aspect-square bg-white/5">
-                  {foto ? (
-                    <img src={foto} alt={produto.name} className="h-full w-full object-cover" loading="lazy" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-[10px] font-black uppercase tracking-widest text-white/25">
-                      Sem foto
-                    </div>
-                  )}
+                <button
+                  type="button"
+                  onClick={() => setAberto(produto)}
+                  className="w-full text-left transition active:scale-[0.98] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                >
+                  <div className="relative aspect-square bg-white/5">
+                    {foto ? (
+                      <img src={foto} alt={produto.name} className="h-full w-full object-cover" loading="lazy" />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-[10px] font-black uppercase tracking-widest text-white/25">
+                        Sem foto
+                      </div>
+                    )}
 
-                  {estoque < 1 && (
-                    <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-1 text-[9px] font-black uppercase tracking-widest text-white/70">
-                      Sob encomenda
-                    </span>
-                  )}
-                </div>
+                    {estoque < 1 && (
+                      <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-1 text-[9px] font-black uppercase tracking-widest text-white/70">
+                        Sob encomenda
+                      </span>
+                    )}
+                  </div>
 
-                <div className="p-3">
-                  <p className="line-clamp-2 text-sm font-black uppercase leading-tight">{produto.name}</p>
-                  <p className="mt-2 text-lg font-black text-brand-accent">{moeda(precoVendedor(produto))}</p>
+                  <div className="px-3 pt-3">
+                    <p className="line-clamp-2 text-sm font-black uppercase leading-tight">{produto.name}</p>
+                    <p className="mt-2 text-lg font-black text-brand-accent">{moeda(precoVendedor(produto))}</p>
+                  </div>
+                </button>
+
+                <div className="px-3 pb-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onVender(produto)}
+                    className="h-11 w-full rounded-xl bg-brand-accent text-[10px] font-black uppercase tracking-widest text-brand-bg transition active:scale-95"
+                  >
+                    Vender
+                  </button>
                 </div>
-              </button>
+              </article>
             );
           })}
         </div>
@@ -7340,8 +7476,8 @@ function CatalogoVendedor({
 
               {(aberto.variants || []).length > 0 && (
                 <section className="mt-6">
-                  <h3 className="text-[10px] font-black uppercase tracking-widest text-white/40">Opcoes</h3>
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <h3 className={rotuloVendedor}>Opcoes</h3>
+                  <div className="flex flex-wrap gap-2">
                     {(aberto.variants || []).map((v) => (
                       <span
                         key={v.id}
@@ -7366,13 +7502,12 @@ function CatalogoVendedor({
               )}
             </div>
 
-            <div className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-brand-bg/95 p-4 backdrop-blur">
+            <div
+              className="fixed inset-x-0 bottom-0 border-t border-white/10 bg-brand-bg/95 p-4 backdrop-blur"
+              style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
+            >
               <div className="mx-auto flex max-w-3xl gap-3">
-                <AdminButton
-                  variant="ghost"
-                  className="h-14 flex-1 text-base"
-                  onClick={() => setAberto(null)}
-                >
+                <AdminButton variant="ghost" className="h-14 flex-1 text-base" onClick={() => setAberto(null)}>
                   Fechar
                 </AdminButton>
                 <AdminButton
@@ -7444,12 +7579,12 @@ function ComissaoVendedor() {
 
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-          <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Ticket medio</p>
-          <p className="mt-2 text-2xl font-black">{moeda(dados.mesAtual.ticketMedio)}</p>
+          <p className={rotuloVendedor}>Ticket medio</p>
+          <p className="text-2xl font-black">{moeda(dados.mesAtual.ticketMedio)}</p>
         </div>
         <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-          <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Vendas no periodo</p>
-          <p className="mt-2 text-2xl font-black">{dados.resumo.pedidos}</p>
+          <p className={rotuloVendedor}>Vendas no periodo</p>
+          <p className="text-2xl font-black">{dados.resumo.pedidos}</p>
         </div>
       </div>
 
@@ -7495,6 +7630,173 @@ function ComissaoVendedor() {
   );
 }
 
+// --- Perfil do vendedor ---
+
+function PerfilVendedor({ user, onUserUpdated }: { user: AdminUser; onUserUpdated: (u: AdminUser) => void }) {
+  const [nome, setNome] = useState(user.name || '');
+  const [email, setEmail] = useState(user.email || '');
+  const [salvando, setSalvando] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+
+  const [senhaAtual, setSenhaAtual] = useState('');
+  const [senhaNova, setSenhaNova] = useState('');
+  const [trocandoSenha, setTrocandoSenha] = useState(false);
+  const [avisoSenha, setAvisoSenha] = useState('');
+  const [erroSenha, setErroSenha] = useState('');
+
+  const salvarCadastro = async () => {
+    setSalvando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<{ message?: string; user?: AdminUser }>('/users/me', {
+        method: 'PATCH',
+        body: JSON.stringify({ name: nome, email }),
+      });
+
+      if (resposta.user) onUserUpdated(resposta.user);
+      setAviso(resposta.message || 'Cadastro atualizado.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const trocarSenha = async () => {
+    setTrocandoSenha(true);
+    setAvisoSenha('');
+    setErroSenha('');
+
+    try {
+      const resposta = await apiCargos<{ message?: string }>('/auth/password/change', {
+        method: 'POST',
+        body: JSON.stringify({ currentPassword: senhaAtual, newPassword: senhaNova }),
+      });
+
+      setSenhaAtual('');
+      setSenhaNova('');
+      setAvisoSenha(resposta.message || 'Senha alterada.');
+    } catch (e) {
+      setErroSenha(e instanceof Error ? e.message : 'Nao foi possivel trocar a senha.');
+    } finally {
+      setTrocandoSenha(false);
+    }
+  };
+
+  const comissao = Number(user.effectiveCommission ?? user.commissionPercent ?? 0);
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-[2rem] border border-white/10 bg-white/[0.03] p-6">
+        <p className={rotuloVendedor}>Seu cargo</p>
+        <p className="text-xl font-black uppercase">{user.cargo?.name || 'Sem cargo definido'}</p>
+        <p className="mt-2 text-sm font-bold text-brand-accent">{comissao}% de comissao</p>
+        <p className="mt-3 text-xs font-medium leading-relaxed text-white/40">
+          Cargo e comissao sao definidos por quem administra a loja. Fale com a empresa se algo estiver errado.
+        </p>
+      </section>
+
+      <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Seus dados</h2>
+
+        <div>
+          <label htmlFor="perfil-nome" className={rotuloVendedor}>
+            Nome completo
+          </label>
+          <input id="perfil-nome" value={nome} onChange={(e) => setNome(e.target.value)} className={campoVendedor} />
+        </div>
+
+        <div>
+          <label htmlFor="perfil-email" className={rotuloVendedor}>
+            E-mail
+          </label>
+          <input
+            id="perfil-email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={campoVendedor}
+          />
+        </div>
+
+        {erro && (
+          <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-200">
+            {erro}
+          </p>
+        )}
+
+        {aviso && (
+          <p className="rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-4 py-3 text-sm font-bold text-brand-accent">
+            {aviso}
+          </p>
+        )}
+
+        <AdminButton className="h-14 w-full text-base" onClick={salvarCadastro} disabled={salvando}>
+          {salvando ? 'Salvando...' : 'Salvar cadastro'}
+        </AdminButton>
+      </section>
+
+      <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
+        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Trocar senha</h2>
+
+        <div>
+          <label htmlFor="perfil-senha-atual" className={rotuloVendedor}>
+            Senha atual
+          </label>
+          <input
+            id="perfil-senha-atual"
+            type="password"
+            autoComplete="current-password"
+            value={senhaAtual}
+            onChange={(e) => setSenhaAtual(e.target.value)}
+            className={campoVendedor}
+          />
+        </div>
+
+        <div>
+          <label htmlFor="perfil-senha-nova" className={rotuloVendedor}>
+            Nova senha
+          </label>
+          <input
+            id="perfil-senha-nova"
+            type="password"
+            autoComplete="new-password"
+            value={senhaNova}
+            onChange={(e) => setSenhaNova(e.target.value)}
+            className={campoVendedor}
+          />
+          <p className="mt-2 text-[10px] font-bold uppercase leading-relaxed text-white/35">Pelo menos 8 caracteres</p>
+        </div>
+
+        {erroSenha && (
+          <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-200">
+            {erroSenha}
+          </p>
+        )}
+
+        {avisoSenha && (
+          <p className="rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-4 py-3 text-sm font-bold text-brand-accent">
+            {avisoSenha}
+          </p>
+        )}
+
+        <AdminButton
+          variant="ghost"
+          className="h-14 w-full text-base"
+          onClick={trocarSenha}
+          disabled={trocandoSenha || !senhaAtual || !senhaNova}
+        >
+          {trocandoSenha ? 'Trocando...' : 'Trocar senha'}
+        </AdminButton>
+      </section>
+    </div>
+  );
+}
+
 // --- PDV do vendedor, pensado para o celular ---
 
 type LinhaPdv = {
@@ -7505,10 +7807,29 @@ type LinhaPdv = {
   quantidade: number;
   personalizado: boolean;
   personalizacao: string;
+  /** Taxa de personalizacao por unidade, em reais. */
+  taxa: string;
+  arteUrl: string;
+  arteNome: string;
+  enviandoArte: boolean;
+  erroArte: string;
 };
 
-const campoPdv =
-  'h-14 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-base font-bold text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent';
+async function enviarArte(arquivo: File) {
+  const corpo = new FormData();
+  corpo.append('arte', arquivo);
+
+  const resposta = await fetch('/api/uploads/artes', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getAuthToken()}` },
+    body: corpo,
+  });
+
+  const dados = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) throw new Error((dados as { message?: string }).message || 'Nao foi possivel enviar a arte.');
+
+  return dados as { url: string; originalName: string };
+}
 
 function PdvVendedor({
   produtos,
@@ -7527,14 +7848,24 @@ function PdvVendedor({
 }) {
   const [linhas, setLinhas] = useState<LinhaPdv[]>([]);
   const [busca, setBusca] = useState('');
+  const [aberto, setAberto] = useState<'cliente' | 'entrega' | 'pagamento' | null>(null);
+
   const [tipoDocumento, setTipoDocumento] = useState<'cpf' | 'cnpj'>('cpf');
   const [documento, setDocumento] = useState('');
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
-  const [endereco, setEndereco] = useState('');
+
+  const [rua, setRua] = useState('');
+  const [numero, setNumero] = useState('');
+  const [bairro, setBairro] = useState('');
+  const [cidade, setCidade] = useState('');
+  const [estado, setEstado] = useState('SC');
+  const [cep, setCep] = useState('');
+
   const [pagamento, setPagamento] = useState(paymentMethods[0]);
-  const [desconto, setDesconto] = useState('');
+  const [descontoPercent, setDescontoPercent] = useState('');
   const [observacoes, setObservacoes] = useState('');
+
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
   const [concluida, setConcluida] = useState<Order | null>(null);
@@ -7543,24 +7874,31 @@ function PdvVendedor({
     setErro('');
 
     setLinhas((atual) => {
-      const mesma = atual.find(
-        (l) => l.produto.id === produto.id && l.variantId === (variante?.id || null),
-      );
+      const mesma = atual.find((l) => l.produto.id === produto.id && l.variantId === (variante?.id || null));
 
       if (mesma) {
         return atual.map((l) => (l.lineId === mesma.lineId ? { ...l, quantidade: l.quantidade + 1 } : l));
       }
 
+      const primeiraVariante = variante || (produto.variants || [])[0] || null;
+
       return [
         ...atual,
         {
-          lineId: `${produto.id}-${variante?.id || 'padrao'}-${Date.now()}`,
+          lineId: `${produto.id}-${primeiraVariante?.id || 'padrao'}-${Date.now()}`,
           produto,
-          variantId: variante?.id || null,
-          variantLabel: variante ? [variante.color, variante.size].filter(Boolean).join(' / ') : '',
+          variantId: primeiraVariante?.id || null,
+          variantLabel: primeiraVariante
+            ? [primeiraVariante.color, primeiraVariante.size].filter(Boolean).join(' / ')
+            : '',
           quantidade: 1,
           personalizado: Boolean(produto.isPersonalizable),
           personalizacao: '',
+          taxa: '',
+          arteUrl: '',
+          arteNome: '',
+          enviandoArte: false,
+          erroArte: '',
         },
       ];
     });
@@ -7579,6 +7917,10 @@ function PdvVendedor({
     onConsumirPedidoInicial();
   }, [pedidoInicial]);
 
+  const atualizarLinha = (lineId: string, mudanca: Partial<LinhaPdv>) => {
+    setLinhas((atual) => atual.map((l) => (l.lineId === lineId ? { ...l, ...mudanca } : l)));
+  };
+
   const mudarQuantidade = (lineId: string, delta: number) => {
     setLinhas((atual) =>
       atual
@@ -7587,13 +7929,43 @@ function PdvVendedor({
     );
   };
 
-  const subtotal = linhas.reduce((soma, linha) => {
-    const variante = (linha.produto.variants || []).find((v) => v.id === linha.variantId) || null;
-    return soma + precoVendedor(linha.produto, linha.quantidade, variante) * linha.quantidade;
-  }, 0);
+  const escolherArte = async (lineId: string, arquivo: File | undefined) => {
+    if (!arquivo) return;
 
-  const descontoNumero = Math.max(0, Number(String(desconto).replace(',', '.')) || 0);
-  const total = Number(Math.max(0, subtotal - descontoNumero).toFixed(2));
+    atualizarLinha(lineId, { enviandoArte: true, erroArte: '' });
+
+    try {
+      const enviada = await enviarArte(arquivo);
+      atualizarLinha(lineId, {
+        arteUrl: enviada.url,
+        arteNome: enviada.originalName,
+        enviandoArte: false,
+      });
+    } catch (e) {
+      atualizarLinha(lineId, {
+        enviandoArte: false,
+        erroArte: e instanceof Error ? e.message : 'Falha ao enviar a arte.',
+      });
+    }
+  };
+
+  const taxaDaLinha = (linha: LinhaPdv) =>
+    linha.personalizado ? Math.max(0, Number(String(linha.taxa).replace(',', '.')) || 0) : 0;
+
+  const totalDaLinha = (linha: LinhaPdv) => {
+    const variante = (linha.produto.variants || []).find((v) => v.id === linha.variantId) || null;
+    const unitario = precoVendedor(linha.produto, linha.quantidade, variante);
+    return Number(((unitario + taxaDaLinha(linha)) * linha.quantidade).toFixed(2));
+  };
+
+  const subtotal = Number(linhas.reduce((soma, linha) => soma + totalDaLinha(linha), 0).toFixed(2));
+  const totalTaxas = Number(
+    linhas.reduce((soma, linha) => soma + taxaDaLinha(linha) * linha.quantidade, 0).toFixed(2),
+  );
+
+  const percentual = Math.min(100, Math.max(0, Number(String(descontoPercent).replace(',', '.')) || 0));
+  const descontoReais = Number(((subtotal * percentual) / 100).toFixed(2));
+  const total = Number(Math.max(0, subtotal - descontoReais).toFixed(2));
   const comissao = Number(((total * comissaoPercent) / 100).toFixed(2));
 
   const digitos = onlyDigits(documento);
@@ -7603,30 +7975,57 @@ function PdvVendedor({
   const sugestoes = useMemo(() => {
     const termo = busca.trim().toLowerCase();
     if (!termo) return [];
-    return produtos
-      .filter((p) => `${p.name} ${p.sku}`.toLowerCase().includes(termo))
-      .slice(0, 6);
+    return produtos.filter((p) => `${p.name} ${p.sku}`.toLowerCase().includes(termo)).slice(0, 6);
   }, [busca, produtos]);
+
+  // Sem rua nem cidade nao ha endereco: o estado vem preenchido por padrao e
+  // sozinho nao diz nada
+  const temEndereco = Boolean(rua.trim() || cidade.trim());
+  const enderecoCompleto = temEndereco
+    ? [
+        [rua.trim(), numero.trim()].filter(Boolean).join(', '),
+        bairro.trim(),
+        [cidade.trim(), estado].filter(Boolean).join(' - '),
+        cep.trim() ? `CEP ${cep.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
 
   const limpar = () => {
     setLinhas([]);
     setNome('');
     setTelefone('');
-    setEndereco('');
     setDocumento('');
-    setDesconto('');
+    setRua('');
+    setNumero('');
+    setBairro('');
+    setCidade('');
+    setCep('');
+    setDescontoPercent('');
     setObservacoes('');
     setPagamento(paymentMethods[0]);
+    setAberto(null);
+    jaAdicionado.current = null;
   };
 
   const finalizar = async () => {
     setErro('');
 
     if (linhas.length === 0) return setErro('Adicione pelo menos um produto.');
-    if (nome.trim().length < 3) return setErro('Informe o nome do cliente.');
-    if (onlyDigits(telefone).length < 10) return setErro('Informe um telefone valido.');
-    if (!documentoValido) return setErro(`${tipoDocumento.toUpperCase()} invalido.`);
-    if (descontoNumero > subtotal) return setErro('O desconto nao pode ser maior que o subtotal.');
+    if (nome.trim().length < 3) {
+      setAberto('cliente');
+      return setErro('Informe o nome do cliente.');
+    }
+    if (onlyDigits(telefone).length < 10) {
+      setAberto('cliente');
+      return setErro('Informe um telefone valido.');
+    }
+    if (!documentoValido) {
+      setAberto('cliente');
+      return setErro(`${tipoDocumento.toUpperCase()} invalido.`);
+    }
+    if (linhas.some((l) => l.enviandoArte)) return setErro('Aguarde o envio da arte terminar.');
 
     setEnviando(true);
 
@@ -7638,9 +8037,11 @@ function PdvVendedor({
           customerDocument: documento,
           customerName: nome.trim(),
           phone: telefone.trim(),
-          address: endereco.trim(),
+          address: enderecoCompleto,
           paymentMethod: pagamento,
-          discount: descontoNumero,
+          // O servidor converte a porcentagem: o valor gravado nao depende da
+          // conta feita aqui no celular
+          discountPercent: percentual,
           notes: observacoes.trim(),
           items: linhas.map((linha) => ({
             productId: linha.produto.id,
@@ -7648,6 +8049,8 @@ function PdvVendedor({
             quantity: linha.quantidade,
             isPersonalized: linha.personalizado,
             personalization: linha.personalizacao,
+            personalizationFee: taxaDaLinha(linha),
+            artworkUrl: linha.arteUrl,
           })),
         }),
       });
@@ -7680,14 +8083,22 @@ function PdvVendedor({
         <AdminButton className="h-14 w-full text-base" onClick={() => setConcluida(null)}>
           Nova venda
         </AdminButton>
+
+        <AdminButton variant="ghost" className="h-14 w-full text-base" onClick={onIrAoCatalogo}>
+          Voltar ao catalogo
+        </AdminButton>
       </div>
     );
   }
 
+  const resumoCliente = nome.trim() ? `${nome.trim()}${telefone ? ` · ${telefone}` : ''}` : 'Toque para preencher';
+  const resumoEntrega = enderecoCompleto || 'Opcional';
+  const resumoPagamento = `${pagamento}${percentual > 0 ? ` · ${percentual}% off` : ''}`;
+
   return (
-    <div className="space-y-5 pb-4">
-      {/* Busca rapida */}
-      <div>
+    <div className="space-y-4 pb-40">
+      {/* Busca + atalho para o catalogo */}
+      <div className="space-y-3">
         <label htmlFor="pdv-busca" className="sr-only">
           Buscar produto para adicionar
         </label>
@@ -7698,12 +8109,12 @@ function PdvVendedor({
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
             placeholder="Adicionar produto"
-            className={`${campoPdv} pl-12`}
+            className={`${campoVendedor} pl-12`}
           />
         </div>
 
         {sugestoes.length > 0 && (
-          <ul className="mt-2 space-y-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2">
+          <ul className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.04] p-2">
             {sugestoes.map((produto) => (
               <li key={produto.id}>
                 <button
@@ -7712,7 +8123,7 @@ function PdvVendedor({
                     adicionar(produto);
                     setBusca('');
                   }}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-white/5"
+                  className="flex min-h-14 w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left transition hover:bg-white/5"
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-black uppercase">{produto.name}</span>
@@ -7720,23 +8131,24 @@ function PdvVendedor({
                       {produto.sku} · {estoqueDoProduto(produto)} em estoque
                     </span>
                   </span>
-                  <span className="shrink-0 text-sm font-black text-brand-accent">
-                    {moeda(precoVendedor(produto))}
-                  </span>
+                  <span className="shrink-0 text-sm font-black text-brand-accent">{moeda(precoVendedor(produto))}</span>
                 </button>
               </li>
             ))}
           </ul>
         )}
+
+        <AdminButton variant="outline" className="h-14 w-full text-sm" onClick={onIrAoCatalogo}>
+          <Package size={18} /> Abrir catalogo completo
+        </AdminButton>
       </div>
 
       {/* Carrinho */}
       {linhas.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-white/15 px-5 py-10 text-center">
-          <p className="text-sm font-bold uppercase tracking-widest text-white/40">Carrinho vazio</p>
-          <AdminButton variant="ghost" className="mt-4 h-12" onClick={onIrAoCatalogo}>
-            Abrir catalogo
-          </AdminButton>
+          <ShoppingBag size={32} className="mx-auto text-white/20" />
+          <p className="mt-4 text-sm font-bold uppercase tracking-widest text-white/40">Carrinho vazio</p>
+          <p className="mt-2 text-xs font-medium text-white/30">Busque acima ou abra o catalogo</p>
         </div>
       ) : (
         <ul className="space-y-3">
@@ -7752,12 +8164,11 @@ function PdvVendedor({
                     <p className="text-sm font-black uppercase leading-tight">{linha.produto.name}</p>
                     <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/35">
                       {moeda(unitario)} cada{linha.variantLabel ? ` · ${linha.variantLabel}` : ''}
+                      {taxaDaLinha(linha) > 0 ? ` + ${moeda(taxaDaLinha(linha))} personalizacao` : ''}
                     </p>
                   </div>
 
-                  <p className="shrink-0 text-base font-black text-brand-accent">
-                    {moeda(unitario * linha.quantidade)}
-                  </p>
+                  <p className="shrink-0 text-base font-black text-brand-accent">{moeda(totalDaLinha(linha))}</p>
                 </div>
 
                 {variantes.length > 0 && (
@@ -7767,17 +8178,10 @@ function PdvVendedor({
                         key={v.id}
                         type="button"
                         onClick={() =>
-                          setLinhas((atual) =>
-                            atual.map((l) =>
-                              l.lineId === linha.lineId
-                                ? {
-                                    ...l,
-                                    variantId: v.id,
-                                    variantLabel: [v.color, v.size].filter(Boolean).join(' / '),
-                                  }
-                                : l,
-                            ),
-                          )
+                          atualizarLinha(linha.lineId, {
+                            variantId: v.id,
+                            variantLabel: [v.color, v.size].filter(Boolean).join(' / '),
+                          })
                         }
                         aria-pressed={linha.variantId === v.id}
                         className={cn(
@@ -7824,49 +8228,115 @@ function PdvVendedor({
                   </button>
                 </div>
 
-                {linha.produto.isPersonalizable && (
-                  <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
-                    <div className="flex items-center gap-3">
-                      <input
-                        id={`personalizar-${linha.lineId}`}
-                        type="checkbox"
-                        checked={linha.personalizado}
-                        onChange={(e) =>
-                          setLinhas((atual) =>
-                            atual.map((l) =>
-                              l.lineId === linha.lineId ? { ...l, personalizado: e.target.checked } : l,
-                            ),
-                          )
-                        }
-                        className="h-6 w-6 shrink-0 accent-brand-accent"
-                      />
-                      <label htmlFor={`personalizar-${linha.lineId}`} className="text-sm font-bold">
-                        Produto personalizado
-                      </label>
-                    </div>
+                {/* Personalizacao: texto, taxa e arte */}
+                <div className="mt-4 space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                  <div className="flex items-center gap-3">
+                    <input
+                      id={`personalizar-${linha.lineId}`}
+                      type="checkbox"
+                      checked={linha.personalizado}
+                      onChange={(e) => atualizarLinha(linha.lineId, { personalizado: e.target.checked })}
+                      className="h-6 w-6 shrink-0 accent-brand-accent"
+                    />
+                    <label htmlFor={`personalizar-${linha.lineId}`} className="text-sm font-bold">
+                      Produto personalizado
+                    </label>
+                  </div>
 
-                    {linha.personalizado && (
-                      <>
-                        <label htmlFor={`texto-${linha.lineId}`} className="sr-only">
+                  {linha.personalizado && (
+                    <>
+                      <div>
+                        <label htmlFor={`texto-${linha.lineId}`} className={rotuloVendedor}>
                           O que gravar
                         </label>
                         <input
                           id={`texto-${linha.lineId}`}
                           value={linha.personalizacao}
-                          placeholder="Nome, marca ou arte a gravar"
-                          onChange={(e) =>
-                            setLinhas((atual) =>
-                              atual.map((l) =>
-                                l.lineId === linha.lineId ? { ...l, personalizacao: e.target.value } : l,
-                              ),
-                            )
-                          }
-                          className={campoPdv}
+                          placeholder="Nome, marca ou descricao da arte"
+                          onChange={(e) => atualizarLinha(linha.lineId, { personalizacao: e.target.value })}
+                          className={campoVendedor}
                         />
-                      </>
-                    )}
-                  </div>
-                )}
+                      </div>
+
+                      <div>
+                        <label htmlFor={`taxa-${linha.lineId}`} className={rotuloVendedor}>
+                          Taxa de personalizacao (R$ por unidade)
+                        </label>
+                        <input
+                          id={`taxa-${linha.lineId}`}
+                          value={linha.taxa}
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          onChange={(e) => atualizarLinha(linha.lineId, { taxa: e.target.value })}
+                          className={campoVendedor}
+                        />
+                        {taxaDaLinha(linha) > 0 && (
+                          <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-brand-accent">
+                            + {moeda(taxaDaLinha(linha) * linha.quantidade)} no total deste item
+                          </p>
+                        )}
+                      </div>
+
+                      <div>
+                        <span className={rotuloVendedor}>Arte do cliente</span>
+
+                        {linha.arteUrl ? (
+                          <div className="flex items-center gap-3 rounded-2xl border border-brand-accent/30 bg-brand-accent/5 p-3">
+                            {/\.(png|jpe?g|webp|gif)$/i.test(linha.arteUrl) ? (
+                              <img
+                                src={linha.arteUrl}
+                                alt={`Arte enviada para ${linha.produto.name}`}
+                                className="h-14 w-14 shrink-0 rounded-xl object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-white/10">
+                                <FileText size={22} className="text-brand-accent" />
+                              </span>
+                            )}
+
+                            <span className="min-w-0 flex-1 truncate text-xs font-bold text-white/70">
+                              {linha.arteNome}
+                            </span>
+
+                            <button
+                              type="button"
+                              onClick={() => atualizarLinha(linha.lineId, { arteUrl: '', arteNome: '' })}
+                              aria-label="Remover arte"
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/10 text-white/50"
+                            >
+                              <X size={18} />
+                            </button>
+                          </div>
+                        ) : (
+                          <label
+                            htmlFor={`arte-${linha.lineId}`}
+                            className="flex min-h-14 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-white/20 px-4 text-xs font-black uppercase tracking-widest text-white/50 transition active:scale-[0.99]"
+                          >
+                            <Upload size={18} />
+                            {linha.enviandoArte ? 'Enviando...' : 'Enviar arte (imagem ou PDF)'}
+                          </label>
+                        )}
+
+                        <input
+                          id={`arte-${linha.lineId}`}
+                          type="file"
+                          accept="image/*,application/pdf"
+                          className="sr-only"
+                          onChange={(e) => {
+                            escolherArte(linha.lineId, e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+
+                        {linha.erroArte && (
+                          <p role="alert" className="mt-2 text-xs font-bold text-red-300">
+                            {linha.erroArte}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -7874,9 +8344,13 @@ function PdvVendedor({
       )}
 
       {/* Cliente */}
-      <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Cliente</h2>
-
+      <BlocoVendedor
+        titulo="Cliente"
+        resumo={resumoCliente}
+        aberto={aberto === 'cliente'}
+        onAlternar={() => setAberto(aberto === 'cliente' ? null : 'cliente')}
+        alerta={Boolean(erro) && !nome.trim()}
+      >
         <div className="flex gap-2">
           {(['cpf', 'cnpj'] as const).map((tipo) => (
             <button
@@ -7897,20 +8371,14 @@ function PdvVendedor({
         </div>
 
         <div>
-          <label htmlFor="pdv-nome" className="sr-only">
+          <label htmlFor="pdv-nome" className={rotuloVendedor}>
             {tipoDocumento === 'cnpj' ? 'Razao social' : 'Nome do cliente'}
           </label>
-          <input
-            id="pdv-nome"
-            value={nome}
-            onChange={(e) => setNome(e.target.value)}
-            placeholder={tipoDocumento === 'cnpj' ? 'Razao social' : 'Nome do cliente'}
-            className={campoPdv}
-          />
+          <input id="pdv-nome" value={nome} onChange={(e) => setNome(e.target.value)} className={campoVendedor} />
         </div>
 
         <div>
-          <label htmlFor="pdv-documento" className="sr-only">
+          <label htmlFor="pdv-documento" className={rotuloVendedor}>
             {tipoDocumento.toUpperCase()}
           </label>
           <input
@@ -7918,23 +8386,19 @@ function PdvVendedor({
             value={documento}
             inputMode="numeric"
             onChange={(e) =>
-              setDocumento(
-                tipoDocumento === 'cnpj' ? formatCnpj(e.target.value) : formatCpf(e.target.value),
-              )
+              setDocumento(tipoDocumento === 'cnpj' ? formatCnpj(e.target.value) : formatCpf(e.target.value))
             }
-            placeholder={tipoDocumento === 'cnpj' ? 'CNPJ (opcional)' : 'CPF (opcional)'}
-            className={cn(campoPdv, !documentoValido && 'border-red-400/60')}
+            placeholder={tipoDocumento === 'cnpj' ? '00.000.000/0000-00' : '000.000.000-00'}
+            className={cn(campoVendedor, !documentoValido && 'border-red-400/60')}
           />
           {!documentoValido && (
-            <p className="mt-2 text-xs font-bold text-red-300">
-              {tipoDocumento.toUpperCase()} invalido
-            </p>
+            <p className="mt-2 text-xs font-bold text-red-300">{tipoDocumento.toUpperCase()} invalido</p>
           )}
         </div>
 
         <div>
-          <label htmlFor="pdv-telefone" className="sr-only">
-            Telefone
+          <label htmlFor="pdv-telefone" className={rotuloVendedor}>
+            Telefone / WhatsApp
           </label>
           <input
             id="pdv-telefone"
@@ -7942,38 +8406,111 @@ function PdvVendedor({
             type="tel"
             inputMode="tel"
             onChange={(e) => setTelefone(e.target.value)}
-            placeholder="Telefone / WhatsApp"
-            className={campoPdv}
+            className={campoVendedor}
           />
+        </div>
+      </BlocoVendedor>
+
+      {/* Entrega */}
+      <BlocoVendedor
+        titulo="Entrega"
+        resumo={resumoEntrega}
+        aberto={aberto === 'entrega'}
+        onAlternar={() => setAberto(aberto === 'entrega' ? null : 'entrega')}
+      >
+        <div className="grid grid-cols-[1fr_auto] gap-3">
+          <div>
+            <label htmlFor="pdv-rua" className={rotuloVendedor}>
+              Rua
+            </label>
+            <input id="pdv-rua" value={rua} onChange={(e) => setRua(e.target.value)} className={campoVendedor} />
+          </div>
+
+          <div className="w-28">
+            <label htmlFor="pdv-numero" className={rotuloVendedor}>
+              Numero
+            </label>
+            <input
+              id="pdv-numero"
+              value={numero}
+              inputMode="numeric"
+              onChange={(e) => setNumero(e.target.value)}
+              className={campoVendedor}
+            />
+          </div>
         </div>
 
         <div>
-          <label htmlFor="pdv-endereco" className="sr-only">
-            Endereco
+          <label htmlFor="pdv-bairro" className={rotuloVendedor}>
+            Bairro
+          </label>
+          <input id="pdv-bairro" value={bairro} onChange={(e) => setBairro(e.target.value)} className={campoVendedor} />
+        </div>
+
+        <div className="grid grid-cols-[1fr_auto] gap-3">
+          <div>
+            <label htmlFor="pdv-cidade" className={rotuloVendedor}>
+              Cidade
+            </label>
+            <input
+              id="pdv-cidade"
+              value={cidade}
+              onChange={(e) => setCidade(e.target.value)}
+              className={campoVendedor}
+            />
+          </div>
+
+          <div className="w-28">
+            <label htmlFor="pdv-estado" className={rotuloVendedor}>
+              Estado
+            </label>
+            <select
+              id="pdv-estado"
+              value={estado}
+              onChange={(e) => setEstado(e.target.value)}
+              className={selectVendedor}
+            >
+              {ESTADOS_BR.map((uf) => (
+                <option key={uf} value={uf}>
+                  {uf}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="pdv-cep" className={rotuloVendedor}>
+            CEP
           </label>
           <input
-            id="pdv-endereco"
-            value={endereco}
-            onChange={(e) => setEndereco(e.target.value)}
-            placeholder="Endereco de entrega (opcional)"
-            className={campoPdv}
+            id="pdv-cep"
+            value={cep}
+            inputMode="numeric"
+            maxLength={9}
+            placeholder="00000-000"
+            onChange={(e) => setCep(e.target.value)}
+            className={campoVendedor}
           />
         </div>
-      </section>
+      </BlocoVendedor>
 
       {/* Pagamento */}
-      <section className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Pagamento</h2>
-
+      <BlocoVendedor
+        titulo="Pagamento"
+        resumo={resumoPagamento}
+        aberto={aberto === 'pagamento'}
+        onAlternar={() => setAberto(aberto === 'pagamento' ? null : 'pagamento')}
+      >
         <div>
-          <label htmlFor="pdv-pagamento" className="sr-only">
+          <label htmlFor="pdv-pagamento" className={rotuloVendedor}>
             Forma de pagamento
           </label>
           <select
             id="pdv-pagamento"
             value={pagamento}
             onChange={(e) => setPagamento(e.target.value)}
-            className="h-14 w-full rounded-2xl border border-white/10 bg-[#07111d] px-4 text-base font-bold text-white outline-none transition focus:border-brand-accent"
+            className={selectVendedor}
           >
             {paymentMethods.map((metodo) => (
               <option key={metodo} value={metodo}>
@@ -7984,32 +8521,36 @@ function PdvVendedor({
         </div>
 
         <div>
-          <label htmlFor="pdv-desconto" className="sr-only">
-            Desconto em reais
+          <label htmlFor="pdv-desconto" className={rotuloVendedor}>
+            Desconto (%)
           </label>
           <input
             id="pdv-desconto"
-            value={desconto}
+            value={descontoPercent}
             inputMode="decimal"
-            onChange={(e) => setDesconto(e.target.value)}
-            placeholder="Desconto em R$ (opcional)"
-            className={campoPdv}
+            placeholder="0"
+            onChange={(e) => setDescontoPercent(e.target.value)}
+            className={campoVendedor}
           />
+          {percentual > 0 && (
+            <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-brand-accent">
+              {percentual}% = {moeda(descontoReais)} de desconto
+            </p>
+          )}
         </div>
 
         <div>
-          <label htmlFor="pdv-observacoes" className="sr-only">
+          <label htmlFor="pdv-observacoes" className={rotuloVendedor}>
             Observacoes
           </label>
           <input
             id="pdv-observacoes"
             value={observacoes}
             onChange={(e) => setObservacoes(e.target.value)}
-            placeholder="Observacoes (opcional)"
-            className={campoPdv}
+            className={campoVendedor}
           />
         </div>
-      </section>
+      </BlocoVendedor>
 
       {erro && (
         <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
@@ -8017,92 +8558,150 @@ function PdvVendedor({
         </p>
       )}
 
-      {/* Fechamento */}
-      <section className="space-y-3 rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-        <div className="flex items-center justify-between text-sm font-bold text-white/50">
-          <span>Subtotal</span>
-          <span>{moeda(subtotal)}</span>
-        </div>
+      {/* Fechamento fixo: o total e o botao ficam sempre na mao */}
+      {linhas.length > 0 && (
+        <div
+          className="fixed inset-x-0 bottom-[4.5rem] z-30 border-t border-white/10 bg-brand-bg/95 px-5 py-3 backdrop-blur"
+          style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}
+        >
+          <div className="mx-auto max-w-4xl">
+            <div className="flex items-end justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                  {linhas.length} item(ns)
+                  {totalTaxas > 0 ? ` · ${moeda(totalTaxas)} em personalizacao` : ''}
+                  {percentual > 0 ? ` · -${moeda(descontoReais)}` : ''}
+                </p>
+                <p className="text-2xl font-black leading-tight">{moeda(total)}</p>
+                {comissaoPercent > 0 && (
+                  <p className="text-xs font-black text-brand-accent">Comissao {moeda(comissao)}</p>
+                )}
+              </div>
 
-        {descontoNumero > 0 && (
-          <div className="flex items-center justify-between text-sm font-bold text-white/50">
-            <span>Desconto</span>
-            <span>- {moeda(descontoNumero)}</span>
+              <AdminButton className="h-14 shrink-0 px-6 text-sm" onClick={finalizar} disabled={enviando}>
+                {enviando ? 'Enviando...' : 'Fechar venda'}
+              </AdminButton>
+            </div>
           </div>
-        )}
-
-        <div className="flex items-center justify-between border-t border-white/10 pt-3 text-2xl font-black">
-          <span>Total</span>
-          <span>{moeda(total)}</span>
         </div>
-
-        {comissaoPercent > 0 && (
-          <p className="text-sm font-black text-brand-accent">
-            Sua comissao: {moeda(comissao)} ({comissaoPercent}%)
-          </p>
-        )}
-      </section>
-
-      <AdminButton
-        className="h-16 w-full text-base"
-        onClick={finalizar}
-        disabled={enviando || linhas.length === 0}
-      >
-        {enviando ? 'Registrando...' : 'Fechar venda'}
-      </AdminButton>
+      )}
     </div>
   );
 }
 
 // --- Casca do modulo ---
 
+type PromptInstalacao = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+};
+
+/**
+ * Instalacao na tela inicial do celular.
+ *
+ * O service worker e registrado so aqui, dentro do modulo do vendedor: o
+ * painel administrativo continua sendo uma pagina comum, sem cache de app.
+ */
+function useInstalacaoVendedor() {
+  const [prompt, setPrompt] = useState<PromptInstalacao | null>(null);
+  const [instalado, setInstalado] = useState(false);
+
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw-vendedor.js', { scope: '/' }).catch(() => undefined);
+    }
+
+    const aoPoderInstalar = (evento: Event) => {
+      evento.preventDefault();
+      setPrompt(evento as PromptInstalacao);
+    };
+
+    const aoInstalar = () => {
+      setInstalado(true);
+      setPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', aoPoderInstalar);
+    window.addEventListener('appinstalled', aoInstalar);
+
+    // Ja aberto como aplicativo: nao ha o que oferecer
+    if (window.matchMedia('(display-mode: standalone)').matches) setInstalado(true);
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', aoPoderInstalar);
+      window.removeEventListener('appinstalled', aoInstalar);
+    };
+  }, []);
+
+  const instalar = async () => {
+    if (!prompt) return;
+    await prompt.prompt();
+    await prompt.userChoice;
+    setPrompt(null);
+  };
+
+  return { podeInstalar: Boolean(prompt) && !instalado, instalar };
+}
+
 function SellerApp({
   user,
   onLogout,
-  podeVerPainel,
-  onAbrirPainel,
+  onUserUpdated,
 }: {
   user: AdminUser;
   onLogout: () => void;
-  podeVerPainel: boolean;
-  onAbrirPainel: () => void;
+  onUserUpdated: (u: AdminUser) => void;
 }) {
   const [aba, setAba] = useState<AbaVendedor>('catalogo');
   const [produtos, setProdutos] = useState<Product[]>([]);
   const [paraVender, setParaVender] = useState<Product | null>(null);
   const [erro, setErro] = useState('');
+  const { podeInstalar, instalar } = useInstalacaoVendedor();
 
   const comissao = Number(user.effectiveCommission ?? user.commissionPercent ?? user.cargo?.commissionPercent ?? 0);
 
-  useEffect(() => {
+  const carregarProdutos = () =>
     apiCargos<Product[]>('/api/products')
       .then((lista) => setProdutos(Array.isArray(lista) ? lista.filter((p) => p.status !== 'inactive') : []))
       .catch(() => setErro('Nao foi possivel carregar o catalogo.'));
+
+  useEffect(() => {
+    carregarProdutos();
+  }, []);
+
+  // A barra de endereco do celular some: a cor de fundo do app fica consistente
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', '#001018');
   }, []);
 
   const abas: { id: AbaVendedor; label: string; icon: typeof ShoppingBag }[] = [
     { id: 'catalogo', label: 'Catalogo', icon: Package },
     { id: 'venda', label: 'Vender', icon: ShoppingBag },
     { id: 'comissao', label: 'Comissao', icon: Percent },
+    { id: 'perfil', label: 'Perfil', icon: Users },
   ];
 
   return (
-    <div className="min-h-screen bg-brand-bg pb-24 text-white">
+    <div className="min-h-screen bg-brand-bg font-sans text-white">
       <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-bg/95 backdrop-blur">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-4">
+        <div
+          className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-5 py-3"
+          style={{ paddingTop: 'calc(0.75rem + env(safe-area-inset-top))' }}
+        >
           <div className="min-w-0">
             <p className="text-[10px] font-black uppercase tracking-widest text-brand-accent">Modulo do vendedor</p>
-            <p className="truncate text-sm font-black uppercase">{user.name}</p>
+            <p className="truncate text-base font-black uppercase leading-tight">{user.name}</p>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {podeVerPainel && (
+            {podeInstalar && (
               <button
                 type="button"
-                onClick={onAbrirPainel}
-                className="h-11 rounded-xl border border-white/10 px-4 text-[10px] font-black uppercase tracking-widest text-white/60 transition hover:text-white"
+                onClick={instalar}
+                className="h-11 rounded-xl border border-brand-accent/40 bg-brand-accent/10 px-4 text-[10px] font-black uppercase tracking-widest text-brand-accent transition active:scale-95"
               >
-                Painel
+                Instalar
               </button>
             )}
 
@@ -8110,7 +8709,7 @@ function SellerApp({
               type="button"
               onClick={onLogout}
               aria-label="Sair"
-              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/60 transition hover:text-white"
+              className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/10 text-white/60 transition active:scale-95"
             >
               <LogOut size={18} />
             </button>
@@ -8118,7 +8717,7 @@ function SellerApp({
         </div>
       </header>
 
-      <main id="conteudo" className="mx-auto max-w-4xl px-5 py-6">
+      <main id="conteudo" className="mx-auto max-w-4xl px-4 py-5 pb-28">
         {erro && (
           <p role="alert" className="mb-5 rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
             {erro}
@@ -8141,22 +8740,20 @@ function SellerApp({
             comissaoPercent={comissao}
             pedidoInicial={paraVender}
             onConsumirPedidoInicial={() => setParaVender(null)}
-            onVendaRegistrada={() => {
-              // o estoque mudou: recarrega o catalogo
-              apiCargos<Product[]>('/api/products')
-                .then((lista) => setProdutos(Array.isArray(lista) ? lista : []))
-                .catch(() => undefined);
-            }}
+            onVendaRegistrada={carregarProdutos}
             onIrAoCatalogo={() => setAba('catalogo')}
           />
         )}
 
         {aba === 'comissao' && <ComissaoVendedor />}
+
+        {aba === 'perfil' && <PerfilVendedor user={user} onUserUpdated={onUserUpdated} />}
       </main>
 
       <nav
         aria-label="Modulo do vendedor"
         className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-brand-bg/95 backdrop-blur"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className="mx-auto flex max-w-4xl">
           {abas.map((item) => {
@@ -8170,7 +8767,7 @@ function SellerApp({
                 onClick={() => setAba(item.id)}
                 aria-current={ativa ? 'page' : undefined}
                 className={cn(
-                  'flex flex-1 flex-col items-center gap-1 py-3 text-[10px] font-black uppercase tracking-widest transition',
+                  'flex min-h-16 flex-1 flex-col items-center justify-center gap-1 text-[10px] font-black uppercase tracking-widest transition',
                   ativa ? 'text-brand-accent' : 'text-white/40',
                 )}
               >
@@ -8345,9 +8942,11 @@ function InviteAcceptPage() {
             <p className="mt-3 text-sm leading-relaxed text-white/45">
               {isLoadingInvite
                 ? 'Validando convite...'
-                : inviteDetails?.role
-                  ? `Acesso como ${roleLabels[inviteDetails.role]}.`
-                  : 'Nao foi possivel validar este convite.'}
+                : inviteDetails?.roleName
+                  ? `Voce entra como ${inviteDetails.roleName}.`
+                  : inviteDetails?.role
+                    ? `Acesso como ${roleLabels[inviteDetails.role]}.`
+                    : 'Nao foi possivel validar este convite.'}
             </p>
           </div>
 
@@ -8653,8 +9252,6 @@ export default function App() {
   const [activeView, setActiveView] = useState('dashboard');
   const [productEditRequest, setProductEditRequest] = useState<Product | null>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  // O vendedor que tambem administra pode pedir o painel completo
-  const [forcarPainel, setForcarPainel] = useState(false);
   const { theme, toggleTheme } = useTheme();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -8814,10 +9411,9 @@ export default function App() {
   const currentMenuLabel = menuItems.find((item) => item.id === activeView)?.label || activeView;
   const visibleActiveView = currentUser && !canAccessView(currentUser, activeView) ? defaultViewFor(currentUser) : activeView;
 
-  // O painel so abre para quem tem alguma tela liberada nele
-  const podeVerPainel = Boolean(currentUser) && defaultViewFor(currentUser) !== 'sem-acesso';
-  const usarModuloVendedor =
-    temPermissao(currentUser, 'seller.module') && !forcarPainel;
+  // Quem tem o modulo do vendedor fica nele: o modulo e completo, nao precisa
+  // alternar para o painel
+  const usarModuloVendedor = temPermissao(currentUser, 'seller.module');
   const handleCategorySaved = (category: Category, mode: 'create' | 'edit') => {
     setCategories((current) => {
       const next =
@@ -8866,8 +9462,10 @@ export default function App() {
       <SellerApp
         user={currentUser}
         onLogout={handleLogout}
-        podeVerPainel={podeVerPainel}
-        onAbrirPainel={() => setForcarPainel(true)}
+        onUserUpdated={(atualizado) => {
+          setCurrentUser((atual) => ({ ...(atual as AdminUser), ...atualizado }));
+          window.localStorage.setItem('admin_user', JSON.stringify({ ...currentUser, ...atualizado }));
+        }}
       />
     );
   }

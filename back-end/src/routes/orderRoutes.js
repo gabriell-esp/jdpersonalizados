@@ -149,6 +149,7 @@ async function buildOrderItems(rawItems) {
     const priceDelta = variant ? Number(variant.priceDelta) || 0 : 0;
     const unitPrice = Number((baseUnitPrice + priceDelta).toFixed(2));
     const lineTotal = Number((unitPrice * quantity).toFixed(2));
+    let lineTotalComTaxa = lineTotal;
     subtotal += lineTotal;
 
     // Personalizacao definida na venda: o vendedor escolhe item a item, mesmo
@@ -158,6 +159,20 @@ async function buildOrderItems(rawItems) {
       ? String(rawItem.personalization).trim().slice(0, 500)
       : "";
 
+    // Taxa de personalizacao, por unidade. Entra no total da linha, para a
+    // comissao e a nota considerarem o servico junto com o produto.
+    const personalizationFee = isPersonalized ? parseMoney(rawItem.personalizationFee, 0) : 0;
+    if (personalizationFee > 0) {
+      const taxaDaLinha = Number((personalizationFee * quantity).toFixed(2));
+      subtotal += taxaDaLinha;
+      lineTotalComTaxa = Number((lineTotal + taxaDaLinha).toFixed(2));
+    }
+
+    // Arte enviada pelo vendedor, se houver
+    const artworkUrl = isPersonalized && rawItem.artworkUrl
+      ? String(rawItem.artworkUrl).trim().slice(0, 300)
+      : "";
+
     items.push({
       productId: product.id,
       sku: variant?.sku || product.sku,
@@ -165,7 +180,11 @@ async function buildOrderItems(rawItems) {
       unit: product.unit,
       quantity,
       unitPrice,
-      lineTotal,
+      lineTotal: lineTotalComTaxa,
+      productTotal: lineTotal,
+      personalizationFee,
+      personalizationTotal: Number((personalizationFee * quantity).toFixed(2)),
+      artworkUrl,
       priceType: isWholesale ? "retail" : "normal",
       variantId: variant?.id || null,
       variantColor: variant?.color || "",
@@ -256,7 +275,21 @@ router.post("/sales", authMiddleware, permissionMiddleware("sales.create"), asyn
 
     const { items, subtotal } = await buildOrderItems(body.items);
 
-    const discount = parseMoney(body.discount, 0);
+    // O desconto chega em reais (painel) ou em porcentagem (modulo do
+    // vendedor). Quem converte e o servidor: assim o valor gravado nunca
+    // depende da conta feita no celular.
+    let discount = parseMoney(body.discount, 0);
+
+    if (body.discountPercent !== undefined && body.discountPercent !== null && body.discountPercent !== "") {
+      const percentual = parseMoney(body.discountPercent, 0);
+
+      if (percentual < 0 || percentual > 100) {
+        return res.status(400).json({ message: "O desconto deve ficar entre 0% e 100%." });
+      }
+
+      discount = Number(((subtotal * percentual) / 100).toFixed(2));
+    }
+
     if (discount > subtotal) {
       return res.status(400).json({ message: "O desconto nao pode ser maior que o subtotal." });
     }

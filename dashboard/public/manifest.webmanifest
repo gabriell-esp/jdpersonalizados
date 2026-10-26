@@ -1,0 +1,32 @@
+{
+  "name": "JD Vendedor",
+  "short_name": "JD Vendedor",
+  "description": "Catalogo, PDV e comissao para o vendedor externo da JD Personalizacoes.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#001018",
+  "theme_color": "#001018",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/icone-vendedor-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icone-vendedor-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icone-vendedor-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
