@@ -280,7 +280,9 @@ const supportOnlyViews = ['taxes', 'integrations'];
 
 function temPermissao(user: AdminUser | null | undefined, permissao: string) {
   if (!user) return false;
-  if (user.isSupportMaster) return true;
+  // O suporte ve o painel inteiro, menos o modulo do vendedor: quem tem essa
+  // chave fica preso dentro dele, e o suporte precisa do painel.
+  if (user.isSupportMaster) return permissao !== 'seller.module';
   return (user.permissions || []).includes(permissao);
 }
 

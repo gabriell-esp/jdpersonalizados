@@ -143,7 +143,9 @@ function sanitizePermissions(lista) {
  */
 function effectivePermissions(user) {
   if (!user) return [];
-  if (user.supportMaster) return [...PERMISSION_KEYS];
+  // O suporte enxerga o painel como administrador. O modulo do vendedor fica
+  // de fora de proposito: quem tem essa chave fica preso dentro dele.
+  if (user.supportMaster) return [...ADMIN_PERMISSIONS];
 
   const doCargo = sanitizePermissions(user.cargo?.permissions);
   if (doCargo.length > 0) return doCargo;
