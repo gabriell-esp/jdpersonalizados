@@ -185,4 +185,76 @@ async function publishAll() {
   return { published: visible.length, removed: removed.count, total: products.length };
 }
 
-module.exports = { isStoreConfigured, publishAll, publishProduct, publishSettings, unpublishProduct };
+/**
+ * Publica as formas de pagamento liberadas para o site.
+ *
+ * So vao as que o lojista marcou para o site - as de balcao (dinheiro, "a
+ * combinar") nao tem o que fazer num checkout que cobra pelo gateway.
+ */
+async function publishPaymentMethods() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const metodos = await prisma.paymentMethod.findMany({
+      where: { showOnSite: true },
+      orderBy: [{ position: "asc" }, { name: "asc" }],
+      select: { name: true, slug: true },
+    });
+
+    const value = { methods: metodos };
+
+    await store.storeSetting.upsert({
+      where: { key: "payments" },
+      update: { value },
+      create: { key: "payments", value },
+    });
+
+    return { published: true, total: metodos.length };
+  } catch (error) {
+    console.error("Falha ao publicar as formas de pagamento.", error.message);
+    return { published: false };
+  }
+}
+
+/**
+ * Publica se a loja esta vendendo.
+ *
+ * Nada e apagado quando as vendas param: a store-api le este aviso e deixa de
+ * entregar catalogo e de aceitar pedido. Religar volta tudo na hora.
+ */
+async function publishStoreStatus() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const config = await prisma.storeConfig.findFirst({ orderBy: { createdAt: "asc" } });
+
+    const value = {
+      salesEnabled: config ? config.salesEnabled : true,
+      closedTitle: config?.closedTitle || "",
+      closedMessage: config?.closedMessage || "",
+    };
+
+    await store.storeSetting.upsert({
+      where: { key: "status" },
+      update: { value },
+      create: { key: "status", value },
+    });
+
+    return { published: true, salesEnabled: value.salesEnabled };
+  } catch (error) {
+    console.error("Falha ao publicar o estado da loja.", error.message);
+    return { published: false };
+  }
+}
+
+module.exports = {
+  isStoreConfigured,
+  publishAll,
+  publishPaymentMethods,
+  publishProduct,
+  publishSettings,
+  publishStoreStatus,
+  unpublishProduct,
+};

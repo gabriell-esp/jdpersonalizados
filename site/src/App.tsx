@@ -408,6 +408,12 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
   const [isDragOver, setIsDragOver] = useState(false);
   const previewArtUrl = imageUrl || assetUrl(selectedPredefinedArt?.url);
 
+  // O catalogo publica todas as fotos do produto, mas a tela so mostrava a
+  // primeira: as demais ficavam invisiveis para quem estava comprando.
+  const fotos = (product.images || []).map(assetUrl).filter(Boolean);
+  const [fotoAtual, setFotoAtual] = useState(0);
+  const fotoEmExibicao = fotos[Math.min(fotoAtual, fotos.length - 1)] || '';
+
   const variantLabel = (option: ProductVariant) =>
     [option.color, option.size].filter(Boolean).join(' / ') || 'Padrao';
 
@@ -448,10 +454,14 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
           <div className="product-gradient rounded-[3rem] border border-white/10 p-12 aspect-square flex items-center justify-center relative overflow-hidden group">
             {/* The "Product" Mockup Background */}
              <div className="absolute inset-0 bg-brand-accent/5 blur-[120px] rounded-full opacity-50" />
-             {assetUrl(product.images?.[0]) && (
+             {fotoEmExibicao && (
                <img
-                 src={assetUrl(product.images[0])}
-                 alt={`Previa do produto ${product.name} para personalizacao`}
+                 src={fotoEmExibicao}
+                 alt={
+                   fotos.length > 1
+                     ? `${product.name} - foto ${fotoAtual + 1} de ${fotos.length}`
+                     : `Previa do produto ${product.name} para personalizacao`
+                 }
                  className="pointer-events-none h-full w-full object-contain opacity-90 drop-shadow-[0_35px_35px_rgba(0,0,0,0.8)]"
                  referrerPolicy="no-referrer"
                />
@@ -493,6 +503,33 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                 <div className="glass px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest text-white/65">Visualização Digital</div>
              </div>
           </div>
+
+          {/* Miniaturas: so aparecem quando o produto tem mais de uma foto */}
+          {fotos.length > 1 && (
+            <div className="mt-4 flex flex-wrap gap-3">
+              {fotos.map((foto, indice) => (
+                <button
+                  key={foto}
+                  type="button"
+                  onClick={() => setFotoAtual(indice)}
+                  aria-label={`Ver foto ${indice + 1} de ${fotos.length}`}
+                  aria-current={indice === fotoAtual ? 'true' : undefined}
+                  className={cn(
+                    'h-20 w-20 overflow-hidden rounded-2xl border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                    indice === fotoAtual ? 'border-brand-accent' : 'border-white/10 opacity-60 hover:opacity-100',
+                  )}
+                >
+                  <img
+                    src={foto}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-full w-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Controls Panel */}
@@ -779,6 +816,7 @@ const Checkout = ({
   onOpenLegal,
   submitting,
   error,
+  formasDePagamento,
 }: {
   items: CartItem[];
   onComplete: (formData: CheckoutFormData) => void;
@@ -787,6 +825,8 @@ const Checkout = ({
   onOpenLegal: (page: LegalPageKey) => void;
   submitting: boolean;
   error: string;
+  /** Formas liberadas para o site, configuradas no painel. */
+  formasDePagamento: string[];
 }) => {
   const [formData, setFormData] = useState<CheckoutFormData>({
     name: '',
@@ -961,7 +1001,9 @@ const Checkout = ({
             <div className="glass rounded-2xl border-brand-accent/30 bg-brand-accent/5 p-6">
               <div className="mb-2 flex items-center gap-3 text-brand-accent">
                 <CreditCard size={20} aria-hidden="true" />
-                <span className="font-bold">Cartao ou PIX</span>
+                <span className="font-bold">
+                  {formasDePagamento.length > 0 ? formasDePagamento.join(' · ') : 'Cartao ou PIX'}
+                </span>
               </div>
               <p className="text-sm text-gray-300">
                 Depois de confirmar, enviamos por e-mail o link de pagamento em ambiente seguro. Nenhum dado de cartao
@@ -1189,8 +1231,7 @@ const PaginaNaoEncontrada = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
-    document.title = `Página não encontrada | ${company.tradeName || 'JD Personalizações'}`;
-  }, [company.tradeName]);
+  }, []);
 
   const sugestoes = produtos.slice(0, 3);
 
@@ -1403,8 +1444,7 @@ const LegalPage = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
-    document.title = `${doc.title} | ${company.tradeName || 'JD Personalizacoes'}`;
-  }, [page, doc.title, company.tradeName]);
+  }, [page]);
 
   return (
     <main id="conteudo" className="min-h-screen pt-32 pb-20">
@@ -1590,6 +1630,12 @@ export default function App() {
   const [company, setCompany] = useState<CompanyLegal>({});
   const [categories, setCategories] = useState<StoreCategory[]>([]);
   const [activeCategory, setActiveCategory] = useState('');
+  const [lojaStatus, setLojaStatus] = useState<{
+    salesEnabled: boolean;
+    closedTitle?: string;
+    closedMessage?: string;
+  }>({ salesEnabled: true });
+  const [formasDePagamento, setFormasDePagamento] = useState<string[]>([]);
   const [legalPage, setLegalPage] = useState<LegalPageKey | null>(null);
   const [consent, setConsent] = useState<ConsentChoice | null>(() => readConsent());
   const [askConsent, setAskConsent] = useState(() => readConsent() === null);
@@ -1601,6 +1647,27 @@ export default function App() {
   const produtosVisiveis = activeCategory
     ? products.filter((p) => p.categorySlug === activeCategory)
     : products;
+
+  // O titulo da aba sai de um lugar so, a partir do que esta na tela: antes
+  // cada pagina escrevia o seu e ninguem devolvia ao sair, entao a aba ficava
+  // presa em "Pagina nao encontrada" depois de voltar para a loja.
+  useEffect(() => {
+    const marca = company.tradeName || 'JD Personalizações';
+
+    const titulo = legalPage
+      ? `${legalPageTitles[legalPage]} | ${marca}`
+      : selectedProduct
+        ? `${selectedProduct.name} | ${marca}`
+        : currentPage === 'nao-encontrada'
+          ? `Página não encontrada | ${marca}`
+          : currentPage === 'checkout'
+            ? `Checkout | ${marca}`
+            : currentPage === 'pedido-confirmado'
+              ? `Pedido registrado | ${marca}`
+              : marca;
+
+    document.title = titulo;
+  }, [currentPage, legalPage, selectedProduct, company.tradeName]);
 
   const abrirLegal = (page: LegalPageKey) => {
     setLegalPage(page);
@@ -1619,6 +1686,28 @@ export default function App() {
       .then((res) => (res.ok ? res.json() : {}))
       .then((data) => setCompany(data || {}))
       .catch(() => setCompany({}));
+
+    // Estado da loja: com as vendas suspensas o site continua no ar, mas sem
+    // catalogo e sem checkout
+    fetch('/api/catalog/settings/status')
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data: { salesEnabled?: boolean; closedTitle?: string; closedMessage?: string }) =>
+        setLojaStatus({
+          salesEnabled: data?.salesEnabled !== false,
+          closedTitle: data?.closedTitle,
+          closedMessage: data?.closedMessage,
+        }),
+      )
+      .catch(() => undefined);
+
+    // Formas de pagamento liberadas para o site
+    fetch('/api/catalog/settings/payments')
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data: { methods?: { name: string }[] }) => {
+        const lista = Array.isArray(data?.methods) ? data.methods : [];
+        setFormasDePagamento(lista.map((m) => m.name).filter(Boolean));
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -1758,27 +1847,56 @@ export default function App() {
             <Hero onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })} />
             
             <section id="shop" className="container mx-auto px-6 py-24">
-              <SectionHeading
-                title={categoriaAtual ? categoriaAtual.name : 'Nossos produtos'}
-                subtitle={
-                  categoriaAtual
-                    ? `Pecas da categoria ${categoriaAtual.name}, prontas para receber a sua personalizacao.`
-                    : 'Pecas feitas sob medida para o seu nome, a sua marca ou a sua historia.'
-                }
-              />
+              {/* Vendas suspensas: o site segue no ar, com o recado no lugar
+                  do catalogo. Nada foi apagado - e so o sistema interno que
+                  parou de entregar os produtos. */}
+              {!lojaStatus.salesEnabled ? (
+                <div className="mx-auto max-w-2xl rounded-[2rem] border border-white/10 bg-white/[0.03] px-8 py-14 text-center">
+                  <h2 className="text-3xl font-bold md:text-4xl">
+                    {lojaStatus.closedTitle || 'Estamos preparando novidades'}
+                  </h2>
 
-              {produtosVisiveis.length === 0 ? (
-                <p className="text-center text-gray-300">
-                  {products.length === 0
-                    ? 'Nosso catalogo esta sendo atualizado. Volte em instantes.'
-                    : 'Nenhum produto nesta categoria por enquanto.'}
-                </p>
-              ) : (
-                <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-4">
-                  {produtosVisiveis.map((p) => (
-                    <ProductCard key={p.id} product={p} onSelect={setSelectedProduct} />
-                  ))}
+                  <p className="mt-6 leading-relaxed text-gray-300">
+                    {lojaStatus.closedMessage ||
+                      'Nossa loja esta em manutencao e volta em breve.'}
+                  </p>
+
+                  {company.phone && (
+                    <a
+                      href={`https://wa.me/55${String(company.phone).replace(/\D/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-8 inline-flex h-12 items-center justify-center rounded-xl border border-brand-accent/40 bg-brand-accent/10 px-6 text-xs font-bold uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                    >
+                      Falar no WhatsApp
+                    </a>
+                  )}
                 </div>
+              ) : (
+                <>
+                  <SectionHeading
+                    title={categoriaAtual ? categoriaAtual.name : 'Nossos produtos'}
+                    subtitle={
+                      categoriaAtual
+                        ? `Pecas da categoria ${categoriaAtual.name}, prontas para receber a sua personalizacao.`
+                        : 'Pecas feitas sob medida para o seu nome, a sua marca ou a sua historia.'
+                    }
+                  />
+
+                  {produtosVisiveis.length === 0 ? (
+                    <p className="text-center text-gray-300">
+                      {products.length === 0
+                        ? 'Nosso catalogo esta sendo atualizado. Volte em instantes.'
+                        : 'Nenhum produto nesta categoria por enquanto.'}
+                    </p>
+                  ) : (
+                    <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-4">
+                      {produtosVisiveis.map((p) => (
+                        <ProductCard key={p.id} product={p} onSelect={setSelectedProduct} />
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
             
@@ -1842,6 +1960,7 @@ export default function App() {
               onOpenLegal={abrirLegal}
               submitting={enviandoPedido}
               error={erroPedido}
+              formasDePagamento={formasDePagamento}
             />
           </motion.div>
         )}

@@ -3,6 +3,7 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const prisma = require("../lib/prisma");
 const { normalizeCustomerDocument } = require("../lib/documents");
+const { exigirVendasAbertas } = require("../lib/storeStatus");
 
 const router = express.Router();
 
@@ -120,7 +121,7 @@ async function buildItems(rawItems) {
   return { items, subtotal: Number(subtotal.toFixed(2)) };
 }
 
-router.post("/", checkoutLimiter, async (req, res) => {
+router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
   try {
     const body = req.body || {};
     const customerName = String(body.customerName || "").trim();

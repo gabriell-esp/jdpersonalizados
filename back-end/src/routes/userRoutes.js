@@ -156,7 +156,64 @@ router.get("/", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
     select: selectUser(),
   });
 
-  return res.json(users.map(mapUser));
+  // Convites ainda nao aceitos entram na mesma lista: quem convidou precisa
+  // ver que a pessoa esta no sistema, mesmo que ainda nao tenha se cadastrado.
+  const convites = await prisma.userInvite.findMany({
+    where: { usedAt: null, expiresAt: { gt: new Date() } },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const cargos = convites.length
+    ? await prisma.role.findMany({
+        where: { id: { in: convites.map((c) => c.roleId).filter(Boolean) } },
+        select: { id: true, name: true, commissionPercent: true },
+      })
+    : [];
+
+  const cargoPorId = new Map(cargos.map((c) => [c.id, c]));
+
+  const pendentes = convites.map((convite) => {
+    const cargo = convite.roleId ? cargoPorId.get(convite.roleId) : null;
+
+    return {
+      id: `invite:${convite.id}`,
+      inviteId: convite.id,
+      isPending: true,
+      name: "Aguardando cadastro",
+      email: null,
+      username: null,
+      role: convite.role,
+      isActive: false,
+      createdAt: convite.createdAt,
+      acceptedAt: null,
+      expiresAt: convite.expiresAt,
+      inviteLink: `${dashboardBaseUrl()}/invite?token=${convite.token}`,
+      roleId: convite.roleId,
+      cargo: cargo ? { ...cargo, commissionPercent: Number(cargo.commissionPercent) } : null,
+      commissionPercent: null,
+      effectiveCommission: cargo ? Number(cargo.commissionPercent) : 0,
+    };
+  });
+
+  return res.json([...pendentes, ...users.map(mapUser)]);
+});
+
+/** Cancela um convite que ainda nao foi aceito. */
+router.delete("/invites/:id", authMiddleware, permissionMiddleware("users.manage"), async (req, res) => {
+  try {
+    const convite = await prisma.userInvite.findUnique({ where: { id: req.params.id } });
+
+    if (!convite) return res.status(404).json({ message: "Convite nao encontrado." });
+    if (convite.usedAt) {
+      return res.status(400).json({ message: "Este convite ja foi aceito. Remova o usuario." });
+    }
+
+    await prisma.userInvite.delete({ where: { id: convite.id } });
+    return res.status(204).send();
+  } catch (error) {
+    console.error("Falha ao cancelar convite:", error.message);
+    return res.status(500).json({ message: "Nao foi possivel cancelar o convite." });
+  }
 });
 
 /**

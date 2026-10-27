@@ -7,6 +7,7 @@ import {
   Barcode,
   CheckCircle2,
   ChevronRight,
+  Copy,
   CreditCard,
   Eye,
   EyeOff,
@@ -58,7 +59,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, Invoice, Order, OrderItem, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration } from './types';
+import { AdminUser, Category, CnpjLookup, Customer, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -1815,6 +1816,22 @@ function SalesManagement({
   const [message, setMessage] = useState('');
   const [lastSale, setLastSale] = useState<Order | null>(null);
 
+  // Cliente ja cadastrado e formas liberadas para este PDV
+  const [formasDePagamento, setFormasDePagamento] = useState<string[]>(paymentMethods);
+  const [clienteSalvo, setClienteSalvo] = useState<Customer | null>(null);
+  const [buscandoCliente, setBuscandoCliente] = useState(false);
+  const [avisoCliente, setAvisoCliente] = useState('');
+
+  useEffect(() => {
+    carregarFormasDePagamento('pdv').then((lista) => {
+      setFormasDePagamento(lista);
+      setCustomer((atual) => ({
+        ...atual,
+        paymentMethod: lista.includes(atual.paymentMethod) ? atual.paymentMethod : lista[0],
+      }));
+    });
+  }, []);
+
   const availableProducts = useMemo(() => {
     const query = productQuery.trim().toLowerCase();
     return products
@@ -1857,6 +1874,66 @@ function SalesManagement({
       ...current,
       customerDocument: current.customerType === 'cnpj' ? formatCnpj(value) : formatCpf(value),
     }));
+  };
+
+  /** Preenche o formulario com um cliente, venha do cadastro ou da Receita. */
+  const aplicarCliente = (cliente: Customer, origem: 'cadastro' | 'receita') => {
+    const endereco = [
+      [cliente.address, cliente.number].filter(Boolean).join(', '),
+      cliente.district,
+      [cliente.city, cliente.uf].filter(Boolean).join(' - '),
+      cliente.cep ? `CEP ${cliente.cep}` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    setCustomer((atual) => ({
+      ...atual,
+      customerName: cliente.name || cliente.legalName || atual.customerName,
+      phone: cliente.phone || atual.phone,
+      address: endereco || atual.address,
+    }));
+
+    setClienteSalvo(origem === 'cadastro' ? cliente : null);
+    setAvisoCliente(
+      origem === 'cadastro' ? 'Cliente ja cadastrado: dados preenchidos.' : 'Dados trazidos da Receita Federal.',
+    );
+  };
+
+  /** Ao sair do campo do documento, procura o cliente no cadastro. */
+  const procurarCliente = async () => {
+    if (!isDocumentValid || documentDigits.length < 11) return;
+
+    setBuscandoCliente(true);
+    setAvisoCliente('');
+
+    try {
+      const cliente = await buscarClientePorDocumento(documentDigits);
+      if (cliente) aplicarCliente(cliente, 'cadastro');
+      else setClienteSalvo(null);
+    } finally {
+      setBuscandoCliente(false);
+    }
+  };
+
+  /** Traz os dados da empresa pelo CNPJ, sem redigitar nada. */
+  const puxarDaReceita = async () => {
+    setBuscandoCliente(true);
+    setAvisoCliente('');
+    setMessage('');
+
+    try {
+      const consulta = await consultarCnpjNaReceita(customer.customerDocument);
+      aplicarCliente(consulta.cliente, consulta.jaCadastrado ? 'cadastro' : 'receita');
+
+      if (consulta.situacao && !/ativa/i.test(consulta.situacao)) {
+        setAvisoCliente(`Atencao: situacao cadastral "${consulta.situacao}".`);
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel consultar o CNPJ.');
+    } finally {
+      setBuscandoCliente(false);
+    }
   };
 
   const addProduct = (product: Product, variant?: ProductVariant) => {
@@ -2005,6 +2082,18 @@ function SalesManagement({
 
       if (!response.ok) {
         throw new Error(data.message || 'Nao foi possivel registrar a venda.');
+      }
+
+      // Guarda o cliente para a proxima venda. Depois do pedido registrado,
+      // de proposito: falhar aqui nao pode derrubar uma venda ja feita.
+      if (documentDigits.length >= 11 && isDocumentValid) {
+        await guardarCliente({
+          type: customer.customerType,
+          document: customer.customerDocument,
+          name: customer.customerName.trim(),
+          phone: customer.phone.trim(),
+          source: clienteSalvo ? clienteSalvo.source : 'pdv-painel',
+        });
       }
 
       onSaleRegistered(data);
@@ -2402,20 +2491,41 @@ function SalesManagement({
                       <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
                         {isCnpj ? 'CNPJ' : 'CPF'} (opcional)
                       </span>
-                      <input
-                        inputMode="numeric"
-                        value={customer.customerDocument}
-                        onChange={(event) => changeDocument(event.target.value)}
-                        className={cn(
-                          'h-12 w-full rounded-xl border bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20',
-                          showDocumentError
-                            ? 'border-red-400/60 focus:border-red-400'
-                            : isDocumentValid
-                              ? 'border-emerald-400/50 focus:border-emerald-400'
-                              : 'border-white/10 focus:border-brand-accent',
+                      <div className="flex gap-2">
+                        <input
+                          inputMode="numeric"
+                          value={customer.customerDocument}
+                          onChange={(event) => changeDocument(event.target.value)}
+                          onBlur={procurarCliente}
+                          className={cn(
+                            'h-12 w-full flex-1 rounded-xl border bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20',
+                            showDocumentError
+                              ? 'border-red-400/60 focus:border-red-400'
+                              : isDocumentValid
+                                ? 'border-emerald-400/50 focus:border-emerald-400'
+                                : 'border-white/10 focus:border-brand-accent',
+                          )}
+                          placeholder={isCnpj ? '00.000.000/0000-00' : '000.000.000-00'}
+                        />
+
+                        {/* So no CNPJ: a Receita nao tem base publica de CPF */}
+                        {isCnpj && (
+                          <button
+                            type="button"
+                            onClick={puxarDaReceita}
+                            disabled={buscandoCliente || !isDocumentValid}
+                            className="h-12 shrink-0 rounded-xl border border-brand-accent/40 bg-brand-accent/10 px-4 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/20 disabled:opacity-40"
+                          >
+                            {buscandoCliente ? '...' : 'Buscar'}
+                          </button>
                         )}
-                        placeholder={isCnpj ? '00.000.000/0000-00' : '000.000.000-00'}
-                      />
+                      </div>
+
+                      {avisoCliente && (
+                        <p className="text-[10px] font-bold uppercase leading-relaxed text-brand-accent">
+                          {avisoCliente}
+                        </p>
+                      )}
                       {showDocumentError && (
                         <p className="text-[10px] font-bold uppercase leading-relaxed text-red-200/80">
                           {isCnpj ? 'CNPJ invalido' : 'CPF invalido'}
@@ -2459,7 +2569,7 @@ function SalesManagement({
                         onChange={(event) => setCustomer((c) => ({ ...c, paymentMethod: event.target.value }))}
                         className="h-12 w-full rounded-xl border border-white/10 bg-[#07111d] px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
                       >
-                        {paymentMethods.map((method) => (
+                        {formasDePagamento.map((method) => (
                           <option key={method} value={method}>
                             {method}
                           </option>
@@ -5505,6 +5615,57 @@ async function apiCargos<T>(rota: string, init?: RequestInit): Promise<T> {
   return dados as T;
 }
 
+// --- Clientes no PDV ---
+//
+// Os dois PDVs (o do painel e o do vendedor) usam as mesmas chamadas: buscar
+// pelo documento, trazer da Receita e guardar depois da venda. Mantidas aqui
+// para as duas telas nao saírem do mesmo lugar.
+
+/** Procura um cliente ja cadastrado pelo documento. Devolve null se nao houver. */
+async function buscarClientePorDocumento(documento: string) {
+  const digitos = onlyDigits(documento);
+  if (digitos.length < 11) return null;
+
+  try {
+    return await apiCargos<Customer>(`/api/customers/documento/${digitos}`);
+  } catch {
+    // 404 e o caso normal: cliente novo
+    return null;
+  }
+}
+
+/** Traz os dados da empresa da base publica da Receita. */
+async function consultarCnpjNaReceita(cnpj: string) {
+  return apiCargos<CnpjLookup>(`/api/customers/cnpj/${onlyDigits(cnpj)}`);
+}
+
+/**
+ * Guarda o cliente depois da venda.
+ *
+ * Falhar aqui nao pode derrubar a venda: o pedido ja foi registrado, e o
+ * cadastro e uma comodidade para a proxima vez.
+ */
+async function guardarCliente(dados: Partial<Customer> & { document: string; name: string }) {
+  try {
+    return await apiCargos<Customer>('/api/customers', {
+      method: 'POST',
+      body: JSON.stringify(dados),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Formas de pagamento liberadas num canal, com reserva se a chamada falhar. */
+async function carregarFormasDePagamento(canal: 'pdv' | 'seller') {
+  try {
+    const lista = await apiCargos<PaymentMethodConfig[]>(`/api/payment-methods?canal=${canal}`);
+    return lista.length > 0 ? lista.map((m) => m.name) : paymentMethods;
+  } catch {
+    return paymentMethods;
+  }
+}
+
 const cargoVazio = {
   name: '',
   description: '',
@@ -6028,6 +6189,34 @@ function UserManagement({
 
   const cargoEscolhido = cargos.find((cargo) => cargo.id === form.roleId) || null;
 
+  const copiarConvite = async (convite: AdminUser) => {
+    if (!convite.inviteLink) return;
+
+    try {
+      await navigator.clipboard.writeText(convite.inviteLink);
+      setCopyToast('Link do convite copiado.');
+    } catch {
+      // Navegador sem acesso a area de transferencia: mostra o link na tela
+      setInviteLink(convite.inviteLink);
+      setMessage('Copie o link abaixo e envie para a pessoa.');
+    }
+  };
+
+  const cancelarConvite = async (convite: AdminUser) => {
+    if (!convite.inviteId) return;
+    if (!window.confirm('Cancelar este convite? O link deixa de funcionar.')) return;
+
+    setMessage('');
+
+    try {
+      await apiCargos(`/users/invites/${convite.inviteId}`, { method: 'DELETE' });
+      onUserDeleted(convite.id);
+      setMessage('Convite cancelado.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel cancelar o convite.');
+    }
+  };
+
   const openUserEditor = (user: AdminUser) => {
     setErroEdicao('');
     setEditingUser(user);
@@ -6253,23 +6442,70 @@ function UserManagement({
               <div className="divide-y divide-white/5">
                 {users.map((user) => (
                   <div key={user.id} className="grid gap-4 px-5 py-4 md:grid-cols-[1fr_180px_48px] md:items-center">
-                    <div>
-                      <div className="text-sm font-black uppercase">{user.name}</div>
-                      <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/25 md:hidden">{roleLabels[user.role]}</div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={cn('text-sm font-black uppercase', user.isPending && 'text-white/45')}>
+                          {user.isPending ? 'Convite enviado' : user.name}
+                        </span>
+
+                        {user.isPending && (
+                          <span className="rounded-full border border-amber-300/35 bg-amber-300/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-200">
+                            Aguardando cadastro
+                          </span>
+                        )}
+                      </div>
+
+                      {user.isPending ? (
+                        <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/25">
+                          {user.cargo?.name || roleLabels[user.role]}
+                          {user.expiresAt
+                            ? ` · vale ate ${new Date(user.expiresAt).toLocaleDateString('pt-BR')}`
+                            : ''}
+                        </div>
+                      ) : (
+                        <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/25 md:hidden">
+                          {user.cargo?.name || roleLabels[user.role]}
+                        </div>
+                      )}
                     </div>
+
                     <div className="hidden md:block">
                       <span className="rounded-full border border-white/10 px-3 py-1 text-[10px] font-black uppercase text-white/45">
-                        {roleLabels[user.role]}
+                        {user.cargo?.name || roleLabels[user.role]}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openUserEditor(user)}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-accent/20 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10 md:justify-self-end"
-                      aria-label={`Editar ${user.name}`}
-                    >
-                      <Pencil size={16} />
-                    </button>
+
+                    {user.isPending ? (
+                      <div className="flex gap-2 md:justify-self-end">
+                        <button
+                          type="button"
+                          onClick={() => copiarConvite(user)}
+                          className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-accent/20 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
+                          aria-label="Copiar o link do convite"
+                          title="Copiar o link do convite"
+                        >
+                          <Copy size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => cancelarConvite(user)}
+                          className="flex h-10 w-10 items-center justify-center rounded-xl border border-red-400/25 text-red-300 transition hover:border-red-400/60 hover:bg-red-500/10"
+                          aria-label="Cancelar o convite"
+                          title="Cancelar o convite"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openUserEditor(user)}
+                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-accent/20 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10 md:justify-self-end"
+                        aria-label={`Editar ${user.name}`}
+                      >
+                        <Pencil size={16} />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -6467,6 +6703,358 @@ function UserManagement({
   );
 }
 
+// --- Estado da loja e formas de pagamento ---
+
+type StoreConfig = {
+  id: string;
+  salesEnabled: boolean;
+  closedTitle: string;
+  closedMessage: string;
+};
+
+/** Liga e desliga as vendas do site, sem apagar o catalogo. */
+function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
+  const [config, setConfig] = useState<StoreConfig | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    apiCargos<StoreConfig>('/api/store-config')
+      .then(setConfig)
+      .catch((e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar.'))
+      .finally(() => setCarregando(false));
+  }, []);
+
+  const salvar = async (mudanca: Partial<StoreConfig>) => {
+    setSalvando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<StoreConfig & { message?: string }>('/api/store-config', {
+        method: 'PUT',
+        body: JSON.stringify(mudanca),
+      });
+
+      setConfig(resposta);
+      setAviso(resposta.message || 'Salvo.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <h2 className="text-2xl font-black uppercase tracking-tight">Vendas do site</h2>
+      <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+        Suspender as vendas mantem o site no ar, mas sem catalogo e sem finalizar pedido. Serve para cadastrar
+        produtos com calma, sem ninguem comprando no meio. Nada e apagado: ao liberar de novo, o catalogo volta na
+        hora.
+      </p>
+
+      {carregando ? (
+        <p className="mt-8 text-sm font-bold uppercase tracking-widest text-white/40">Carregando...</p>
+      ) : config ? (
+        <>
+          <div
+            className={cn(
+              'mt-8 flex flex-col gap-5 rounded-3xl border p-6 sm:flex-row sm:items-center sm:justify-between',
+              config.salesEnabled
+                ? 'border-brand-accent/30 bg-brand-accent/5'
+                : 'border-amber-300/35 bg-amber-300/5',
+            )}
+          >
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Situacao atual</p>
+              <p
+                className={cn(
+                  'mt-1 text-2xl font-black uppercase',
+                  config.salesEnabled ? 'text-brand-accent' : 'text-amber-200',
+                )}
+              >
+                {config.salesEnabled ? 'Vendendo' : 'Vendas suspensas'}
+              </p>
+              <p className="mt-2 text-xs font-medium text-white/45">
+                {config.salesEnabled
+                  ? 'O catalogo aparece e o cliente consegue finalizar o pedido.'
+                  : 'O site esta no ar, mas sem produtos e sem checkout.'}
+              </p>
+            </div>
+
+            <AdminButton
+              variant={config.salesEnabled ? 'outline' : 'primary'}
+              className="h-12 shrink-0"
+              disabled={salvando}
+              onClick={() => salvar({ salesEnabled: !config.salesEnabled })}
+            >
+              {salvando
+                ? 'Salvando...'
+                : config.salesEnabled
+                  ? 'Suspender as vendas'
+                  : 'Liberar as vendas'}
+            </AdminButton>
+          </div>
+
+          <div className="mt-6 space-y-4">
+            <h3 className={fieldLabelClass}>O que o visitante ve com as vendas suspensas</h3>
+
+            <div>
+              <label htmlFor="loja-titulo" className={fieldLabelClass}>
+                Titulo
+              </label>
+              <input
+                id="loja-titulo"
+                className={`${inputClass} mt-2`}
+                value={config.closedTitle}
+                onChange={(e) => setConfig({ ...config, closedTitle: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="loja-mensagem" className={fieldLabelClass}>
+                Mensagem
+              </label>
+              <textarea
+                id="loja-mensagem"
+                className={`${textareaClass} mt-2`}
+                value={config.closedMessage}
+                onChange={(e) => setConfig({ ...config, closedMessage: e.target.value })}
+              />
+            </div>
+
+            <AdminButton
+              variant="ghost"
+              className="h-12"
+              disabled={salvando}
+              onClick={() => salvar({ closedTitle: config.closedTitle, closedMessage: config.closedMessage })}
+            >
+              <Save size={16} /> Salvar a mensagem
+            </AdminButton>
+          </div>
+        </>
+      ) : null}
+
+      {erro && (
+        <p role="alert" className="mt-6 rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="mt-6 rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-5 py-4 text-sm font-bold text-brand-accent">
+          {aviso}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Formas de pagamento e onde cada uma aparece. */
+function PaymentMethodSettings({ onVoltar }: { onVoltar: () => void }) {
+  const [metodos, setMetodos] = useState<PaymentMethodConfig[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [novo, setNovo] = useState('');
+  const [salvando, setSalvando] = useState('');
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+
+  const carregar = async () => {
+    try {
+      setMetodos(await apiCargos<PaymentMethodConfig[]>('/api/payment-methods'));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao carregar.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  useEffect(() => {
+    carregar();
+  }, []);
+
+  const alternar = async (metodo: PaymentMethodConfig, campo: 'showOnSite' | 'showOnPdv' | 'showOnSeller') => {
+    setSalvando(metodo.id);
+    setErro('');
+    setAviso('');
+
+    try {
+      const atualizado = await apiCargos<PaymentMethodConfig>(`/api/payment-methods/${metodo.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ [campo]: !metodo[campo] }),
+      });
+
+      setMetodos((atual) => atual.map((m) => (m.id === atualizado.id ? atualizado : m)));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
+    } finally {
+      setSalvando('');
+    }
+  };
+
+  const adicionar = async () => {
+    if (novo.trim().length < 2) return setErro('Informe o nome da forma de pagamento.');
+
+    setSalvando('novo');
+    setErro('');
+
+    try {
+      const criado = await apiCargos<PaymentMethodConfig>('/api/payment-methods', {
+        method: 'POST',
+        body: JSON.stringify({ name: novo.trim() }),
+      });
+
+      setMetodos((atual) => [...atual, criado]);
+      setNovo('');
+      setAviso('Forma de pagamento adicionada.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel adicionar.');
+    } finally {
+      setSalvando('');
+    }
+  };
+
+  const remover = async (metodo: PaymentMethodConfig) => {
+    if (!window.confirm(`Remover "${metodo.name}"? As vendas antigas mantem o que ja foi registrado.`)) return;
+
+    setSalvando(metodo.id);
+    setErro('');
+
+    try {
+      await apiCargos(`/api/payment-methods/${metodo.id}`, { method: 'DELETE' });
+      setMetodos((atual) => atual.filter((m) => m.id !== metodo.id));
+      setAviso('Forma de pagamento removida.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel remover.');
+    } finally {
+      setSalvando('');
+    }
+  };
+
+  const colunas: { campo: 'showOnSite' | 'showOnPdv' | 'showOnSeller'; titulo: string; dica: string }[] = [
+    { campo: 'showOnSite', titulo: 'Site', dica: 'Aparece no checkout da loja' },
+    { campo: 'showOnPdv', titulo: 'PDV do painel', dica: 'Aparece na venda feita aqui' },
+    { campo: 'showOnSeller', titulo: 'Vendedor externo', dica: 'Aparece no modulo do vendedor' },
+  ];
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <h2 className="text-2xl font-black uppercase tracking-tight">Formas de pagamento</h2>
+      <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+        Marque onde cada forma aparece. Sao tres lugares independentes: dinheiro faz sentido no balcao mas nao no
+        checkout do site, e um prazo especial pode ficar so com voce, fora do alcance do vendedor externo.
+      </p>
+
+      {carregando ? (
+        <p className="mt-8 text-sm font-bold uppercase tracking-widest text-white/40">Carregando...</p>
+      ) : (
+        <div className="mt-8 overflow-x-auto rounded-3xl border border-white/10">
+          <table className="w-full min-w-[560px] text-left">
+            <thead className="bg-white/5">
+              <tr>
+                <th className="px-5 py-4 text-[10px] font-black uppercase tracking-widest text-white/40">Forma</th>
+                {colunas.map((coluna) => (
+                  <th
+                    key={coluna.campo}
+                    className="px-4 py-4 text-center text-[10px] font-black uppercase tracking-widest text-white/40"
+                    title={coluna.dica}
+                  >
+                    {coluna.titulo}
+                  </th>
+                ))}
+                <th className="px-4 py-4" />
+              </tr>
+            </thead>
+
+            <tbody>
+              {metodos.map((metodo) => (
+                <tr key={metodo.id} className="border-t border-white/5">
+                  <td className="px-5 py-4 text-sm font-bold">{metodo.name}</td>
+
+                  {colunas.map((coluna) => (
+                    <td key={coluna.campo} className="px-4 py-4 text-center">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(metodo[coluna.campo])}
+                        disabled={salvando === metodo.id}
+                        onChange={() => alternar(metodo, coluna.campo)}
+                        aria-label={`${metodo.name} no ${coluna.titulo}`}
+                        className="h-5 w-5 accent-brand-accent"
+                      />
+                    </td>
+                  ))}
+
+                  <td className="px-4 py-4 text-right">
+                    <button
+                      type="button"
+                      onClick={() => remover(metodo)}
+                      disabled={salvando === metodo.id}
+                      aria-label={`Remover ${metodo.name}`}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-red-400/25 text-red-300 transition hover:border-red-400/60 hover:bg-red-500/10"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <div className="flex-1">
+          <label htmlFor="pagamento-novo" className="sr-only">
+            Nova forma de pagamento
+          </label>
+          <input
+            id="pagamento-novo"
+            className={inputClass}
+            value={novo}
+            placeholder="Ex.: Cartao de credito 6x"
+            onChange={(e) => setNovo(e.target.value)}
+          />
+        </div>
+
+        <AdminButton className="h-12 shrink-0" onClick={adicionar} disabled={salvando === 'novo'}>
+          <Plus size={16} /> Adicionar
+        </AdminButton>
+      </div>
+
+      {erro && (
+        <p role="alert" className="mt-6 rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="mt-6 rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-5 py-4 text-sm font-bold text-brand-accent">
+          {aviso}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function SettingsManagement() {
   const [activeModule, setActiveModule] = useState<string | null>(null);
   const [form, setForm] = useState<EmailSettingsFormState>(initialEmailSettingsForm);
@@ -6503,6 +7091,20 @@ function SettingsManagement() {
       title: 'Marketing',
       description: 'Pixel da Meta e rastreamento do site.',
       icon: Server,
+      enabled: true,
+    },
+    {
+      id: 'store-status',
+      title: 'Vendas do site',
+      description: 'Suspender ou liberar as vendas da loja publica.',
+      icon: ShoppingCart,
+      enabled: true,
+    },
+    {
+      id: 'payments',
+      title: 'Formas de pagamento',
+      description: 'O que aparece no site, no PDV e para o vendedor externo.',
+      icon: CreditCard,
       enabled: true,
     },
   ];
@@ -7114,6 +7716,10 @@ function SettingsManagement() {
             )}
           </section>
         )}
+
+        {activeModule === 'store-status' && <StoreStatusSettings onVoltar={() => setActiveModule(null)} />}
+
+        {activeModule === 'payments' && <PaymentMethodSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'integrations' && (
           <section className="glass rounded-[2rem] p-6 lg:p-8">
@@ -7921,9 +8527,23 @@ function PdvVendedor({
   const [estado, setEstado] = useState('SC');
   const [cep, setCep] = useState('');
 
+  // As formas liberadas para o vendedor externo vem da configuracao da loja
+  const [formasDePagamento, setFormasDePagamento] = useState<string[]>(paymentMethods);
   const [pagamento, setPagamento] = useState(paymentMethods[0]);
   const [descontoPercent, setDescontoPercent] = useState('');
   const [observacoes, setObservacoes] = useState('');
+
+  // Cliente ja cadastrado: some redigitacao e evita cadastro duplicado
+  const [clienteSalvo, setClienteSalvo] = useState<Customer | null>(null);
+  const [buscandoCliente, setBuscandoCliente] = useState(false);
+  const [avisoCliente, setAvisoCliente] = useState('');
+
+  useEffect(() => {
+    carregarFormasDePagamento('seller').then((lista) => {
+      setFormasDePagamento(lista);
+      setPagamento((atual) => (lista.includes(atual) ? atual : lista[0]));
+    });
+  }, []);
 
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
@@ -8055,8 +8675,64 @@ function PdvVendedor({
         .join(', ')
     : '';
 
+  /** Preenche o formulario com um cliente, venha do cadastro ou da Receita. */
+  const aplicarCliente = (cliente: Customer, origem: 'cadastro' | 'receita') => {
+    setNome(cliente.name || cliente.legalName || '');
+    if (cliente.phone) setTelefone(cliente.phone);
+    if (cliente.address) setRua(cliente.address);
+    if (cliente.number) setNumero(cliente.number);
+    if (cliente.district) setBairro(cliente.district);
+    if (cliente.city) setCidade(cliente.city);
+    if (cliente.uf) setEstado(cliente.uf);
+    if (cliente.cep) setCep(cliente.cep);
+
+    setClienteSalvo(origem === 'cadastro' ? cliente : null);
+    setAvisoCliente(
+      origem === 'cadastro' ? 'Cliente ja cadastrado: dados preenchidos.' : 'Dados trazidos da Receita Federal.',
+    );
+  };
+
+  /** Ao sair do campo do documento, procura o cliente no cadastro. */
+  const procurarCliente = async () => {
+    const digitos = onlyDigits(documento);
+    if (digitos.length < 11 || !documentoValido) return;
+
+    setBuscandoCliente(true);
+    setAvisoCliente('');
+
+    try {
+      const cliente = await buscarClientePorDocumento(digitos);
+      if (cliente) aplicarCliente(cliente, 'cadastro');
+      else setClienteSalvo(null);
+    } finally {
+      setBuscandoCliente(false);
+    }
+  };
+
+  /** Traz os dados da empresa pelo CNPJ, sem o vendedor digitar nada. */
+  const puxarDaReceita = async () => {
+    setBuscandoCliente(true);
+    setAvisoCliente('');
+    setErro('');
+
+    try {
+      const consulta = await consultarCnpjNaReceita(documento);
+      aplicarCliente(consulta.cliente, consulta.jaCadastrado ? 'cadastro' : 'receita');
+
+      if (consulta.situacao && !/ativa/i.test(consulta.situacao)) {
+        setAvisoCliente(`Atencao: situacao cadastral "${consulta.situacao}".`);
+      }
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel consultar o CNPJ.');
+    } finally {
+      setBuscandoCliente(false);
+    }
+  };
+
   const limpar = () => {
     setLinhas([]);
+    setClienteSalvo(null);
+    setAvisoCliente('');
     setNome('');
     setTelefone('');
     setDocumento('');
@@ -8117,6 +8793,24 @@ function PdvVendedor({
           })),
         }),
       });
+
+      // Guarda o cliente para a proxima venda. Depois do pedido registrado,
+      // e de proposito: falhar aqui nao pode derrubar uma venda ja feita.
+      if (onlyDigits(documento).length >= 11) {
+        await guardarCliente({
+          type: tipoDocumento,
+          document: documento,
+          name: nome.trim(),
+          phone: telefone.trim(),
+          cep,
+          address: rua.trim(),
+          number: numero.trim(),
+          district: bairro.trim(),
+          city: cidade.trim(),
+          uf: estado,
+          source: clienteSalvo ? clienteSalvo.source : 'pdv-vendedor',
+        });
+      }
 
       onVendaRegistrada(venda);
       setConcluida(venda);
@@ -8444,18 +9138,38 @@ function PdvVendedor({
           <label htmlFor="pdv-documento" className={rotuloVendedor}>
             {tipoDocumento.toUpperCase()}
           </label>
-          <input
-            id="pdv-documento"
-            value={documento}
-            inputMode="numeric"
-            onChange={(e) =>
-              setDocumento(tipoDocumento === 'cnpj' ? formatCnpj(e.target.value) : formatCpf(e.target.value))
-            }
-            placeholder={tipoDocumento === 'cnpj' ? '00.000.000/0000-00' : '000.000.000-00'}
-            className={cn(campoVendedor, !documentoValido && 'border-red-400/60')}
-          />
+          <div className="flex gap-2">
+            <input
+              id="pdv-documento"
+              value={documento}
+              inputMode="numeric"
+              onChange={(e) =>
+                setDocumento(tipoDocumento === 'cnpj' ? formatCnpj(e.target.value) : formatCpf(e.target.value))
+              }
+              onBlur={procurarCliente}
+              placeholder={tipoDocumento === 'cnpj' ? '00.000.000/0000-00' : '000.000.000-00'}
+              className={cn(campoVendedor, 'flex-1', !documentoValido && 'border-red-400/60')}
+            />
+
+            {/* So no CNPJ: a Receita nao tem base publica de CPF */}
+            {tipoDocumento === 'cnpj' && (
+              <button
+                type="button"
+                onClick={puxarDaReceita}
+                disabled={buscandoCliente || !documentoValido || onlyDigits(documento).length < 14}
+                className="h-14 shrink-0 rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-4 text-[10px] font-black uppercase tracking-widest text-brand-accent transition active:scale-95 disabled:opacity-40"
+              >
+                {buscandoCliente ? '...' : 'Buscar'}
+              </button>
+            )}
+          </div>
+
           {!documentoValido && (
             <p className="mt-2 text-xs font-bold text-red-300">{tipoDocumento.toUpperCase()} invalido</p>
+          )}
+
+          {avisoCliente && (
+            <p className="mt-2 text-xs font-bold text-brand-accent">{avisoCliente}</p>
           )}
         </div>
 
@@ -8575,7 +9289,7 @@ function PdvVendedor({
             onChange={(e) => setPagamento(e.target.value)}
             className={selectVendedor}
           >
-            {paymentMethods.map((metodo) => (
+            {formasDePagamento.map((metodo) => (
               <option key={metodo} value={metodo}>
                 {metodo}
               </option>

@@ -246,6 +246,50 @@ export interface AdminUser {
   effectiveCommission?: number;
   /** O que a pessoa pode fazer, vindo do cargo. */
   permissions?: string[];
+  /** Convite gerado e ainda nao aceito: aparece na lista como pendente. */
+  isPending?: boolean;
+  inviteId?: string;
+  inviteLink?: string;
+  expiresAt?: string;
+}
+
+/** Dados que a consulta de CNPJ traz prontos para o formulario. */
+export interface CnpjLookup {
+  cliente: Customer;
+  jaCadastrado: boolean;
+  situacao: string;
+  atividade: string;
+}
+
+/** Forma de pagamento e onde ela aparece. */
+export interface PaymentMethodConfig {
+  id: string;
+  name: string;
+  slug: string;
+  position: number;
+  showOnSite: boolean;
+  showOnPdv: boolean;
+  showOnSeller: boolean;
+}
+
+/** Cliente cadastrado, puxado no PDV pelo documento, telefone ou nome. */
+export interface Customer {
+  id: string;
+  type: 'cpf' | 'cnpj';
+  document: string;
+  name: string;
+  legalName: string;
+  email: string;
+  phone: string;
+  cep: string;
+  address: string;
+  number: string;
+  complement: string;
+  district: string;
+  city: string;
+  uf: string;
+  notes: string;
+  source: string;
 }
 
 export interface Role {

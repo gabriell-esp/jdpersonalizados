@@ -343,6 +343,72 @@ model EmailConfig {
   updatedAt DateTime @updatedAt
 }
 
+/// Formas de pagamento que o lojista mantem. Cada uma pode ser liberada em
+/// um lugar e escondida em outro: o site, o PDV do painel e o modulo do
+/// vendedor externo sao independentes.
+/// Clientes da loja.
+///
+/// Guardar o cliente evita redigitar tudo a cada venda: no PDV do painel e no
+/// modulo do vendedor basta buscar pelo documento, telefone ou nome. O
+/// documento e unico quando informado, para o mesmo cliente nao entrar duas
+/// vezes.
+model Customer {
+  id        String @id @default(uuid())
+  type      String @default("cpf")
+  document  String @unique
+  name      String
+  /// Razao social, quando o cliente e pessoa juridica
+  legalName String @default("")
+  email     String @default("")
+  phone     String @default("")
+
+  cep        String @default("")
+  address    String @default("")
+  number     String @default("")
+  complement String @default("")
+  district   String @default("")
+  city       String @default("")
+  uf         String @default("")
+
+  notes String @default("")
+
+  /// De onde vieram os dados: digitado a mao ou trazido da consulta de CNPJ
+  source String @default("manual")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([name])
+  @@index([phone])
+}
+
+model PaymentMethod {
+  id       String @id @default(uuid())
+  name     String @unique
+  slug     String @unique
+  position Int    @default(0)
+
+  showOnSite   Boolean @default(true)
+  showOnPdv    Boolean @default(true)
+  showOnSeller Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Estado da loja publica. Desligar as vendas mantem o site no ar, mas sem
+/// catalogo e sem checkout - serve para o lojista cadastrar produtos com
+/// calma, sem ninguem comprando no meio.
+model StoreConfig {
+  id            String  @id @default(uuid())
+  salesEnabled  Boolean @default(true)
+  closedTitle   String  @default("Estamos preparando novidades")
+  closedMessage String  @default("Nossa loja esta em manutencao e volta em breve. Fale com a gente pelo WhatsApp para fazer seu pedido.")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model MarketingConfig {
   id              String  @id @default(uuid())
   facebookPixelId String  @default("")

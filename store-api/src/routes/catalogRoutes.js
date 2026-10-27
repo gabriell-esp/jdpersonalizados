@@ -1,5 +1,6 @@
 const express = require("express");
 const prisma = require("../lib/prisma");
+const { storeStatus } = require("../lib/storeStatus");
 
 const router = express.Router();
 
@@ -12,8 +13,13 @@ function mapProduct(product) {
   };
 }
 
-// Vitrine: apenas o que foi publicado pelo sistema interno
+// Vitrine: apenas o que foi publicado pelo sistema interno.
+// Com as vendas suspensas a vitrine fica vazia - o catalogo continua gravado,
+// so deixa de ser entregue.
 router.get("/products", async (req, res) => {
+  const status = await storeStatus();
+  if (!status.salesEnabled) return res.json([]);
+
   const where = {};
   const categorySlug = String(req.query.category || "").trim();
   if (categorySlug) where.categorySlug = categorySlug;
@@ -27,6 +33,9 @@ router.get("/products", async (req, res) => {
 });
 
 router.get("/products/:slug", async (req, res) => {
+  const status = await storeStatus();
+  if (!status.salesEnabled) return res.status(404).json({ message: "Produto nao encontrado." });
+
   const product = await prisma.publishedProduct.findUnique({ where: { slug: req.params.slug } });
   if (!product) return res.status(404).json({ message: "Produto nao encontrado." });
 
@@ -34,6 +43,9 @@ router.get("/products/:slug", async (req, res) => {
 });
 
 router.get("/categories", async (req, res) => {
+  const status = await storeStatus();
+  if (!status.salesEnabled) return res.json([]);
+
   const products = await prisma.publishedProduct.findMany({
     select: { categoryName: true, categorySlug: true, parentCategory: true },
   });
