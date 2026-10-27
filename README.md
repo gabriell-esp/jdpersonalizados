@@ -118,6 +118,60 @@ republicar tudo (depois de configurar a loja, por exemplo):
 POST /api/products/publish    (admin)
 ```
 
+## Produção (VPS)
+
+Em produção os quatro serviços rodam atrás do Nginx, que termina o HTTPS e
+encaminha cada domínio para a porta local. Nenhuma porta de aplicação fica
+exposta na internet — só a 80 e a 443.
+
+```
+  loja.seudominio.com     ──▶ Nginx ──▶ 127.0.0.1:3000   (site)
+  painel.seudominio.com   ──▶ Nginx ──▶ 127.0.0.1:3001   (dashboard)
+                                 │
+                                 └──▶ /api  e  /uploads  são repassados
+                                      pelos próprios servidores Node
+```
+
+O `site` e o `dashboard` já fazem o proxy interno para as APIs: o Nginx só
+precisa enxergar as portas 3000 e 3001.
+
+### Diferenças em relação ao ambiente local
+
+| | Local | VPS |
+|---|---|---|
+| Rodar | `npm run dev` | `npm start` (build servido do `dist/`) |
+| Antes de subir | — | `npm ci` e `npm run build` no site e no painel |
+| Migrações | `prisma migrate dev` | `prisma migrate deploy` |
+| `NODE_ENV` | vazio | `production` |
+| Processo | terminal | PM2 (`pm2 startup` + `pm2 save`) |
+
+> Com `NODE_ENV=production` a API **não sobe** se o `JWT_SECRET` ainda for o de
+> exemplo. É proposital.
+
+### Ordem de subida
+
+Os serviços dependem uns dos outros nesta ordem:
+
+1. PostgreSQL (`ecommerce_db` e `loja_db`, com o `loja_user` separado)
+2. `back-end` (3333) — aplica as migrações dos dois bancos
+3. `store-api` (3334)
+4. `dashboard` (3001) e `site` (3000)
+5. Nginx + certificado
+
+### Atualizações depois do primeiro deploy
+
+```bash
+git pull
+cd back-end   && npm ci && npx prisma migrate deploy && npx prisma generate && npx prisma generate --schema=prisma/store.prisma
+cd ../store-api && npm ci && npx prisma migrate deploy && npx prisma generate
+cd ../dashboard && npm ci && npm run build
+cd ../site      && npm ci && npm run build
+pm2 restart all
+```
+
+As imagens em `back-end/uploads/` não estão no Git: faça backup delas antes de
+qualquer coisa.
+
 ## Senhas
 
 - **Esqueci minha senha**: `POST /auth/password/forgot` gera um link de 1 hora,
