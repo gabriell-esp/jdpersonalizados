@@ -63,8 +63,8 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
       ...mapConfig(config),
       publicado: Boolean(publicado?.published),
       message: config.salesEnabled
-        ? "Vendas do site liberadas."
-        : "Vendas do site suspensas. O site continua no ar, sem catalogo e sem checkout.",
+        ? "Vendas liberadas no site e para o vendedor externo."
+        : "Vendas suspensas. O site segue no ar sem catalogo, e o vendedor externo nao fecha pedido.",
     });
   } catch (error) {
     console.error("Falha ao salvar o estado da loja:", error.message);

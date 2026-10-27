@@ -6757,11 +6757,16 @@ function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
         <ChevronLeft size={14} /> Voltar
       </button>
 
-      <h2 className="text-2xl font-black uppercase tracking-tight">Vendas do site</h2>
+      <h2 className="text-2xl font-black uppercase tracking-tight">Vendas</h2>
       <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
-        Suspender as vendas mantem o site no ar, mas sem catalogo e sem finalizar pedido. Serve para cadastrar
-        produtos com calma, sem ninguem comprando no meio. Nada e apagado: ao liberar de novo, o catalogo volta na
-        hora.
+        Suspender para no site e no modulo do vendedor externo. O site continua no ar, mas sem catalogo e sem
+        finalizar pedido; o vendedor externo ainda ve o catalogo para mostrar ao cliente, mas nao consegue fechar
+        venda. Serve para cadastrar produtos com calma, sem ninguem vendendo no meio. Nada e apagado: ao liberar de
+        novo, tudo volta na hora.
+      </p>
+
+      <p className="mt-3 max-w-2xl text-xs font-medium leading-relaxed text-white/35">
+        O PDV daqui do painel continua funcionando: quem suspende enxerga o que esta acontecendo com o catalogo.
       </p>
 
       {carregando ? (
@@ -6788,8 +6793,8 @@ function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
               </p>
               <p className="mt-2 text-xs font-medium text-white/45">
                 {config.salesEnabled
-                  ? 'O catalogo aparece e o cliente consegue finalizar o pedido.'
-                  : 'O site esta no ar, mas sem produtos e sem checkout.'}
+                  ? 'Site e vendedor externo vendendo normalmente.'
+                  : 'Site sem produtos e sem checkout; vendedor externo sem fechar pedido.'}
               </p>
             </div>
 
@@ -6808,7 +6813,11 @@ function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
           </div>
 
           <div className="mt-6 space-y-4">
-            <h3 className={fieldLabelClass}>O que o visitante ve com as vendas suspensas</h3>
+            <h3 className={fieldLabelClass}>O que o visitante do site ve com as vendas suspensas</h3>
+            <p className={`${hintClass} -mt-2`}>
+              Este texto e para o cliente. O vendedor externo recebe um aviso proprio, ja escrito para quem
+              trabalha na loja.
+            </p>
 
             <div>
               <label htmlFor="loja-titulo" className={fieldLabelClass}>
@@ -7095,8 +7104,8 @@ function SettingsManagement() {
     },
     {
       id: 'store-status',
-      title: 'Vendas do site',
-      description: 'Suspender ou liberar as vendas da loja publica.',
+      title: 'Vendas',
+      description: 'Suspender ou liberar as vendas do site e do vendedor externo.',
       icon: ShoppingCart,
       enabled: true,
     },
@@ -8499,6 +8508,7 @@ async function enviarArte(arquivo: File) {
 function PdvVendedor({
   produtos,
   comissaoPercent,
+  vendasAbertas,
   pedidoInicial,
   onConsumirPedidoInicial,
   onVendaRegistrada,
@@ -8506,6 +8516,8 @@ function PdvVendedor({
 }: {
   produtos: Product[];
   comissaoPercent: number;
+  /** A loja pode suspender as vendas enquanto reorganiza o catalogo. */
+  vendasAbertas: boolean;
   pedidoInicial: Product | null;
   onConsumirPedidoInicial: () => void;
   onVendaRegistrada: (venda: Order) => void;
@@ -8750,6 +8762,10 @@ function PdvVendedor({
 
   const finalizar = async () => {
     setErro('');
+
+    if (!vendasAbertas) {
+      return setErro('As vendas estao suspensas pela loja. Fale com a empresa antes de fechar o pedido.');
+    }
 
     if (linhas.length === 0) return setErro('Adicione pelo menos um produto.');
     if (nome.trim().length < 3) {
@@ -9357,8 +9373,12 @@ function PdvVendedor({
                 )}
               </div>
 
-              <AdminButton className="h-14 shrink-0 px-6 text-sm" onClick={finalizar} disabled={enviando}>
-                {enviando ? 'Enviando...' : 'Fechar venda'}
+              <AdminButton
+                className="h-14 shrink-0 px-6 text-sm"
+                onClick={finalizar}
+                disabled={enviando || !vendasAbertas}
+              >
+                {!vendasAbertas ? 'Vendas suspensas' : enviando ? 'Enviando...' : 'Fechar venda'}
               </AdminButton>
             </div>
           </div>
@@ -9437,6 +9457,10 @@ function SellerApp({
   const [erro, setErro] = useState('');
   const { podeInstalar, instalar } = useInstalacaoVendedor();
 
+  // Quando a loja suspende as vendas, o vendedor precisa saber antes de montar
+  // o pedido inteiro - e nao so ao tentar fechar
+  const [vendasAbertas, setVendasAbertas] = useState(true);
+
   const comissao = Number(user.effectiveCommission ?? user.commissionPercent ?? user.cargo?.commissionPercent ?? 0);
 
   const carregarProdutos = () =>
@@ -9444,8 +9468,28 @@ function SellerApp({
       .then((lista) => setProdutos(Array.isArray(lista) ? lista.filter((p) => p.status !== 'inactive') : []))
       .catch(() => setErro('Nao foi possivel carregar o catalogo.'));
 
+  const conferirVendas = () =>
+    apiCargos<{ salesEnabled: boolean }>('/api/store-config')
+      .then((config) => setVendasAbertas(config.salesEnabled))
+      .catch(() => undefined);
+
   useEffect(() => {
     carregarProdutos();
+    conferirVendas();
+
+    // A loja pode suspender enquanto o vendedor esta na rua: reconfere de
+    // tempos em tempos e sempre que o app volta ao primeiro plano
+    const relogio = window.setInterval(conferirVendas, 60_000);
+    const aoVoltar = () => {
+      if (document.visibilityState === 'visible') conferirVendas();
+    };
+
+    document.addEventListener('visibilitychange', aoVoltar);
+
+    return () => {
+      window.clearInterval(relogio);
+      document.removeEventListener('visibilitychange', aoVoltar);
+    };
   }, []);
 
   // A barra de endereco do celular some: a cor de fundo do app fica consistente
@@ -9503,6 +9547,25 @@ function SellerApp({
           </p>
         )}
 
+        {/* Vendas suspensas pela loja: o catalogo continua a vista, para o
+            vendedor nao ficar sem o que mostrar, mas fechar pedido fica
+            bloqueado - no servidor tambem, nao so aqui. */}
+        {!vendasAbertas && (
+          <div
+            role="status"
+            className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-300/40 bg-amber-300/10 px-5 py-4"
+          >
+            <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-200" />
+            <div>
+              <p className="text-xs font-black uppercase tracking-widest text-amber-200">Vendas suspensas</p>
+              <p className="mt-1 text-sm font-medium leading-relaxed text-amber-100/80">
+                A loja suspendeu as vendas, normalmente para reorganizar o catalogo. Voce ainda pode mostrar os
+                produtos, mas nao consegue fechar pedido. Fale com a empresa.
+              </p>
+            </div>
+          </div>
+        )}
+
         {aba === 'catalogo' && (
           <CatalogoVendedor
             produtos={produtos}
@@ -9517,9 +9580,13 @@ function SellerApp({
           <PdvVendedor
             produtos={produtos}
             comissaoPercent={comissao}
+            vendasAbertas={vendasAbertas}
             pedidoInicial={paraVender}
             onConsumirPedidoInicial={() => setParaVender(null)}
-            onVendaRegistrada={carregarProdutos}
+            onVendaRegistrada={() => {
+              carregarProdutos();
+              conferirVendas();
+            }}
             onIrAoCatalogo={() => setAba('catalogo')}
           />
         )}

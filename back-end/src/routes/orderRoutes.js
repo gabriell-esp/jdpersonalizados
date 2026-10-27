@@ -2,6 +2,7 @@ const express = require("express");
 const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const permissionMiddleware = require("../middlewares/permissionMiddleware");
+const vendasAbertasMiddleware = require("../middlewares/vendasAbertasMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const { normalizeCustomerDocument } = require("../lib/documents");
 const { resolveUnitPrice } = require("../lib/pricing");
@@ -255,7 +256,7 @@ router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req,
 });
 
 // Venda direta registrada pelo vendedor no painel (PDV)
-router.post("/sales", authMiddleware, permissionMiddleware("sales.create"), async (req, res) => {
+router.post("/sales", authMiddleware, permissionMiddleware("sales.create"), vendasAbertasMiddleware, async (req, res) => {
   try {
     const body = req.body || {};
     const customerName = String(body.customerName || "").trim();
