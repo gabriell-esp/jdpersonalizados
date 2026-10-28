@@ -119,6 +119,10 @@ const PROVIDERS = {
       "Cotacao de frete no checkout e compra de etiquetas. Usa OAuth: o lojista autoriza uma vez e o sistema passa a agir em nome dele.",
     secretLabel: "Client Secret do aplicativo",
     docsUrl: "https://docs.melhorenvio.com.br/docs/criando-um-novo-aplicativo",
+    // Quem fala OAuth nao se configura so preenchendo campos: precisa de uma
+    // ida ao provedor. O endereco das rotas desse fluxo vem daqui para a tela
+    // nao ter provedor nenhum chumbado dentro dela.
+    oauth: { base: "/api/shipping/melhor-envio" },
     fields: [
       { key: "clientId", label: "Client ID do aplicativo", type: "text" },
       {
@@ -224,6 +228,7 @@ function mapIntegration(provider, row) {
     secretLabel: definition.secretLabel,
     docsUrl: definition.docsUrl,
     inheritsFrom: definition.inheritsFrom || null,
+    oauth: definition.oauth || null,
     fields: definition.fields,
     isActive: row?.isActive ?? false,
     environment: row?.environment || "sandbox",

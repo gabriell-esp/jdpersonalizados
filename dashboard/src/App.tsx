@@ -17,6 +17,7 @@ import {
   Inbox,
   KeyRound,
   LayoutDashboard,
+  Link2,
   LockKeyhole,
   LogIn,
   LogOut,
@@ -42,6 +43,7 @@ import {
   Star,
   Sun,
   Trash2,
+  Unplug,
   Upload,
   User,
   UserPlus,
@@ -60,7 +62,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, CnpjLookup, Customer, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration } from './types';
+import { AdminUser, Category, CnpjLookup, Customer, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -3197,9 +3199,223 @@ const draftFrom = (integration: Integration): IntegrationDraft => ({
   notes: integration.notes || '',
 });
 
+// Resultado que o callback do provedor devolve na URL do painel. Traduzido
+// aqui porque o back-end so manda a palavra-chave: a frase e assunto de tela.
+const oauthResultLabels: Record<string, string> = {
+  ok: 'Conta autorizada com sucesso.',
+  negado: 'Voce cancelou a autorizacao no provedor.',
+  'estado-invalido': 'O link da autorizacao expirou ou nao saiu deste painel. Clique em conectar novamente.',
+  'sem-codigo': 'O provedor nao devolveu o codigo de autorizacao. Tente novamente.',
+  falhou: 'O provedor recusou a autorizacao.',
+};
+
+/** Le o retorno do callback na URL e limpa o endereco, para nao repetir no F5. */
+function lerRetornoOAuth(): { provider: string; texto: string } | null {
+  const params = new URLSearchParams(window.location.search);
+  const integracao = params.get('integracao');
+  const resultado = params.get('resultado');
+
+  if (!integracao || !resultado) return null;
+
+  const detalhe = params.get('detalhe');
+
+  // Sai da barra de enderecos: recarregar a pagina nao pode fazer a mensagem
+  // voltar como se fosse nova.
+  params.delete('integracao');
+  params.delete('resultado');
+  params.delete('detalhe');
+  const busca = params.toString();
+  window.history.replaceState({}, '', `${window.location.pathname}${busca ? `?${busca}` : ''}`);
+
+  const base = oauthResultLabels[resultado] || 'Nao foi possivel concluir a autorizacao.';
+
+  return { provider: integracao, texto: detalhe ? `${base} ${detalhe}` : base };
+}
+
+/**
+ * Autorizacao de um provedor OAuth, dentro do card da integracao.
+ *
+ * Preencher os campos nao conecta nada: falta a ida ao provedor, onde o
+ * lojista autoriza. Este bloco e esse caminho - e tambem o unico lugar onde
+ * se ve com qual conta o sistema esta falando.
+ */
+function OAuthConnection({ integration, resultado }: { integration: Integration; resultado?: string }) {
+  const base = integration.oauth?.base || '';
+  const [status, setStatus] = useState<IntegrationOAuthStatus | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isBusy, setIsBusy] = useState(false);
+  const [erro, setErro] = useState('');
+
+  const carregar = async () => {
+    setIsLoading(true);
+    try {
+      const response = await fetch(`${base}/status`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
+      if (!response.ok) throw new Error('Nao foi possivel ler a situacao da conexao.');
+
+      setStatus((await response.json()) as IntegrationOAuthStatus);
+      setErro('');
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Nao foi possivel ler a situacao da conexao.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!base) return;
+    carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, integration.isActive, integration.hasSecret, integration.settings.clientId]);
+
+  const conectar = async () => {
+    setIsBusy(true);
+    setErro('');
+
+    try {
+      const response = await fetch(`${base}/authorize`, { headers: { Authorization: `Bearer ${getAuthToken()}` } });
+      const data = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
+
+      if (!response.ok || !data.url) {
+        throw new Error(data.message || 'Nao foi possivel montar o link de autorizacao.');
+      }
+
+      // Sai do painel de proposito, na mesma aba: o provedor devolve o
+      // navegador para a raiz do painel quando o lojista autoriza.
+      window.location.assign(data.url);
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Nao foi possivel iniciar a autorizacao.');
+      setIsBusy(false);
+    }
+  };
+
+  const desconectar = async () => {
+    setIsBusy(true);
+    setErro('');
+
+    try {
+      const response = await fetch(`${base}/disconnect`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      });
+      if (!response.ok) throw new Error('Nao foi possivel desconectar.');
+
+      await carregar();
+    } catch (error) {
+      setErro(error instanceof Error ? error.message : 'Nao foi possivel desconectar.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  if (!base) return null;
+
+  const conectado = Boolean(status?.conectado);
+  const configurado = Boolean(status?.configurado);
+
+  return (
+    <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] font-black uppercase tracking-[0.2em] text-white/40">Autorizacao</span>
+            <span
+              className={cn(
+                'rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-widest',
+                conectado
+                  ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-amber-400/30 bg-amber-500/10 text-amber-200',
+              )}
+            >
+              {isLoading ? 'Verificando' : conectado ? 'Conectado' : configurado ? 'Falta autorizar' : 'Sem credencial'}
+            </span>
+          </div>
+
+          {isLoading ? (
+            <p className="mt-2 text-xs font-medium text-white/35">Lendo a situacao...</p>
+          ) : conectado ? (
+            <div className="mt-2 space-y-1 text-xs font-medium text-white/45">
+              {status?.conta && (
+                <div>
+                  Conta: <span className="font-bold text-white/70">{status.conta}</span>
+                </div>
+              )}
+              <div>
+                Ambiente autorizado:{' '}
+                <span className="font-bold text-white/70">
+                  {status?.ambiente ? integrationEnvironmentLabels[status.ambiente] : '-'}
+                </span>
+              </div>
+              {status?.cepDeOrigem && (
+                <div>
+                  CEP de origem: <span className="font-bold text-white/70">{status.cepDeOrigem}</span>
+                </div>
+              )}
+              {status?.expiraEm && (
+                <div className="text-white/30">
+                  Acesso vence em {new Date(status.expiraEm).toLocaleString('pt-BR')} - renovado sozinho.
+                </div>
+              )}
+            </div>
+          ) : configurado ? (
+            <p className="mt-2 max-w-xl text-xs font-medium leading-relaxed text-white/40">
+              As credenciais estao salvas. Falta autorizar: o botao ao lado leva voce ao provedor e volta para o
+              painel. A URL de redirecionamento cadastrada la precisa ser igual a que esta neste card.
+            </p>
+          ) : (
+            <p className="mt-2 max-w-xl text-xs font-medium leading-relaxed text-white/40">
+              Preencha o Client ID, o Client Secret e a URL de redirecionamento, <strong>salve</strong>, e o botao de
+              conectar libera. O link e montado com o que esta salvo, nao com o que esta digitado.
+            </p>
+          )}
+
+          {resultado && (
+            <div className="mt-3 rounded-xl border border-brand-accent/20 bg-brand-accent/[0.06] px-3 py-2 text-[11px] font-bold leading-relaxed text-white/60">
+              {resultado}
+            </div>
+          )}
+
+          {erro && (
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-red-400/20 bg-red-500/[0.07] px-3 py-2 text-[11px] font-bold leading-relaxed text-red-200">
+              <AlertTriangle size={14} className="mt-0.5 shrink-0" /> {erro}
+            </div>
+          )}
+        </div>
+
+        <div className="flex shrink-0 flex-col gap-2 sm:flex-row lg:flex-col">
+          <AdminButton type="button" className="h-12" disabled={isLoading || isBusy || !configurado} onClick={conectar}>
+            <Link2 size={16} />
+            {isBusy ? 'Abrindo' : conectado ? 'Reconectar' : 'Conectar'}
+          </AdminButton>
+
+          {conectado && (
+            <button
+              type="button"
+              onClick={desconectar}
+              disabled={isBusy}
+              className="flex h-12 items-center justify-center gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-4 text-xs font-black uppercase tracking-widest text-red-200 transition hover:border-red-400/50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Unplug size={16} /> Desconectar
+            </button>
+          )}
+        </div>
+      </div>
+
+      {conectado && (
+        <p className={cn(hintClass, 'mt-4')}>
+          Desconectar apaga a autorizacao guardada aqui. Ela continua valida no provedor: para cancelar de vez, remova
+          o acesso na conta de la.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // Credenciais dos servicos externos (Asaas, Melhor Envio). Area do suporte:
 // a chave nunca volta inteira do servidor, so o final dela.
 function IntegrationManagement() {
+  // O callback do provedor devolve o navegador para a raiz do painel com o
+  // resultado na URL. Lido uma vez, na montagem, para nao reaparecer no F5.
+  const [retornoOAuth] = useState(() => lerRetornoOAuth());
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [drafts, setDrafts] = useState<Record<string, IntegrationDraft>>({});
   const [isLoading, setIsLoading] = useState(true);
@@ -3489,6 +3705,17 @@ function IntegrationManagement() {
                     />
                   </label>
                 </div>
+
+                {integration.oauth && (
+                  <OAuthConnection
+                    integration={integration}
+                    resultado={
+                      retornoOAuth && retornoOAuth.provider === integration.provider
+                        ? retornoOAuth.texto
+                        : undefined
+                    }
+                  />
+                )}
 
                 <div className="mt-5 flex flex-col gap-3 border-t border-white/5 pt-5 sm:flex-row sm:justify-end">
                   {integration.hasSecret && (
@@ -11111,6 +11338,21 @@ export default function App() {
     if (!currentUser || canAccessView(currentUser, activeView)) return;
     setActiveView(defaultViewFor(currentUser));
   }, [activeView, currentUser]);
+
+  // O provedor de OAuth devolve o navegador para a raiz do painel, nao para a
+  // tela de integracoes. Sem isto o lojista autorizaria e cairia na dashboard
+  // sem saber se deu certo. So le o parametro: quem limpa a URL e a propria
+  // tela de integracoes, depois de mostrar o resultado.
+  const voltouDeOAuth = useRef(false);
+
+  useEffect(() => {
+    if (voltouDeOAuth.current || !currentUser) return;
+    if (!new URLSearchParams(window.location.search).get('integracao')) return;
+    if (!canAccessView(currentUser, 'integrations')) return;
+
+    voltouDeOAuth.current = true;
+    setActiveView('integrations');
+  }, [currentUser]);
 
   const handleLogin = (token: string, user?: AdminUser) => {
     window.localStorage.setItem('token', token);

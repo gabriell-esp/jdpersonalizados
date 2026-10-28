@@ -14,7 +14,9 @@ const router = express.Router();
 /** Para onde o navegador volta depois de autorizar. */
 function telaDeIntegracoes(resultado, detalhe) {
   const base = String(process.env.DASHBOARD_URL || "http://localhost:3001").replace(/\/+$/, "");
-  const params = new URLSearchParams({ integracao: "melhor-envio", resultado });
+  // Vai o id do provedor como a tela o conhece ("melhor_envio"), nao o trecho
+  // da rota: assim o painel compara direto, sem traduzir nome.
+  const params = new URLSearchParams({ integracao: melhorEnvio.PROVEDOR, resultado });
   if (detalhe) params.set("detalhe", detalhe.slice(0, 200));
   return `${base}/?${params.toString()}`;
 }

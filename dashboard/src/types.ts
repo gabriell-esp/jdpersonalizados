@@ -102,6 +102,21 @@ export interface IntegrationField {
   type: string;
 }
 
+/** Rotas do fluxo OAuth de um provedor que exige autorizacao, nao so chave. */
+export interface IntegrationOAuth {
+  base: string;
+}
+
+/** Situacao da autorizacao OAuth. Nao traz token: so se existe um guardado. */
+export interface IntegrationOAuthStatus {
+  configurado: boolean;
+  conectado: boolean;
+  ambiente?: 'sandbox' | 'production';
+  conta?: string;
+  expiraEm?: string | null;
+  cepDeOrigem?: string;
+}
+
 /** Credencial de servico externo. O segredo nunca chega inteiro: so `secretHint`. */
 export interface Integration {
   provider: string;
@@ -110,6 +125,7 @@ export interface Integration {
   secretLabel: string;
   docsUrl?: string;
   inheritsFrom?: string | null;
+  oauth?: IntegrationOAuth | null;
   fields: IntegrationField[];
   isActive: boolean;
   environment: 'sandbox' | 'production';
