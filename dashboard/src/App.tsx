@@ -3528,6 +3528,8 @@ function IntegrationManagement() {
           })}
         </div>
       )}
+
+      <EmailServerSettings />
     </motion.div>
   );
 }
@@ -7948,9 +7950,262 @@ function PaymentMethodSettings({ onVoltar }: { onVoltar: () => void }) {
   );
 }
 
+/**
+ * Servidor de e-mail.
+ *
+ * Mudou de lugar: era um modulo das Configuracoes, aberto a quem administra a
+ * loja. Como e credencial de servidor - e nao ajuste de operacao - passou para
+ * a area do suporte, junto das outras integracoes. A senha agora fica cifrada
+ * no banco e nunca volta para esta tela, nem mascarada.
+ */
+function EmailServerSettings() {
+  const [form, setForm] = useState<EmailSettingsFormState>(initialEmailSettingsForm);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [testando, setTestando] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    loadEmailConfig()
+      .then((data) => setForm(mapEmailConfigToForm(data)))
+      .catch(() => setMessage('Nao foi possivel carregar a configuracao de e-mail.'))
+      .finally(() => setIsLoading(false));
+  }, []);
+
+  const updateField = <K extends keyof EmailSettingsFormState>(field: K, value: EmailSettingsFormState[K]) => {
+    setForm((current) => ({ ...current, [field]: value }));
+  };
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setMessage('');
+
+    try {
+      const data = await saveEmailConfig(mapEmailFormToPayload(form));
+      setForm(mapEmailConfigToForm(data.config));
+      setMessage('Configuracao de e-mail salva.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel salvar.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Salvar sem testar deixa a falha aparecer so no primeiro pedido, com o
+  // cliente ja esperando a confirmacao.
+  const testar = async () => {
+    setTestando(true);
+    setMessage('');
+
+    try {
+      const resposta = await fetch('/email-config/test', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      });
+      const dados = (await resposta.json().catch(() => ({}))) as { message?: string };
+      setMessage(dados.message || (resposta.ok ? 'Conectado.' : 'Nao foi possivel conectar.'));
+    } catch {
+      setMessage('Nao foi possivel conectar ao servidor de e-mail.');
+    } finally {
+      setTestando(false);
+    }
+  };
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+            <Mail size={16} /> Email do sistema
+          </div>
+          <h2 className="text-3xl font-black uppercase tracking-tight">Servidor de email</h2>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-center">
+          <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
+            <Send className="mx-auto mb-2 text-brand-accent" size={18} />
+            <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Envio SMTP</div>
+          </div>
+          <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
+            <Inbox className="mx-auto mb-2 text-brand-accent" size={18} />
+            <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Entrada IMAP</div>
+          </div>
+        </div>
+      </div>
+
+      {isLoading ? (
+        <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-6 text-xs font-black uppercase tracking-widest text-white/35">
+          Carregando configuracoes...
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-12">
+          <label className="space-y-2 lg:col-span-6">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do remetente</span>
+            <input
+              value={form.fromName}
+              onChange={(event) => updateField('fromName', event.target.value)}
+              className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+              placeholder="JD Personalizacoes"
+            />
+          </label>
+
+          <label className="space-y-2 lg:col-span-6">
+            <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Email principal</span>
+            <input
+              type="email"
+              value={form.fromEmail}
+              onChange={(event) => updateField('fromEmail', event.target.value)}
+              className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+              placeholder="sistema@empresa.com"
+            />
+          </label>
+
+          <div className="lg:col-span-12">
+            <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <Send size={15} /> Dados de envio
+            </div>
+            <div className="grid gap-5 lg:grid-cols-12">
+              <label className="space-y-2 lg:col-span-5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Servidor SMTP</span>
+                <input
+                  value={form.smtpHost}
+                  onChange={(event) => updateField('smtpHost', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="smtp.seudominio.com"
+                />
+              </label>
+              <label className="space-y-2 lg:col-span-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Porta</span>
+                <input
+                  inputMode="numeric"
+                  value={form.smtpPort}
+                  onChange={(event) => updateField('smtpPort', event.target.value.replace(/\D/g, ''))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+              <label className="space-y-2 lg:col-span-5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario SMTP</span>
+                <input
+                  value={form.smtpUser}
+                  onChange={(event) => updateField('smtpUser', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="usuario"
+                />
+              </label>
+              <label className="space-y-2 lg:col-span-6">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha SMTP</span>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                  <input
+                    type="password"
+                    value={form.smtpPassword}
+                    onChange={(event) => updateField('smtpPassword', event.target.value)}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    placeholder="Senha ou app password"
+                  />
+                </div>
+              </label>
+              <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
+                <input
+                  type="checkbox"
+                  checked={form.smtpSecure}
+                  onChange={(event) => updateField('smtpSecure', event.target.checked)}
+                  className="h-4 w-4 accent-brand-accent"
+                />
+                <span className="text-xs font-black uppercase tracking-widest text-white/45">Usar conexao segura no SMTP</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="lg:col-span-12">
+            <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+              <Inbox size={15} /> Dados de recebimento
+            </div>
+            <div className="grid gap-5 lg:grid-cols-12">
+              <label className="space-y-2 lg:col-span-5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Servidor IMAP</span>
+                <input
+                  value={form.imapHost}
+                  onChange={(event) => updateField('imapHost', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="imap.seudominio.com"
+                />
+              </label>
+              <label className="space-y-2 lg:col-span-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Porta</span>
+                <input
+                  inputMode="numeric"
+                  value={form.imapPort}
+                  onChange={(event) => updateField('imapPort', event.target.value.replace(/\D/g, ''))}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+                />
+              </label>
+              <label className="space-y-2 lg:col-span-5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario IMAP</span>
+                <input
+                  value={form.imapUser}
+                  onChange={(event) => updateField('imapUser', event.target.value)}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                  placeholder="usuario"
+                />
+              </label>
+              <label className="space-y-2 lg:col-span-6">
+                <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha IMAP</span>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                  <input
+                    type="password"
+                    value={form.imapPassword}
+                    onChange={(event) => updateField('imapPassword', event.target.value)}
+                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                    placeholder="Senha ou app password"
+                  />
+                </div>
+              </label>
+              <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
+                <input
+                  type="checkbox"
+                  checked={form.imapSecure}
+                  onChange={(event) => updateField('imapSecure', event.target.checked)}
+                  className="h-4 w-4 accent-brand-accent"
+                />
+                <span className="text-xs font-black uppercase tracking-widest text-white/45">Usar conexao segura no IMAP</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 border-t border-white/5 pt-6 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
+            {message ? (
+              <div className="text-xs font-bold uppercase leading-relaxed text-white/45">{message}</div>
+            ) : (
+              <div className="text-xs font-bold uppercase leading-relaxed text-white/30">Preencha os dados usados pelo sistema para enviar e receber emails.</div>
+            )}
+            <div className="flex flex-wrap gap-3">
+              <AdminButton
+                type="button"
+                variant="ghost"
+                onClick={testar}
+                disabled={testando || isSaving}
+                className="h-12 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Send size={16} />
+                {testando ? 'Testando' : 'Testar conexao'}
+              </AdminButton>
+
+              <AdminButton type="submit" disabled={isSaving} className="h-12 min-w-44 disabled:cursor-not-allowed disabled:opacity-50">
+                <Save size={16} />
+                {isSaving ? 'Salvando' : 'Salvar email'}
+              </AdminButton>
+            </div>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function SettingsManagement() {
   const [activeModule, setActiveModule] = useState<string | null>(null);
-  const [form, setForm] = useState<EmailSettingsFormState>(initialEmailSettingsForm);
   const [marketingForm, setMarketingForm] = useState<MarketingSettingsFormState>(initialMarketingSettingsForm);
   const [companyForm, setCompanyForm] = useState<CompanySettingsFormState>(initialCompanySettingsForm);
   const [isLoading, setIsLoading] = useState(true);
@@ -7970,13 +8225,6 @@ function SettingsManagement() {
       title: 'Empresa',
       description: 'CNPJ, endereco fiscal e parametros IBPT.',
       icon: FileText,
-      enabled: true,
-    },
-    {
-      id: 'email',
-      title: 'Servidor de email',
-      description: 'Envio e recebimento via SMTP e IMAP.',
-      icon: Mail,
       enabled: true,
     },
     {
@@ -8003,15 +8251,6 @@ function SettingsManagement() {
   ];
 
   useEffect(() => {
-    loadEmailConfig()
-      .then((data) => {
-        setForm(mapEmailConfigToForm(data));
-      })
-      .catch((error) => {
-        setMessage(error instanceof Error ? error.message : 'Nao foi possivel carregar as configuracoes.');
-      })
-      .finally(() => setIsLoading(false));
-
     loadMarketingConfig()
       .then((data) => {
         setMarketingForm({
@@ -8031,12 +8270,11 @@ function SettingsManagement() {
           cosmosApiBaseUrl: data.cosmosApiBaseUrl || initialCompanySettingsForm.cosmosApiBaseUrl,
         });
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        setMessage(error instanceof Error ? error.message : 'Nao foi possivel carregar as configuracoes.');
+      })
+      .finally(() => setIsLoading(false));
   }, []);
-
-  const updateField = <K extends keyof EmailSettingsFormState>(field: K, value: EmailSettingsFormState[K]) => {
-    setForm((current) => ({ ...current, [field]: value }));
-  };
 
   const updateMarketingField = <K extends keyof MarketingSettingsFormState>(field: K, value: MarketingSettingsFormState[K]) => {
     setMarketingForm((current) => ({ ...current, [field]: value }));
@@ -8049,26 +8287,6 @@ function SettingsManagement() {
   const showFeedbackPopup = (type: FeedbackPopup['type'], popupMessage: string) => {
     setFeedbackPopup({ type, message: popupMessage });
     window.setTimeout(() => setFeedbackPopup(null), 4000);
-  };
-
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setIsSaving(true);
-    setMessage('');
-
-    try {
-      const data = await saveEmailConfig(mapEmailFormToPayload(form));
-      const successMessage = data.message || 'Configuracoes de email salvas com sucesso.';
-      setForm(mapEmailConfigToForm(data.config));
-      setMessage(successMessage);
-      showFeedbackPopup('success', successMessage);
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Nao foi possivel salvar as configuracoes.';
-      setMessage(errorMessage);
-      showFeedbackPopup('error', errorMessage);
-    } finally {
-      setIsSaving(false);
-    }
   };
 
   const handleMarketingSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -8424,191 +8642,6 @@ function SettingsManagement() {
           </section>
         )}
 
-        {activeModule === 'email' && (
-          <section className="glass rounded-[2rem] p-6 lg:p-8">
-            <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setActiveModule(null)}
-                  className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
-                >
-                  <ArrowLeft size={14} />
-                  Voltar aos modulos
-                </button>
-                <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
-                  <Mail size={16} /> Email do sistema
-                </div>
-                <h2 className="text-3xl font-black uppercase tracking-tight">Servidor de email</h2>
-              </div>
-              <div className="grid grid-cols-2 gap-2 text-center">
-                <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
-                  <Send className="mx-auto mb-2 text-brand-accent" size={18} />
-                  <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Envio SMTP</div>
-                </div>
-                <div className="rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
-                  <Inbox className="mx-auto mb-2 text-brand-accent" size={18} />
-                  <div className="text-[9px] font-black uppercase tracking-widest text-white/35">Entrada IMAP</div>
-                </div>
-              </div>
-            </div>
-
-            {isLoading ? (
-              <div className="rounded-2xl border border-white/5 bg-white/[0.03] p-6 text-xs font-black uppercase tracking-widest text-white/35">
-                Carregando configuracoes...
-              </div>
-            ) : (
-              <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-12">
-                <label className="space-y-2 lg:col-span-6">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nome do remetente</span>
-                  <input
-                    value={form.fromName}
-                    onChange={(event) => updateField('fromName', event.target.value)}
-                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                    placeholder="JD Personalizacoes"
-                  />
-                </label>
-
-                <label className="space-y-2 lg:col-span-6">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Email principal</span>
-                  <input
-                    type="email"
-                    value={form.fromEmail}
-                    onChange={(event) => updateField('fromEmail', event.target.value)}
-                    className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                    placeholder="sistema@empresa.com"
-                  />
-                </label>
-
-                <div className="lg:col-span-12">
-                  <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
-                    <Send size={15} /> Dados de envio
-                  </div>
-                  <div className="grid gap-5 lg:grid-cols-12">
-                    <label className="space-y-2 lg:col-span-5">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Servidor SMTP</span>
-                      <input
-                        value={form.smtpHost}
-                        onChange={(event) => updateField('smtpHost', event.target.value)}
-                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                        placeholder="smtp.seudominio.com"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Porta</span>
-                      <input
-                        inputMode="numeric"
-                        value={form.smtpPort}
-                        onChange={(event) => updateField('smtpPort', event.target.value.replace(/\D/g, ''))}
-                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-5">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario SMTP</span>
-                      <input
-                        value={form.smtpUser}
-                        onChange={(event) => updateField('smtpUser', event.target.value)}
-                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                        placeholder="usuario"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-6">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha SMTP</span>
-                      <div className="relative">
-                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
-                        <input
-                          type="password"
-                          value={form.smtpPassword}
-                          onChange={(event) => updateField('smtpPassword', event.target.value)}
-                          className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                          placeholder="Senha ou app password"
-                        />
-                      </div>
-                    </label>
-                    <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
-                      <input
-                        type="checkbox"
-                        checked={form.smtpSecure}
-                        onChange={(event) => updateField('smtpSecure', event.target.checked)}
-                        className="h-4 w-4 accent-brand-accent"
-                      />
-                      <span className="text-xs font-black uppercase tracking-widest text-white/45">Usar conexao segura no SMTP</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="lg:col-span-12">
-                  <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
-                    <Inbox size={15} /> Dados de recebimento
-                  </div>
-                  <div className="grid gap-5 lg:grid-cols-12">
-                    <label className="space-y-2 lg:col-span-5">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Servidor IMAP</span>
-                      <input
-                        value={form.imapHost}
-                        onChange={(event) => updateField('imapHost', event.target.value)}
-                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                        placeholder="imap.seudominio.com"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-2">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Porta</span>
-                      <input
-                        inputMode="numeric"
-                        value={form.imapPort}
-                        onChange={(event) => updateField('imapPort', event.target.value.replace(/\D/g, ''))}
-                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-5">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Usuario IMAP</span>
-                      <input
-                        value={form.imapUser}
-                        onChange={(event) => updateField('imapUser', event.target.value)}
-                        className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                        placeholder="usuario"
-                      />
-                    </label>
-                    <label className="space-y-2 lg:col-span-6">
-                      <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Senha IMAP</span>
-                      <div className="relative">
-                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-white/30" size={18} />
-                        <input
-                          type="password"
-                          value={form.imapPassword}
-                          onChange={(event) => updateField('imapPassword', event.target.value)}
-                          className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-10 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
-                          placeholder="Senha ou app password"
-                        />
-                      </div>
-                    </label>
-                    <label className="flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-4 lg:col-span-6">
-                      <input
-                        type="checkbox"
-                        checked={form.imapSecure}
-                        onChange={(event) => updateField('imapSecure', event.target.checked)}
-                        className="h-4 w-4 accent-brand-accent"
-                      />
-                      <span className="text-xs font-black uppercase tracking-widest text-white/45">Usar conexao segura no IMAP</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-3 border-t border-white/5 pt-6 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
-                  {message ? (
-                    <div className="text-xs font-bold uppercase leading-relaxed text-white/45">{message}</div>
-                  ) : (
-                    <div className="text-xs font-bold uppercase leading-relaxed text-white/30">Preencha os dados usados pelo sistema para enviar e receber emails.</div>
-                  )}
-                  <AdminButton type="submit" disabled={isSaving} className="h-12 min-w-44 disabled:cursor-not-allowed disabled:opacity-50">
-                    <Save size={16} />
-                    {isSaving ? 'Salvando' : 'Salvar email'}
-                  </AdminButton>
-                </div>
-              </form>
-            )}
-          </section>
-        )}
 
         {activeModule === 'store-status' && <StoreStatusSettings onVoltar={() => setActiveModule(null)} />}
 

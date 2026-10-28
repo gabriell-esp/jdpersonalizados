@@ -115,32 +115,42 @@ const PROVIDERS = {
 
   melhor_envio: {
     label: "Melhor Envio - Fretes",
-    description: "Cotacao de frete e geracao de etiquetas.",
-    secretLabel: "Token de acesso",
-    docsUrl: "https://docs.melhorenvio.com.br",
+    description:
+      "Cotacao de frete no checkout e compra de etiquetas. Usa OAuth: o lojista autoriza uma vez e o sistema passa a agir em nome dele.",
+    secretLabel: "Client Secret do aplicativo",
+    docsUrl: "https://docs.melhorenvio.com.br/docs/criando-um-novo-aplicativo",
     fields: [
-      { key: "fromPostalCode", label: "CEP de origem", type: "text" },
-      { key: "userAgent", label: "Identificacao do app (User-Agent)", type: "text" },
+      { key: "clientId", label: "Client ID do aplicativo", type: "text" },
+      {
+        key: "redirectUri",
+        label: "URL de redirecionamento (a mesma cadastrada na Area Dev)",
+        type: "text",
+      },
+      { key: "fromPostalCode", label: "CEP de origem (de onde sai a encomenda)", type: "text" },
+      { key: "userAgent", label: "Identificacao do app (nome e e-mail de contato)", type: "text" },
     ],
+    // O OAuth e o conteudo da API ficam em enderecos diferentes do mesmo host;
+    // quem monta cada um e a lib do Melhor Envio.
     baseUrl: (environment) =>
-      environment === "production" ? "https://melhorenvio.com.br/api/v2" : "https://sandbox.melhorenvio.com.br/api/v2",
-    check: async ({ secret, baseUrl, settings }) => {
-      const response = await fetch(`${baseUrl}/me`, {
-        headers: {
-          Authorization: `Bearer ${secret}`,
-          accept: "application/json",
-          "User-Agent": settings?.userAgent || "JDPersonalizacoes",
-        },
-        signal: AbortSignal.timeout(15000),
-      });
+      environment === "production" ? "https://melhorenvio.com.br" : "https://sandbox.melhorenvio.com.br",
+    check: async () => {
+      // Carregado aqui dentro: melhorEnvio.js depende deste arquivo, e um
+      // require no topo fecharia o ciclo.
+      const { request, situacao } = require("./melhorEnvio");
+      const estado = await situacao();
 
-      const body = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(body?.message || `HTTP ${response.status}`);
+      if (!estado.configurado) {
+        throw new Error("Preencha o Client ID, o Client Secret e a URL de redirecionamento.");
       }
 
-      return `Conectado${body?.firstname ? ` como ${body.firstname}` : ""}.`;
+      if (!estado.conectado) {
+        throw new Error("Credenciais salvas. Falta clicar em 'Conectar com o Melhor Envio' e autorizar.");
+      }
+
+      // Uma chamada de verdade: so ela prova que o token vale e que os
+      // escopos pedidos foram concedidos.
+      const eu = await request("/me");
+      return `Conectado${eu?.email ? ` a conta ${eu.email}` : ""}.`;
     },
   },
 

@@ -320,6 +320,14 @@ model Integration {
   lastCheckStatus  String    @default("")
   lastCheckMessage String    @default("")
 
+  // OAuth 2.0 (Melhor Envio). Cifrados como o secret e nunca devolvidos para a
+  // tela: settings vai inteiro para o navegador, token nenhum pode ir junto.
+  accessToken    String    @default("")
+  refreshToken   String    @default("")
+  tokenExpiresAt DateTime?
+  // Nome da conta autorizada, so para a tela dizer com quem esta conectado.
+  accountLabel   String    @default("")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

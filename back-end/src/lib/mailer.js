@@ -1,5 +1,6 @@
 const nodemailer = require("nodemailer");
 const prisma = require("./prisma");
+const { decryptSecret } = require("./integrations");
 
 // Envio de e-mail usando o servidor SMTP cadastrado em Configuracoes.
 // Sem SMTP configurado nada quebra: a mensagem e registrada no log e o fluxo
@@ -25,10 +26,30 @@ async function loadTransport() {
       host: config.smtpHost,
       port: config.smtpPort || 587,
       secure: Boolean(config.smtpSecure),
-      auth: { user: config.smtpUser, pass: config.smtpPassword },
+      // A senha fica cifrada no banco. Valor antigo, gravado em texto puro,
+      // continua sendo lido: decryptSecret devolve como esta quando nao
+      // reconhece o formato.
+      auth: { user: config.smtpUser, pass: decryptSecret(config.smtpPassword) },
     }),
     from: `"${config.senderName || "JD Personalizacoes"}" <${config.senderEmail || config.smtpUser}>`,
   };
+}
+
+/**
+ * Confere se o SMTP cadastrado aceita a conexao e o login.
+ *
+ * Salvar sem testar deixa a falha aparecer so no primeiro pedido, quando o
+ * cliente ja esta esperando a confirmacao.
+ */
+async function verificarSmtp() {
+  const transport = await loadTransport();
+
+  if (!transport) {
+    throw new Error("Preencha pelo menos o servidor e o usuario SMTP.");
+  }
+
+  await transport.transporter.verify();
+  return "Conectado ao servidor de e-mail.";
 }
 
 async function sendEmail({ to, subject, html }) {
@@ -132,4 +153,4 @@ function invoiceEmail(order) {
   return { subject: `Nota fiscal do pedido ${order.reference}`, html: layout("Nota fiscal emitida", corpo) };
 }
 
-module.exports = { confirmationEmail, invoiceEmail, paymentEmail, sendEmail };
+module.exports = { confirmationEmail, invoiceEmail, paymentEmail, sendEmail, verificarSmtp };

@@ -57,6 +57,32 @@ model StoreOrder {
   termsAcceptedAt DateTime?
   marketingOptIn  Boolean  @default(false)
 
+
+  // O Melhor Envio exige o endereco em partes: rua, numero, bairro e UF
+  // separados. O campo address acima continua existindo com o texto montado,
+  // para nao quebrar o que ja le dele.
+  postalCode String @default("")
+  street     String @default("")
+  number     String @default("")
+  complement String @default("")
+  district   String @default("")
+  city       String @default("")
+  uf         String @default("")
+
+  // Frete escolhido pelo cliente no checkout. O preco e recalculado no
+  // servidor antes de gravar - o que vem do navegador diz apenas qual opcao
+  // foi escolhida, nunca quanto ela custa.
+  shippingServiceId Int?
+  shippingCompany   String  @default("")
+  shippingService   String  @default("")
+  shippingPrice     Decimal @default(0) @db.Decimal(10, 2)
+  shippingDeadline  Int?
+
+  // Etiqueta comprada pelo painel. labelStatus: none | cart | paid | generated
+  shipmentId   String?
+  labelUrl     String?
+  trackingCode String?
+  labelStatus  String  @default("none")
   // Pagamento e nota fiscal, preenchidos pelo sistema interno
   paymentId     String?
   paymentUrl    String?

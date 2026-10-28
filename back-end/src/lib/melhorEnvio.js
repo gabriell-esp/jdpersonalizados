@@ -1,0 +1,279 @@
+// Melhor Envio - autenticacao e chamadas.
+//
+// A API usa OAuth 2.0: o aplicativo e cadastrado uma vez na Area Dev do Melhor
+// Envio, e o lojista autoriza o sistema a agir em nome dele. O que fica
+// guardado aqui sao os tokens dessa autorizacao, nao uma chave fixa.
+//
+// Os tokens vencem: o de acesso em dias, o de renovacao um pouco depois. Por
+// isso toda chamada passa por `request`, que renova sozinho quando leva 401 e
+// repete a tentativa - sem isso a loja pararia de cotar frete sem aviso, e a
+// falha apareceria no pior momento, com o cliente no checkout.
+
+const jwt = require("jsonwebtoken");
+const prisma = require("./prisma");
+const { decryptSecret, encryptSecret } = require("./integrations");
+
+const PROVEDOR = "melhor_envio";
+const TEMPO_LIMITE_MS = 20_000;
+
+// Permissoes pedidas ao lojista. Sao as minimas para cotar, comprar e imprimir
+// etiqueta: nada de financeiro alem do necessario para pagar o frete.
+const ESCOPOS = [
+  "shipping-calculate",
+  "shipping-cancel",
+  "shipping-checkout",
+  "shipping-companies",
+  "shipping-generate",
+  "shipping-preview",
+  "shipping-print",
+  "shipping-tracking",
+  "cart-read",
+  "cart-write",
+  "orders-read",
+  "users-read",
+].join(" ");
+
+/** Endereco do Melhor Envio conforme o ambiente escolhido na tela. */
+function enderecoBase(ambiente) {
+  return ambiente === "production" ? "https://melhorenvio.com.br" : "https://sandbox.melhorenvio.com.br";
+}
+
+/** Linha da integracao, com o segredo ja decifrado. Null quando nao configurada. */
+async function configuracao() {
+  const row = await prisma.integration.findUnique({ where: { provider: PROVEDOR } });
+  if (!row) return null;
+
+  const s = row.settings || {};
+  const clientSecret = decryptSecret(row.secret);
+
+  return {
+    row,
+    ambiente: row.environment || "sandbox",
+    base: enderecoBase(row.environment),
+    clientId: String(s.clientId || ""),
+    clientSecret,
+    redirectUri: String(s.redirectUri || ""),
+    fromPostalCode: String(s.fromPostalCode || "").replace(/\D/g, ""),
+    userAgent: String(s.userAgent || "JDPersonalizacoes (contato@jdpersonalizados.com)"),
+    accessToken: decryptSecret(row.accessToken),
+    refreshToken: decryptSecret(row.refreshToken),
+    tokenExpiresAt: row.tokenExpiresAt,
+    accountLabel: row.accountLabel || "",
+  };
+}
+
+/**
+ * Estado do fluxo de autorizacao.
+ *
+ * O callback chega como redirecionamento do navegador, sem cabecalho de
+ * autenticacao. Entao o proprio `state` carrega a prova de que o pedido saiu
+ * daqui: um token curto, assinado, que so o suporte consegue gerar. Sem isso
+ * qualquer um poderia disparar o callback com um `code` proprio e trocar a
+ * conta conectada.
+ */
+function gerarEstado() {
+  return jwt.sign({ fluxo: "melhor-envio", supportMaster: true }, process.env.JWT_SECRET, { expiresIn: "10m" });
+}
+
+function conferirEstado(state) {
+  try {
+    const dados = jwt.verify(String(state || ""), process.env.JWT_SECRET);
+    return dados.fluxo === "melhor-envio" && dados.supportMaster === true;
+  } catch {
+    return false;
+  }
+}
+
+/** URL para onde o lojista e enviado para autorizar. */
+async function urlDeAutorizacao() {
+  const config = await configuracao();
+
+  if (!config?.clientId) throw new Error("Cadastre o Client ID do aplicativo antes de conectar.");
+  if (!config.redirectUri) throw new Error("Cadastre a URL de redirecionamento antes de conectar.");
+
+  const params = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    response_type: "code",
+    state: gerarEstado(),
+    scope: ESCOPOS,
+  });
+
+  return `${config.base}/oauth/authorize?${params.toString()}`;
+}
+
+/** Guarda o par de tokens, sempre cifrado. */
+async function guardarTokens(resposta, accountLabel) {
+  const expiraEm = Number(resposta.expires_in);
+
+  const data = {
+    accessToken: encryptSecret(resposta.access_token),
+    // O Melhor Envio devolve um refresh novo a cada renovacao. Guardar o
+    // antigo faria a proxima renovacao falhar.
+    refreshToken: encryptSecret(resposta.refresh_token),
+    tokenExpiresAt: Number.isFinite(expiraEm) ? new Date(Date.now() + expiraEm * 1000) : null,
+    isActive: true,
+    lastCheckedAt: new Date(),
+    lastCheckStatus: "ok",
+    lastCheckMessage: "Conectado.",
+  };
+
+  if (accountLabel) data.accountLabel = accountLabel;
+
+  await prisma.integration.update({ where: { provider: PROVEDOR }, data });
+}
+
+async function pedirTokens(corpo) {
+  const config = await configuracao();
+  if (!config) throw new Error("Integracao do Melhor Envio nao configurada.");
+
+  const resposta = await fetch(`${config.base}/oauth/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      ...corpo,
+    }),
+    signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+  });
+
+  const dados = await resposta.json().catch(() => ({}));
+
+  if (!resposta.ok || !dados.access_token) {
+    throw new Error(dados.error_description || dados.message || `Melhor Envio devolveu HTTP ${resposta.status}.`);
+  }
+
+  return dados;
+}
+
+/** Passo final da autorizacao: troca o code pelos tokens. */
+async function trocarCodigo(code) {
+  const config = await configuracao();
+  const dados = await pedirTokens({
+    grant_type: "authorization_code",
+    redirect_uri: config.redirectUri,
+    code: String(code),
+  });
+
+  await guardarTokens(dados);
+
+  // Descobre de quem e a conta, so para a tela dizer com quem esta conectado.
+  try {
+    const eu = await request("/me");
+    await prisma.integration.update({
+      where: { provider: PROVEDOR },
+      data: { accountLabel: eu?.email || eu?.firstname || "" },
+    });
+  } catch {
+    // Conectar funcionou; sem o nome a tela apenas mostra menos.
+  }
+
+  return true;
+}
+
+/** Renova com o refresh token. */
+async function renovar() {
+  const config = await configuracao();
+
+  if (!config?.refreshToken) {
+    throw new Error("Sem autorizacao do Melhor Envio. Conecte a conta novamente.");
+  }
+
+  const dados = await pedirTokens({
+    grant_type: "refresh_token",
+    refresh_token: config.refreshToken,
+  });
+
+  await guardarTokens(dados);
+  return dados.access_token;
+}
+
+/**
+ * Chamada autenticada a API.
+ *
+ * Renova e repete uma vez diante de 401. Uma vez so: se a renovacao tambem nao
+ * resolver, insistir vira laco.
+ */
+async function request(caminho, opcoes = {}, jaRenovou = false) {
+  const config = await configuracao();
+
+  if (!config) throw new Error("Integracao do Melhor Envio nao configurada.");
+  if (!config.accessToken) throw new Error("Conecte a conta do Melhor Envio antes de usar o frete.");
+
+  const resposta = await fetch(`${config.base}/api/v2${caminho}`, {
+    ...opcoes,
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      // O Melhor Envio exige identificacao com contato; sem ela recusa.
+      "User-Agent": config.userAgent,
+      Authorization: `Bearer ${config.accessToken}`,
+      ...(opcoes.headers || {}),
+    },
+    signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+  });
+
+  if (resposta.status === 401 && !jaRenovou) {
+    await renovar();
+    return request(caminho, opcoes, true);
+  }
+
+  const texto = await resposta.text();
+  const dados = texto ? JSON.parse(texto) : null;
+
+  if (!resposta.ok) {
+    const detalhe = dados?.message || dados?.error || `HTTP ${resposta.status}`;
+    const erro = new Error(detalhe);
+    erro.status = resposta.status;
+    erro.corpo = dados;
+    throw erro;
+  }
+
+  return dados;
+}
+
+/** Desfaz a autorizacao guardada aqui. Nao revoga do lado do Melhor Envio. */
+async function desconectar() {
+  await prisma.integration.update({
+    where: { provider: PROVEDOR },
+    data: {
+      accessToken: "",
+      refreshToken: "",
+      tokenExpiresAt: null,
+      accountLabel: "",
+      isActive: false,
+      lastCheckStatus: "",
+      lastCheckMessage: "",
+    },
+  });
+}
+
+/** Situacao da conexao, para a tela. Nunca devolve token. */
+async function situacao() {
+  const config = await configuracao();
+
+  if (!config) return { configurado: false, conectado: false };
+
+  return {
+    configurado: Boolean(config.clientId && config.clientSecret && config.redirectUri),
+    conectado: Boolean(config.accessToken && config.refreshToken),
+    ambiente: config.ambiente,
+    conta: config.accountLabel,
+    expiraEm: config.tokenExpiresAt,
+    cepDeOrigem: config.fromPostalCode,
+  };
+}
+
+module.exports = {
+  ESCOPOS,
+  PROVEDOR,
+  conferirEstado,
+  configuracao,
+  desconectar,
+  renovar,
+  request,
+  situacao,
+  trocarCodigo,
+  urlDeAutorizacao,
+};
