@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
@@ -5,6 +6,7 @@ const multer = require("multer");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const permissionMiddleware = require("../middlewares/permissionMiddleware");
+const { enviarEApagarLocal } = require("../lib/storage");
 
 const router = express.Router();
 const uploadRoot = path.join(process.cwd(), "uploads", "products");
@@ -69,18 +71,27 @@ router.post(
   authMiddleware,
   roleMiddleware(["admin", "seller"]),
   upload.array("images", 12),
-  (req, res) => {
+  async (req, res) => {
     const files = req.files || [];
 
-    return res.status(201).json({
-      files: files.map((file) => ({
+    // Com o SFTP ligado, a URL devolvida ja e a publica do servidor de
+    // arquivos; sem ele, continua sendo a local. Quem chama nao precisa saber
+    // qual dos dois foi.
+    const enviados = await Promise.all(
+      files.map(async (file) => ({
         originalName: file.originalname,
         fileName: file.filename,
-        url: `/uploads/products/${file.filename}`,
+        url: await enviarEApagarLocal(
+          file.path,
+          `produtos/${file.filename}`,
+          `/uploads/products/${file.filename}`,
+        ),
         size: file.size,
         mimeType: file.mimetype,
       })),
-    });
+    );
+
+    return res.status(201).json({ files: enviados });
   }
 );
 
@@ -90,7 +101,11 @@ router.post(
 const artworkUpload = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => cb(null, artworkRoot),
-    filename: (req, file, cb) => cb(null, nomeSeguro(file.originalname, "arte")),
+    // Nome sorteado, nao derivado do arquivo do cliente: num servidor de
+    // arquivos publico, um nome com data e hora deixaria alguem varrer as
+    // artes dos outros por tentativa.
+    filename: (req, file, cb) =>
+      cb(null, `${crypto.randomBytes(12).toString("hex")}${path.extname(file.originalname).toLowerCase()}`),
   }),
   limits: { files: 1, fileSize: 12 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
@@ -109,13 +124,17 @@ router.post(
   authMiddleware,
   permissionMiddleware("sales.create"),
   artworkUpload.single("arte"),
-  (req, res) => {
+  async (req, res) => {
     if (!req.file) return res.status(400).json({ message: "Nenhum arquivo recebido." });
 
     return res.status(201).json({
       originalName: req.file.originalname,
       fileName: req.file.filename,
-      url: `/uploads/artes/${req.file.filename}`,
+      url: await enviarEApagarLocal(
+        req.file.path,
+        `artes/${req.file.filename}`,
+        `/uploads/artes/${req.file.filename}`,
+      ),
       size: req.file.size,
       mimeType: req.file.mimetype,
     });

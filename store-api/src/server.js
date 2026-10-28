@@ -6,6 +6,7 @@ require("dotenv").config();
 
 const catalogRoutes = require("./routes/catalogRoutes");
 const orderRoutes = require("./routes/orderRoutes");
+const artRoutes = require("./routes/artRoutes");
 
 const app = express();
 
@@ -48,6 +49,10 @@ app.get("/health", (req, res) => res.json({ status: "ok", service: "store-api" }
 
 app.use("/catalog", catalogRoutes);
 app.use("/orders", orderRoutes);
+
+// Artes que o cliente envia junto do pedido. Ficam aqui so ate o sistema
+// interno importar o pedido e leva-las para o armazenamento definitivo.
+app.use("/artes", artRoutes);
 
 app.use((error, req, res, next) => {
   console.error("[store-api]", error.message);

@@ -9,6 +9,18 @@
     <meta name="description" content="Painel administrativo da JD Personalizacoes." />
     <meta name="theme-color" content="#001529" />
 
+    <!-- As fontes vinham por @import dentro do CSS, o que so permite ao
+         navegador descobri-las depois de baixar e interpretar a folha de
+         estilo inteira. Aqui elas comecam a carregar junto com a pagina.
+         wght@300..900 pede a fonte variavel: um arquivo por familia com
+         todos os pesos, no lugar dos sete estaticos de antes. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap"
+    />
+
     <!-- Instalacao na tela inicial do celular, usada pelo modulo do vendedor.
          O service worker e registrado so quando esse modulo abre. -->
     <link rel="manifest" href="/manifest.webmanifest" />

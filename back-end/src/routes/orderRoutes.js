@@ -21,7 +21,13 @@ function mapOrder(order) {
     discount: Number(order.discount || 0),
     commissionPercent: Number(order.commissionPercent || 0),
     commissionValue: Number(order.commissionValue || 0),
-    items: Array.isArray(order.items) ? order.items : [],
+    // A arte vem da loja como "/artes/<arquivo>". O painel nao fala com a
+    // API da loja, entao o caminho e reescrito para a rota daqui.
+    items: (Array.isArray(order.items) ? order.items : []).map((item) => {
+      const arquivo = String(item?.artworkUrl || "").replace("/artes/", "");
+      if (!NOME_DE_ARTE.test(arquivo)) return item;
+      return { ...item, isPersonalized: true, artworkUrl: `/api/orders/arte/${arquivo}` };
+    }),
   };
 }
 
@@ -202,6 +208,13 @@ async function buildOrderItems(rawItems) {
 
 // Converte um pedido da loja no mesmo formato dos pedidos internos, para o
 // painel listar tudo junto sem precisar saber de onde veio.
+// A API da loja roda ao lado, so no localhost. Daqui saem apenas leituras.
+const STORE_API_URL = process.env.STORE_API_URL || "http://127.0.0.1:3334";
+
+// Nome sorteado pela rota /artes da loja. Serve de validacao antes de montar
+// qualquer caminho de arquivo com o que veio de fora.
+const NOME_DE_ARTE = /^[0-9a-f]{24}\.(png|jpe?g|webp|gif|pdf)$/;
+
 function mapStoreOrder(order) {
   return {
     id: `store:${order.id}`,
@@ -229,6 +242,38 @@ function mapStoreOrder(order) {
     commissionValue: 0,
   };
 }
+
+/**
+ * Entrega a arte que o cliente enviou pela loja.
+ *
+ * O arquivo mora na API da loja; aqui ele passa por quem tem permissao de ver
+ * pedidos. Assim a arte do cliente nao depende de alguem guardar o link.
+ */
+router.get("/arte/:arquivo", authMiddleware, permissionMiddleware("orders.view"), async (req, res) => {
+  const { arquivo } = req.params;
+
+  if (!NOME_DE_ARTE.test(arquivo)) {
+    return res.status(404).json({ message: "Arte nao encontrada." });
+  }
+
+  try {
+    const resposta = await fetch(`${STORE_API_URL}/artes/${arquivo}`);
+
+    if (!resposta.ok) {
+      return res.status(404).json({ message: "Arte nao encontrada." });
+    }
+
+    const conteudo = Buffer.from(await resposta.arrayBuffer());
+    const tipo = resposta.headers.get("content-type") || "application/octet-stream";
+
+    res.setHeader("content-type", tipo);
+    res.setHeader("content-disposition", `attachment; filename="${arquivo}"`);
+    return res.send(conteudo);
+  } catch (error) {
+    console.error("Nao foi possivel buscar a arte na loja:", error.message);
+    return res.status(502).json({ message: "A loja nao respondeu. Tente de novo." });
+  }
+});
 
 router.get("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req, res) => {
   const orders = await prisma.order.findMany({

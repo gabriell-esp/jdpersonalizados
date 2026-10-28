@@ -23,6 +23,7 @@ const paymentMethodRoutes = require("./routes/paymentMethodRoutes");
 const storeConfigRoutes = require("./routes/storeConfigRoutes");
 const sellerRoutes = require("./routes/sellerRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
+const systemRoutes = require("./routes/systemRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
 const { processPendingOrders } = require("./services/orderFlow");
 
@@ -118,6 +119,9 @@ app.use("/api/store-config", storeConfigRoutes);
 app.use("/api/seller", sellerRoutes);
 app.use("/api/taxes", taxRoutes);
 app.use("/api/integrations", integrationRoutes);
+
+// Atualizacao do sistema pelo Git. Area do suporte, checada dentro da rota.
+app.use("/api/system", systemRoutes);
 app.use("/webhooks", webhookRoutes);
 app.use("/email-config", emailConfigRoutes);
 

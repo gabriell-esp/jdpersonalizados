@@ -7,7 +7,15 @@ node_modules/
 
 # Dados de execucao
 back-end/uploads/
+# Artes que os clientes enviam pela loja, antes de irem para o armazenamento
+store-api/uploads/
 *.log
+
+# Trava e registro da atualizacao pelo painel. Precisam ficar fora do Git:
+# a trava e criada antes da checagem de arvore limpa, entao ela mesma faria
+# a atualizacao recusar a si propria.
+.atualizacao.lock
+.atualizacao.log
 .codex-run-logs/
 
 # Builds

@@ -55,7 +55,10 @@ export interface CartItem extends Product {
   selectedType?: string;
   personalization?: {
     text?: string;
+    /** Previa local (data URL): serve so para desenhar na tela. */
     imageUrl?: string;
+    /** Caminho do arquivo ja gravado no servidor, em /artes. */
+    artworkPath?: string;
     predefinedArtName?: string;
     imagePosition?: { x: number; y: number; scale: number };
   };

@@ -79,7 +79,9 @@ async function startServer() {
   );
 
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend sem corromper.
-  app.use(STORE_ROUTES, express.raw({ type: '*/*', limit: '2mb' }), proxyTo(STORE_API_URL, true));
+    // 16mb porque por aqui passa a arte do cliente (ate 12 MB). O mesmo valor
+  // esta no client_max_body_size do Nginx.
+  app.use(STORE_ROUTES, express.raw({ type: '*/*', limit: '16mb' }), proxyTo(STORE_API_URL, true));
   app.use(UPLOAD_ROUTES, express.raw({ type: '*/*', limit: '2mb' }), proxyTo(UPLOADS_URL));
 
   if (process.env.NODE_ENV !== 'production') {

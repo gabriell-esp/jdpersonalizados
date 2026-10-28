@@ -179,6 +179,10 @@ export interface OrderItem {
   isPersonalized?: boolean;
   personalization?: string;
   imageUrl?: string | null;
+  /** Arte enviada pelo cliente ou pelo vendedor, em /uploads/artes. */
+  artworkUrl?: string | null;
+  personalizationFee?: number;
+  personalizationTotal?: number;
 }
 
 export type OrderStatus = 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';

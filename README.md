@@ -160,14 +160,26 @@ Os serviços dependem uns dos outros nesta ordem:
 
 ### Atualizações depois do primeiro deploy
 
+**Pelo painel** (SUPORTE › Atualizações, só com o login master): mostra a versão
+instalada, lista o que há de novo no Git e aplica tudo com um clique,
+acompanhando o registro em tempo real.
+
+O que ele faz por baixo é o `scripts/atualizar.sh`, que também roda direto no
+terminal:
+
 ```bash
-git pull
-cd back-end   && npm ci && npx prisma migrate deploy && npx prisma generate && npx prisma generate --schema=prisma/store.prisma
-cd ../store-api && npm ci && npx prisma migrate deploy && npx prisma generate
-cd ../dashboard && npm ci && npm run build
-cd ../site      && npm ci && npm run build
-pm2 restart all
+cd /var/www/jd && bash scripts/atualizar.sh
 ```
+
+Ele baixa, reinstala dependências **só quando o `package-lock.json` mudou**,
+aplica as migrações dos dois bancos, recompila painel e loja e reinicia o PM2.
+Para antes de tocar em qualquer coisa se houver alteração local no servidor —
+sobrescrever em silêncio o que alguém editou na máquina seria pior do que não
+atualizar.
+
+> A tela de atualizações significa que a senha do suporte deixa de dar acesso
+> só aos dados e passa a publicar código no servidor. Trate-a como credencial
+> de servidor, não de aplicação.
 
 As imagens em `back-end/uploads/` não estão no Git: faça backup delas antes de
 qualquer coisa.

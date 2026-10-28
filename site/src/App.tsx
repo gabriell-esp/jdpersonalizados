@@ -268,8 +268,8 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
     <div className="container mx-auto px-6 relative z-10">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
         <motion.div
-           initial={{ opacity: 0, x: -50 }}
-           animate={{ opacity: 1, x: 0 }}
+           initial={{ opacity: 0, y: 24 }}
+           animate={{ opacity: 1, y: 0 }}
            transition={{ duration: 0.8, ease: "easeOut" }}
         >
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-brand-accent/30 bg-brand-accent/5 text-brand-accent text-xs font-bold uppercase tracking-widest mb-6">
@@ -279,7 +279,7 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
             </span>
             Nova Coleção 2024
           </div>
-          <h1 className="text-6xl md:text-8xl font-black mb-8 leading-[0.9] uppercase">
+          <h1 className="text-4xl sm:text-6xl md:text-8xl font-black mb-8 leading-[0.9] uppercase">
             Sua Essência <br />
             <span className="text-brand-accent">Personalizada</span>
           </h1>
@@ -398,6 +398,11 @@ const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }
 const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAddToCart: (item: CartItem) => void; onBack: () => void }) => {
   const [text, setText] = useState('');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  // O data URL acima e so a previa. O arquivo de verdade sobe para o servidor
+  // e e este caminho que viaja no pedido - sem ele a producao nao recebe arte.
+  const [artePath, setArtePath] = useState<string | null>(null);
+  const [enviandoArte, setEnviandoArte] = useState(false);
+  const [erroArte, setErroArte] = useState('');
   const predefinedArts = product.predefinedPersonalizationArts || product.personalizationArts || [];
   const [selectedPredefinedArt, setSelectedPredefinedArt] = useState(predefinedArts[0] || null);
   const variants = product.variants || [];
@@ -417,12 +422,39 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
   const variantLabel = (option: ProductVariant) =>
     [option.color, option.size].filter(Boolean).join(' / ') || 'Padrao';
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => setImageUrl(event.target?.result as string);
-      reader.readAsDataURL(file);
+    if (!file) return;
+
+    // A previa aparece na hora, lendo o arquivo aqui mesmo; o envio corre em
+    // seguida. Sao coisas diferentes: uma e para ver, a outra e o que chega
+    // na producao.
+    const reader = new FileReader();
+    reader.onload = (event) => setImageUrl(event.target?.result as string);
+    reader.readAsDataURL(file);
+
+    setEnviandoArte(true);
+    setErroArte('');
+    setArtePath(null);
+
+    try {
+      const corpo = new FormData();
+      corpo.append('arte', file);
+
+      const resposta = await fetch('/api/artes', { method: 'POST', body: corpo });
+      const dados = await resposta.json().catch(() => ({}));
+
+      if (!resposta.ok) throw new Error(dados.message || 'Nao foi possivel enviar a arte.');
+
+      setArtePath(dados.path);
+    } catch (erro) {
+      // Se o envio falhar, a previa some junto: deixar a imagem na tela faria
+      // o cliente acreditar que mandou a arte quando nao mandou.
+      setImageUrl(null);
+      setArtePath(null);
+      setErroArte(erro instanceof Error ? erro.message : 'Nao foi possivel enviar a arte.');
+    } finally {
+      setEnviandoArte(false);
     }
   };
 
@@ -436,6 +468,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
       personalization: {
         text: product.isPersonalizable ? text : undefined,
         imageUrl: product.isPersonalizable ? previewArtUrl || undefined : undefined,
+        artworkPath: product.isPersonalizable ? artePath || undefined : undefined,
         predefinedArtName: product.isPersonalizable ? selectedPredefinedArt?.name : undefined,
         imagePosition: { ...position, scale }
       }
@@ -588,6 +621,8 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                           onClick={() => {
                             setSelectedPredefinedArt(art);
                             setImageUrl(null);
+                            setArtePath(null);
+                            setErroArte('');
                           }}
                           className={cn(
                             'aspect-square overflow-hidden rounded-xl border bg-white/5 transition',
@@ -627,15 +662,43 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
               >
                 <Upload className="text-white/50 w-6 h-6" />
                 <span className="text-[10px] text-white/65 font-bold uppercase">Clique para selecionar arquivo</span>
-                <input id="file-upload" type="file" hidden accept="image/*" onChange={handleImageUpload} />
+                <input
+                  id="file-upload"
+                  type="file"
+                  hidden
+                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                  onChange={handleImageUpload}
+                />
               </div>
+              {enviandoArte && (
+                <p className="text-[10px] font-bold uppercase text-white/50">Enviando sua arte...</p>
+              )}
+
+              {erroArte && (
+                <p role="alert" className="text-[10px] font-bold uppercase text-red-300">
+                  {erroArte}
+                </p>
+              )}
+
               {imageUrl && (
                 <div className="flex items-center gap-4 mt-4 glass p-3 rounded-xl border-brand-accent/20">
                   <div className="w-10 h-10 rounded overflow-hidden">
                     <img src={imageUrl} alt="Pre-visualizacao da arte que voce enviou" className="w-full h-full object-cover" />
                   </div>
-                  <div className="flex-1 text-[10px] font-bold uppercase text-white/60">Sua arte carregada</div>
-                  <button onClick={() => setImageUrl(null)} className="p-2 hover:text-brand-accent transition-colors">
+                  {/* O texto so diz "enviada" depois que o servidor confirmou:
+                      ver a imagem na tela nao significa que ela chegou la. */}
+                  <div className="flex-1 text-[10px] font-bold uppercase text-white/60">
+                    {artePath ? 'Arte enviada' : 'Enviando...'}
+                  </div>
+                  <button
+                    onClick={() => {
+                      setImageUrl(null);
+                      setArtePath(null);
+                      setErroArte('');
+                    }}
+                    aria-label="Remover a arte enviada"
+                    className="p-2 hover:text-brand-accent transition-colors"
+                  >
                     <Trash2 size={16} />
                   </button>
                 </div>
@@ -1768,6 +1831,9 @@ export default function App() {
         ]
           .filter(Boolean)
           .join(' | '),
+        // O arquivo ja esta no servidor desde a tela de personalizacao; aqui
+        // vai so o caminho dele.
+        artworkUrl: item.personalization?.artworkPath,
       })),
       acceptedTerms: checkoutData.acceptedTerms,
       marketingOptIn: checkoutData.marketingOptIn,

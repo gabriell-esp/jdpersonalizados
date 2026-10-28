@@ -7,6 +7,11 @@ const { exigirVendasAbertas } = require("../lib/storeStatus");
 
 const router = express.Router();
 
+// Caminho de arte como a rota /artes devolve: nome sorteado de 24 digitos
+// hexadecimais mais a extensao. O cliente nao escolhe o nome, entao qualquer
+// valor fora deste formato foi inventado e nao vale.
+const CAMINHO_DE_ARTE = /^\/artes\/[0-9a-f]{24}\.(png|jpe?g|webp|gif|pdf)$/;
+
 // Checkout e mais sensivel que a vitrine: limite proprio, mais apertado
 const checkoutLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
@@ -115,6 +120,9 @@ async function buildItems(rawItems) {
       variantId: variant?.id || null,
       variantLabel: variant ? [variant.color, variant.size].filter(Boolean).join(" / ") : "",
       personalization: raw.personalization ? String(raw.personalization).trim().slice(0, 500) : "",
+      // Caminho devolvido pelo upload em /artes. So esse formato e aceito:
+      // qualquer outra coisa que o cliente mande vira string vazia.
+      artworkUrl: CAMINHO_DE_ARTE.test(String(raw.artworkUrl || "")) ? String(raw.artworkUrl) : "",
     });
   }
 

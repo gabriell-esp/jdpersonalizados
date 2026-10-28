@@ -1,0 +1,4 @@
+# Scripts de shell precisam de fim de linha LF mesmo quando editados no
+# Windows: com CRLF o Linux recusa o arquivo com "bad interpreter: ...^M",
+# e o erro nao diz o que de fato aconteceu.
+*.sh text eol=lf

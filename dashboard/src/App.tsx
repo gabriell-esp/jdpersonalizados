@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -225,6 +226,7 @@ const menuItems = [
   { id: 'product-list', label: 'Lista de Produtos', icon: PackageSearch, group: 'GERENCIAMENTO' },
   { id: 'categories', label: 'Categorias', icon: Inbox, group: 'GERENCIAMENTO' },
   { id: 'orders', label: 'Pedidos', icon: ShoppingCart, group: 'GERENCIAMENTO' },
+  { id: 'customers', label: 'Clientes', icon: User, group: 'GERENCIAMENTO' },
   { id: 'invoices', label: 'Notas Fiscais', icon: FileText, group: 'GERENCIAMENTO' },
   { id: 'users', label: 'Usuarios', icon: Users, group: 'GERENCIAMENTO' },
   { id: 'roles', label: 'Cargos e Permissoes', icon: ShieldCheck, group: 'GERENCIAMENTO' },
@@ -235,6 +237,7 @@ const menuItems = [
   { id: 'banners', label: 'Gestao de Banners', icon: ImageIcon, group: 'PERSONALIZACAO' },
   { id: 'taxes', label: 'Tributacao', icon: Percent, group: 'SUPORTE' },
   { id: 'integrations', label: 'Integracoes', icon: Server, group: 'SUPORTE' },
+  { id: 'updates', label: 'Atualizacoes', icon: Download, group: 'SUPORTE' },
 ];
 
 const groups = ['PRINCIPAL', 'GERENCIAMENTO', 'CONTABIL & RELATORIOS', 'SISTEMA', 'PERSONALIZACAO', 'SUPORTE'];
@@ -249,6 +252,7 @@ const enabledViews = [
   'product-list',
   'categories',
   'orders',
+  'customers',
   'invoices',
   'users',
   'roles',
@@ -256,6 +260,7 @@ const enabledViews = [
   'settings',
   'taxes',
   'integrations',
+  'updates',
 ];
 
 // Cada tela pede uma permissao do cargo. O lojista monta os cargos na tela
@@ -267,6 +272,7 @@ const viewPermission: Record<string, string> = {
   'product-list': 'products.view',
   categories: 'categories.manage',
   orders: 'orders.view',
+  customers: 'sales.create',
   invoices: 'invoices.view',
   users: 'users.manage',
   roles: 'roles.manage',
@@ -276,7 +282,7 @@ const viewPermission: Record<string, string> = {
 
 // A tributacao e as integracoes ficam fora do alcance de quem opera a loja e
 // fora tambem do catalogo de permissoes: so o login master de suporte enxerga.
-const supportOnlyViews = ['taxes', 'integrations'];
+const supportOnlyViews = ['taxes', 'integrations', 'updates'];
 
 function temPermissao(user: AdminUser | null | undefined, permissao: string) {
   if (!user) return false;
@@ -2821,6 +2827,34 @@ const orderChannelLabels: Record<string, string> = {
 
 // Gestao dos pedidos que entram pelo PDV e pela loja: acompanhar, mudar o
 // status e enxergar o que precisa ser separado.
+/** Extensoes que o navegador mostra como imagem; o resto vira icone. */
+function ehImagemDeArte(url: string) {
+  return /\.(png|jpe?g|webp|gif|avif)$/i.test(url);
+}
+
+/** Ultimo pedaco da URL, que e o nome com que o arquivo foi gravado. */
+function nomeDoArquivo(url: string) {
+  return decodeURIComponent(url.split('/').pop() || url);
+}
+
+/**
+ * Artes de um pedido, uma por item que tenha arquivo.
+ *
+ * O mesmo arquivo pode repetir quando a pessoa aplica a mesma arte em varios
+ * itens, entao a lista e deduplicada pela URL.
+ */
+function artesDoPedido(items: Order['items']) {
+  const porUrl = new Map<string, { url: string; item: string }>();
+
+  items.forEach((item) => {
+    const url = (item as OrderItem).artworkUrl;
+    if (!url) return;
+    if (!porUrl.has(url)) porUrl.set(url, { url, item: item.name });
+  });
+
+  return [...porUrl.values()];
+}
+
 function OrderManagement({
   orders,
   currentUser,
@@ -2973,6 +3007,7 @@ function OrderManagement({
         ) : (
           visibleOrders.map((order) => {
             const items = itemsOf(order);
+            const artes = artesDoPedido(items);
             const isOpen = expandedId === order.id;
 
             return (
@@ -3052,6 +3087,50 @@ function OrderManagement({
                         </div>
                       ))}
                     </div>
+
+                    {artes.length > 0 && (
+                      <div className="rounded-2xl border border-brand-accent/25 bg-brand-accent/5 p-4">
+                        <h4 className="text-[10px] font-black uppercase tracking-widest text-brand-accent">
+                          {artes.length === 1 ? 'Arte enviada' : `Artes enviadas (${artes.length})`}
+                        </h4>
+
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          {artes.map((arte) => (
+                            <div
+                              key={arte.url}
+                              className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3"
+                            >
+                              <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black/30">
+                                {ehImagemDeArte(arte.url) ? (
+                                  <img
+                                    src={arte.url}
+                                    alt={`Arte enviada para ${arte.item}`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-white/40">
+                                    <FileText size={20} />
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-[11px] font-black uppercase">{arte.item}</p>
+                                <p className="truncate text-[10px] font-bold text-white/35">{nomeDoArquivo(arte.url)}</p>
+                              </div>
+
+                              <a
+                                href={arte.url}
+                                download
+                                className="flex h-10 shrink-0 items-center gap-2 rounded-xl border border-brand-accent/40 px-3 text-[10px] font-black uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/10"
+                              >
+                                <Download size={14} /> Baixar
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {(order.address || order.notes || Number(order.discount) > 0) && (
                       <div className="grid gap-2 text-xs font-medium leading-relaxed text-white/45">
@@ -5676,6 +5755,809 @@ const cargoVazio = {
   permissions: [] as string[],
 };
 
+interface VersaoInstalada {
+  commit: string;
+  data: string;
+  mensagem: string;
+  ramo: string;
+  alteracoesLocais: number;
+  atualizando: boolean;
+  atualizandoDesde: string | null;
+  scriptDisponivel: boolean;
+}
+
+interface NovidadeDoGit {
+  commit: string;
+  data: string;
+  mensagem: string;
+  autor: string;
+}
+
+/**
+ * Atualizacao do sistema pelo Git.
+ *
+ * Area do suporte. Vale saber o que isto significa: com esta tela, a senha do
+ * suporte deixa de dar acesso so aos dados e passa a publicar codigo no
+ * servidor.
+ */
+function SystemUpdates() {
+  const [versao, setVersao] = useState<VersaoInstalada | null>(null);
+  const [novidades, setNovidades] = useState<NovidadeDoGit[] | null>(null);
+  const [registro, setRegistro] = useState<string[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [procurando, setProcurando] = useState(false);
+  const [atualizando, setAtualizando] = useState(false);
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+
+  const fimDoRegistro = useRef<HTMLDivElement | null>(null);
+
+  const lerVersao = async () => {
+    try {
+      const dados = await apiCargos<VersaoInstalada>('/api/system/version');
+      setVersao(dados);
+      setAtualizando(dados.atualizando);
+      return dados;
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel ler a versao instalada.');
+      return null;
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  useEffect(() => {
+    lerVersao();
+  }, []);
+
+  // Enquanto a atualizacao roda, o registro e relido a cada 2s. A API reinicia
+  // no meio do processo, entao a falha de uma leitura e esperada: ela e
+  // ignorada e a proxima tentativa segue.
+  useEffect(() => {
+    if (!atualizando) return;
+
+    const buscar = async () => {
+      try {
+        const dados = await apiCargos<{ atualizando: boolean; linhas: string[] }>('/api/system/update/log');
+        setRegistro(dados.linhas);
+
+        if (!dados.atualizando) {
+          setAtualizando(false);
+          setNovidades(null);
+          await lerVersao();
+        }
+      } catch {
+        // API reiniciando: nao e erro, e o passo final do proprio script.
+      }
+    };
+
+    buscar();
+    const timer = setInterval(buscar, 2000);
+    return () => clearInterval(timer);
+  }, [atualizando]);
+
+  useEffect(() => {
+    fimDoRegistro.current?.scrollIntoView({ block: 'end' });
+  }, [registro]);
+
+  const procurar = async () => {
+    setProcurando(true);
+    setErro('');
+    setAviso('');
+
+    try {
+      const dados = await apiCargos<{ pendentes: number; novidades: NovidadeDoGit[] }>('/api/system/updates');
+      setNovidades(dados.novidades);
+      if (dados.pendentes === 0) setAviso('O sistema ja esta na versao mais recente.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel falar com o Git.');
+    } finally {
+      setProcurando(false);
+    }
+  };
+
+  const atualizar = async () => {
+    const quantas = novidades?.length || 0;
+    const confirmacao =
+      `Aplicar ${quantas} atualizacao(oes)?\n\n` +
+      'O painel e a loja saem do ar por alguns segundos no fim do processo.';
+
+    if (!window.confirm(confirmacao)) return;
+
+    setErro('');
+    setAviso('');
+    setRegistro([]);
+
+    try {
+      await apiCargos('/api/system/update', { method: 'POST' });
+      setAtualizando(true);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel iniciar a atualizacao.');
+    }
+  };
+
+  const dataLegivel = (iso: string) => new Date(iso).toLocaleString('pt-BR');
+  const temBloqueio = Boolean(versao && versao.alteracoesLocais > 0);
+
+  return (
+    <div className="space-y-6">
+      <header>
+        <h1 className="text-3xl font-black uppercase tracking-tight">Atualizacoes do sistema</h1>
+        <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+          Baixa a ultima versao publicada no Git, aplica as migracoes, recompila o painel e a loja e reinicia os
+          servicos. Nada e enviado daqui para o Git: esta tela so recebe.
+        </p>
+      </header>
+
+      {erro && (
+        <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-5 py-4 text-sm font-bold text-brand-accent">
+          {aviso}
+        </p>
+      )}
+
+      {carregando ? (
+        <p className="text-sm font-bold uppercase tracking-widest text-white/40">Lendo a versao instalada...</p>
+      ) : (
+        versao && (
+          <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+            <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Versao instalada</h2>
+
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <code className="rounded-lg border border-brand-accent/30 bg-brand-accent/10 px-3 py-1 text-sm font-black text-brand-accent">
+                {versao.commit}
+              </code>
+              <span className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white/50">
+                {versao.ramo}
+              </span>
+              <span className="text-[10px] font-bold uppercase tracking-widest text-white/35">
+                {dataLegivel(versao.data)}
+              </span>
+            </div>
+
+            <p className="mt-3 text-sm font-medium leading-relaxed text-white/60">{versao.mensagem}</p>
+
+            {!versao.scriptDisponivel && (
+              <p className="mt-4 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-xs font-bold text-red-200">
+                O script scripts/atualizar.sh nao esta no servidor. Atualize uma vez pelo terminal para traze-lo.
+              </p>
+            )}
+
+            {temBloqueio && (
+              <div className="mt-4 rounded-2xl border border-amber-400/40 bg-amber-500/10 px-4 py-3">
+                <p className="text-xs font-black uppercase tracking-widest text-amber-200">
+                  {versao.alteracoesLocais} arquivo(s) alterado(s) no servidor
+                </p>
+                <p className="mt-2 text-xs font-medium leading-relaxed text-amber-100/70">
+                  A atualizacao nao roda enquanto houver alteracao local, para nao apagar em silencio algo que foi
+                  editado direto na maquina. Resolva pelo terminal antes de continuar.
+                </p>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap gap-3">
+              <AdminButton variant="ghost" onClick={procurar} disabled={procurando || atualizando}>
+                <Search size={16} /> {procurando ? 'Procurando...' : 'Procurar atualizacoes'}
+              </AdminButton>
+
+              {novidades && novidades.length > 0 && (
+                <AdminButton onClick={atualizar} disabled={atualizando || temBloqueio || !versao.scriptDisponivel}>
+                  <Download size={16} /> {atualizando ? 'Atualizando...' : `Atualizar agora (${novidades.length})`}
+                </AdminButton>
+              )}
+            </div>
+          </section>
+        )
+      )}
+
+      {novidades && novidades.length > 0 && (
+        <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+          <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">
+            {novidades.length === 1 ? 'Uma atualizacao para aplicar' : `${novidades.length} atualizacoes para aplicar`}
+          </h2>
+
+          <ul className="mt-4 space-y-3">
+            {novidades.map((item) => (
+              <li key={item.commit} className="rounded-2xl border border-white/5 bg-white/[0.02] px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="text-[11px] font-black text-brand-accent">{item.commit}</code>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-white/30">
+                    {item.autor} · {dataLegivel(item.data)}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm font-medium leading-relaxed text-white/60">{item.mensagem}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {registro.length > 0 && (
+        <section className="rounded-3xl border border-white/10 bg-black/40 p-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Registro</h2>
+            {atualizando && (
+              <span className="text-[10px] font-black uppercase tracking-widest text-brand-accent">Em andamento</span>
+            )}
+          </div>
+
+          <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-white/60">
+            {registro.join('\n')}
+            <div ref={fimDoRegistro} />
+          </pre>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Cliente em branco, para abrir o formulario de cadastro. */
+const clienteVazio = {
+  type: 'cpf' as 'cpf' | 'cnpj',
+  document: '',
+  name: '',
+  legalName: '',
+  email: '',
+  phone: '',
+  cep: '',
+  address: '',
+  number: '',
+  complement: '',
+  district: '',
+  city: '',
+  uf: '',
+  notes: '',
+};
+
+/**
+ * Cadastro de clientes.
+ *
+ * O PDV ja gravava o cliente ao fechar a venda, mas nao havia onde consultar,
+ * corrigir ou cadastrar alguem antes de vender. Esta tela e esse lugar - e e
+ * dela que os dois PDVs puxam o cliente pelo documento.
+ */
+function CustomerManagement({ currentUser }: { currentUser: AdminUser | null }) {
+  const [clientes, setClientes] = useState<Customer[]>([]);
+  const [busca, setBusca] = useState('');
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState('');
+  const [aviso, setAviso] = useState('');
+  const [salvando, setSalvando] = useState(false);
+  const [consultando, setConsultando] = useState(false);
+  const [editando, setEditando] = useState<string | null>(null);
+  const [form, setForm] = useState(clienteVazio);
+
+  // Remover cliente mexe no historico de quem comprou: fica com quem
+  // administra usuarios, nao com quem apenas vende.
+  const podeRemover = temPermissao(currentUser, 'users.manage');
+
+  const carregar = async (termo: string) => {
+    setCarregando(true);
+    setErro('');
+
+    try {
+      const query = termo.trim() ? `?limite=100&busca=${encodeURIComponent(termo.trim())}` : '?limite=100';
+      setClientes(await apiCargos<Customer[]>(`/api/customers${query}`));
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao carregar os clientes.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  // A busca espera a pessoa parar de digitar - sem isso cada tecla vira uma
+  // consulta. Este efeito tambem e quem carrega a lista ao abrir a tela.
+  useEffect(() => {
+    const timer = setTimeout(() => carregar(busca), 350);
+    return () => clearTimeout(timer);
+  }, [busca]);
+
+  const abrirNovo = () => {
+    setEditando('novo');
+    setForm(clienteVazio);
+    setAviso('');
+    setErro('');
+  };
+
+  const abrirEdicao = (cliente: Customer) => {
+    setEditando(cliente.id);
+    setForm({
+      type: cliente.type,
+      document: cliente.document,
+      name: cliente.name,
+      legalName: cliente.legalName,
+      email: cliente.email,
+      phone: cliente.phone,
+      cep: cliente.cep,
+      address: cliente.address,
+      number: cliente.number,
+      complement: cliente.complement,
+      district: cliente.district,
+      city: cliente.city,
+      uf: cliente.uf,
+      notes: cliente.notes,
+    });
+    setAviso('');
+    setErro('');
+  };
+
+  /** Puxa os dados da empresa na base publica e preenche o formulario. */
+  const buscarPorCnpj = async () => {
+    const digitos = form.document.replace(/\D/g, '');
+
+    if (digitos.length !== 14) {
+      setErro('Informe os 14 digitos do CNPJ antes de consultar.');
+      return;
+    }
+
+    setConsultando(true);
+    setErro('');
+    setAviso('');
+
+    try {
+      const consulta = await apiCargos<CnpjLookup>(`/api/customers/cnpj/${digitos}`);
+      const achado = consulta.cliente;
+
+      // O que ja foi digitado a mao nao e sobrescrito por campo vazio da
+      // consulta: a base publica costuma vir sem e-mail e sem telefone.
+      setForm((atual) => ({
+        ...atual,
+        type: 'cnpj',
+        document: achado.document || atual.document,
+        name: achado.name || atual.name,
+        legalName: achado.legalName || atual.legalName,
+        email: achado.email || atual.email,
+        phone: achado.phone || atual.phone,
+        cep: achado.cep || atual.cep,
+        address: achado.address || atual.address,
+        number: achado.number || atual.number,
+        complement: achado.complement || atual.complement,
+        district: achado.district || atual.district,
+        city: achado.city || atual.city,
+        uf: achado.uf || atual.uf,
+      }));
+
+      setAviso(
+        consulta.jaCadastrado
+          ? 'Esta empresa ja esta cadastrada: os dados vieram do seu cadastro, que pode ter correcoes feitas a mao.'
+          : `Dados da Receita${consulta.situacao ? ` - situacao: ${consulta.situacao}` : ''}`,
+      );
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel consultar o CNPJ.');
+    } finally {
+      setConsultando(false);
+    }
+  };
+
+  const salvar = async () => {
+    if (form.name.trim().length < 3) {
+      setErro('Informe o nome do cliente.');
+      return;
+    }
+
+    setSalvando(true);
+    setErro('');
+    setAviso('');
+
+    try {
+      if (editando === 'novo') {
+        // O POST grava pelo documento: cria quando e novo e atualiza quando
+        // ja existe, entao cadastrar alguem duas vezes nao duplica.
+        await apiCargos<Customer>('/api/customers', { method: 'POST', body: JSON.stringify(form) });
+        setAviso('Cliente cadastrado.');
+      } else {
+        await apiCargos<Customer>(`/api/customers/${editando}`, { method: 'PUT', body: JSON.stringify(form) });
+        setAviso('Cliente salvo.');
+      }
+
+      setEditando(null);
+      await carregar(busca);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao salvar o cliente.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const remover = async (cliente: Customer) => {
+    if (!window.confirm(`Remover o cadastro de "${cliente.name}"? Os pedidos ja feitos continuam no sistema.`)) return;
+
+    setErro('');
+    setAviso('');
+
+    try {
+      await apiCargos(`/api/customers/${cliente.id}`, { method: 'DELETE' });
+      setAviso('Cliente removido.');
+      await carregar(busca);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Erro ao remover o cliente.');
+    }
+  };
+
+  const enderecoDe = (cliente: Customer) =>
+    [
+      [cliente.address, cliente.number].filter(Boolean).join(', '),
+      cliente.district,
+      [cliente.city, cliente.uf].filter(Boolean).join(' - '),
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-black uppercase tracking-tight">Clientes</h1>
+          <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+            Quem ja comprou fica aqui. Nos dois PDVs basta digitar o CPF ou CNPJ que o cadastro vem preenchido, sem
+            redigitar endereco a cada venda.
+          </p>
+        </div>
+
+        <AdminButton onClick={abrirNovo} className="shrink-0">
+          <Plus size={16} /> Novo cliente
+        </AdminButton>
+      </header>
+
+      <div className="relative">
+        <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/35" />
+        <input
+          className={`${inputClass} pl-12`}
+          value={busca}
+          placeholder="Nome, documento, telefone ou e-mail"
+          aria-label="Procurar cliente"
+          onChange={(e) => setBusca(e.target.value)}
+        />
+      </div>
+
+      {erro && (
+        <p role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="rounded-2xl border border-brand-accent/40 bg-brand-accent/10 px-5 py-4 text-sm font-bold text-brand-accent">
+          {aviso}
+        </p>
+      )}
+
+      {carregando ? (
+        <p className="text-sm font-bold uppercase tracking-widest text-white/40">Carregando clientes...</p>
+      ) : clientes.length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-white/15 bg-white/[0.02] px-6 py-14 text-center">
+          <Users size={32} className="mx-auto text-white/25" />
+          <p className="mt-4 text-sm font-bold uppercase tracking-widest text-white/45">
+            {busca ? 'Nenhum cliente encontrado' : 'Nenhum cliente cadastrado ainda'}
+          </p>
+          <p className="mx-auto mt-2 max-w-md text-sm font-medium leading-relaxed text-white/35">
+            {busca
+              ? 'Tente outro trecho do nome, ou apenas os numeros do documento.'
+              : 'Cadastre aqui, ou deixe que o PDV grave sozinho ao fechar a primeira venda.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {clientes.map((cliente) => (
+            <article key={cliente.id} className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <h2 className="truncate text-lg font-black uppercase tracking-tight">{cliente.name}</h2>
+                  {cliente.legalName && cliente.legalName !== cliente.name && (
+                    <p className="mt-1 truncate text-xs font-bold uppercase tracking-widest text-white/35">
+                      {cliente.legalName}
+                    </p>
+                  )}
+                </div>
+
+                <span className="shrink-0 rounded-full border border-white/15 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white/50">
+                  {cliente.type === 'cnpj' ? 'CNPJ' : 'CPF'}
+                </span>
+              </div>
+
+              <dl className="mt-4 space-y-1.5 text-sm font-medium text-white/55">
+                {cliente.document && (
+                  <div className="flex gap-2">
+                    <dt className="text-white/35">Documento:</dt>
+                    <dd className="font-bold text-white/75">{cliente.document}</dd>
+                  </div>
+                )}
+                {cliente.phone && (
+                  <div className="flex gap-2">
+                    <dt className="text-white/35">Telefone:</dt>
+                    <dd>{cliente.phone}</dd>
+                  </div>
+                )}
+                {cliente.email && (
+                  <div className="flex gap-2">
+                    <dt className="text-white/35">E-mail:</dt>
+                    <dd className="truncate">{cliente.email}</dd>
+                  </div>
+                )}
+                {enderecoDe(cliente) && (
+                  <div className="flex gap-2">
+                    <dt className="shrink-0 text-white/35">Endereco:</dt>
+                    <dd className="leading-relaxed">{enderecoDe(cliente)}</dd>
+                  </div>
+                )}
+              </dl>
+
+              <div className="mt-5 flex flex-wrap gap-2">
+                <AdminButton variant="ghost" className="h-11" onClick={() => abrirEdicao(cliente)}>
+                  <Pencil size={14} /> Editar
+                </AdminButton>
+
+                {podeRemover && (
+                  <AdminButton variant="ghost" className="h-11 text-red-300" onClick={() => remover(cliente)}>
+                    <Trash2 size={14} /> Remover
+                  </AdminButton>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      <Presence>
+        {editando && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[120] flex items-end justify-center bg-black/80 p-0 backdrop-blur-sm sm:items-center sm:p-6"
+          >
+            <motion.section
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-t-3xl border border-white/10 bg-brand-bg p-6 sm:rounded-3xl sm:p-8"
+            >
+              <header className="mb-6 flex items-start justify-between gap-4">
+                <h2 className="text-2xl font-black uppercase tracking-tight">
+                  {editando === 'novo' ? 'Novo cliente' : 'Editar cliente'}
+                </h2>
+
+                <button
+                  type="button"
+                  onClick={() => setEditando(null)}
+                  aria-label="Fechar"
+                  className="rounded-full p-2 text-white/50 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X size={20} />
+                </button>
+              </header>
+
+              <div className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
+                  <div>
+                    <label htmlFor="cliente-tipo" className={fieldLabelClass}>
+                      Tipo
+                    </label>
+                    <select
+                      id="cliente-tipo"
+                      className={`${inputClass} mt-2`}
+                      value={form.type}
+                      onChange={(e) => setForm({ ...form, type: e.target.value as 'cpf' | 'cnpj' })}
+                    >
+                      <option value="cpf">Pessoa fisica</option>
+                      <option value="cnpj">Empresa</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-documento" className={fieldLabelClass}>
+                      {form.type === 'cnpj' ? 'CNPJ' : 'CPF'}
+                    </label>
+                    <div className="mt-2 flex gap-2">
+                      <input
+                        id="cliente-documento"
+                        className={inputClass}
+                        inputMode="numeric"
+                        value={form.document}
+                        placeholder={form.type === 'cnpj' ? '00.000.000/0000-00' : '000.000.000-00'}
+                        onChange={(e) => setForm({ ...form, document: e.target.value })}
+                      />
+
+                      {form.type === 'cnpj' && (
+                        <AdminButton
+                          variant="ghost"
+                          className="h-14 shrink-0"
+                          disabled={consultando}
+                          onClick={buscarPorCnpj}
+                        >
+                          <Search size={14} /> {consultando ? 'Buscando...' : 'Buscar'}
+                        </AdminButton>
+                      )}
+                    </div>
+                    {form.type === 'cnpj' && (
+                      <p className={`${hintClass} mt-2`}>
+                        Digite o CNPJ e clique em buscar: razao social, endereco e telefone vem preenchidos
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="cliente-nome" className={fieldLabelClass}>
+                    {form.type === 'cnpj' ? 'Nome fantasia' : 'Nome completo'}
+                  </label>
+                  <input
+                    id="cliente-nome"
+                    className={`${inputClass} mt-2`}
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  />
+                </div>
+
+                {form.type === 'cnpj' && (
+                  <div>
+                    <label htmlFor="cliente-razao" className={fieldLabelClass}>
+                      Razao social
+                    </label>
+                    <input
+                      id="cliente-razao"
+                      className={`${inputClass} mt-2`}
+                      value={form.legalName}
+                      onChange={(e) => setForm({ ...form, legalName: e.target.value })}
+                    />
+                    <p className={`${hintClass} mt-2`}>E a razao social que vai na nota fiscal</p>
+                  </div>
+                )}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="cliente-telefone" className={fieldLabelClass}>
+                      Telefone
+                    </label>
+                    <input
+                      id="cliente-telefone"
+                      className={`${inputClass} mt-2`}
+                      inputMode="tel"
+                      value={form.phone}
+                      onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-email" className={fieldLabelClass}>
+                      E-mail
+                    </label>
+                    <input
+                      id="cliente-email"
+                      className={`${inputClass} mt-2`}
+                      inputMode="email"
+                      value={form.email}
+                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-[180px_1fr_140px]">
+                  <div>
+                    <label htmlFor="cliente-cep" className={fieldLabelClass}>
+                      CEP
+                    </label>
+                    <input
+                      id="cliente-cep"
+                      className={`${inputClass} mt-2`}
+                      inputMode="numeric"
+                      value={form.cep}
+                      onChange={(e) => setForm({ ...form, cep: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-endereco" className={fieldLabelClass}>
+                      Endereco
+                    </label>
+                    <input
+                      id="cliente-endereco"
+                      className={`${inputClass} mt-2`}
+                      value={form.address}
+                      onChange={(e) => setForm({ ...form, address: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-numero" className={fieldLabelClass}>
+                      Numero
+                    </label>
+                    <input
+                      id="cliente-numero"
+                      className={`${inputClass} mt-2`}
+                      value={form.number}
+                      onChange={(e) => setForm({ ...form, number: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-[1fr_1fr_1fr_100px]">
+                  <div>
+                    <label htmlFor="cliente-complemento" className={fieldLabelClass}>
+                      Complemento
+                    </label>
+                    <input
+                      id="cliente-complemento"
+                      className={`${inputClass} mt-2`}
+                      value={form.complement}
+                      onChange={(e) => setForm({ ...form, complement: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-bairro" className={fieldLabelClass}>
+                      Bairro
+                    </label>
+                    <input
+                      id="cliente-bairro"
+                      className={`${inputClass} mt-2`}
+                      value={form.district}
+                      onChange={(e) => setForm({ ...form, district: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-cidade" className={fieldLabelClass}>
+                      Cidade
+                    </label>
+                    <input
+                      id="cliente-cidade"
+                      className={`${inputClass} mt-2`}
+                      value={form.city}
+                      onChange={(e) => setForm({ ...form, city: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cliente-uf" className={fieldLabelClass}>
+                      UF
+                    </label>
+                    <input
+                      id="cliente-uf"
+                      className={`${inputClass} mt-2 uppercase`}
+                      maxLength={2}
+                      value={form.uf}
+                      onChange={(e) => setForm({ ...form, uf: e.target.value.toUpperCase() })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="cliente-observacoes" className={fieldLabelClass}>
+                    Observacoes
+                  </label>
+                  <textarea
+                    id="cliente-observacoes"
+                    className={`${textareaClass} mt-2`}
+                    value={form.notes}
+                    placeholder="Preferencias, prazo combinado, contato alternativo"
+                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="mt-7 flex flex-wrap justify-end gap-3">
+                <AdminButton variant="ghost" onClick={() => setEditando(null)}>
+                  Cancelar
+                </AdminButton>
+
+                <AdminButton onClick={salvar} disabled={salvando}>
+                  <Save size={16} /> {salvando ? 'Salvando...' : 'Salvar cliente'}
+                </AdminButton>
+              </div>
+            </motion.section>
+          </motion.div>
+        )}
+      </Presence>
+    </div>
+  );
+}
+
 function RoleManagement() {
   const [cargos, setCargos] = useState<Role[]>([]);
   const [catalogo, setCatalogo] = useState<PermissionInfo[]>([]);
@@ -7806,7 +8688,7 @@ type LoginResponse = {
 // e mostrar ao cliente, o PDV cabe numa mao so e a comissao fica a um toque.
 // Roda no mesmo endereco do painel: o cargo decide quem cai aqui.
 
-type AbaVendedor = 'catalogo' | 'venda' | 'comissao' | 'perfil';
+type AbaVendedor = 'catalogo' | 'venda' | 'clientes' | 'comissao' | 'perfil';
 
 const ESTADOS_BR = [
   'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG',
@@ -8239,7 +9121,7 @@ function ComissaoVendedor() {
           </button>
         </div>
 
-        <p className="mt-1 text-5xl font-black text-brand-accent">{emReais(dados.mesAtual.comissao)}</p>
+        <p className="mt-1 text-4xl font-black text-brand-accent sm:text-5xl">{emReais(dados.mesAtual.comissao)}</p>
 
         <p className="mt-3 text-sm font-bold text-white/50">
           {dados.mesAtual.pedidos} venda(s) · {emReais(dados.mesAtual.vendido)} vendidos ·{' '}
@@ -9503,6 +10385,7 @@ function SellerApp({
   const abas: { id: AbaVendedor; label: string; icon: typeof ShoppingBag }[] = [
     { id: 'catalogo', label: 'Catalogo', icon: Package },
     { id: 'venda', label: 'Vender', icon: ShoppingBag },
+    { id: 'clientes', label: 'Clientes', icon: User },
     { id: 'comissao', label: 'Comissao', icon: Percent },
     { id: 'perfil', label: 'Perfil', icon: Users },
   ];
@@ -9592,6 +10475,8 @@ function SellerApp({
             onIrAoCatalogo={() => setAba('catalogo')}
           />
         )}
+
+        {aba === 'clientes' && <CustomerManagement currentUser={user} />}
 
         {aba === 'comissao' && <ComissaoVendedor />}
 
@@ -9756,7 +10641,7 @@ function InviteAcceptPage() {
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-accent text-brand-bg">
                 <UserPlus size={28} />
               </div>
-              <h1 className="max-w-md text-5xl font-black uppercase leading-none">Convite de acesso</h1>
+              <h1 className="max-w-md text-3xl font-black uppercase leading-none sm:text-5xl">Convite de acesso</h1>
               <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/45">
                 Preencha seus dados para entrar na operacao interna com uma conta segura.
               </p>
@@ -9999,7 +10884,7 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-accent text-brand-bg">
                 <ShieldCheck size={28} />
               </div>
-              <h1 className="max-w-md text-5xl font-black uppercase leading-none">Acesso administrativo</h1>
+              <h1 className="max-w-md text-3xl font-black uppercase leading-none sm:text-5xl">Acesso administrativo</h1>
               <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/45">
                 Entre para acompanhar vendas, produtos, pedidos e operacao interna em tempo real.
               </p>
@@ -10606,6 +11491,10 @@ export default function App() {
                   .catch(() => undefined)
               }
             />
+          ) : visibleActiveView === 'updates' ? (
+            <SystemUpdates />
+          ) : visibleActiveView === 'customers' ? (
+            <CustomerManagement currentUser={currentUser} />
           ) : visibleActiveView === 'roles' ? (
             <RoleManagement />
           ) : visibleActiveView === 'commissions' ? (
