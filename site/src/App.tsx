@@ -363,13 +363,82 @@ const estoqueDisponivel = (product: Product) => {
   return Number(product.available ?? product.stock ?? 0);
 };
 
-const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }> = ({ product, onSelect }) => {
+/** Tamanho de apresentacao do produto, escolhido no painel. */
+type TamanhoDoCartao = 'compacto' | 'medio' | 'grande';
+
+/**
+ * Como o cartao encolhe.
+ *
+ * Diminuir so a largura da coluna nao resolve: o recheio continua em tamanho
+ * grande e corta o nome, o preco e o resumo. Entao cada tamanho traz as suas
+ * medidas - borda, respiro, tipografia, selo - e no compacto o nome deixa de
+ * dividir a linha com o preco, porque em 165px de largura nenhum dos dois
+ * cabe ao lado do outro.
+ */
+const ESTILO_DO_CARTAO: Record<
+  TamanhoDoCartao,
+  {
+    raio: string;
+    recheio: string;
+    nome: string;
+    preco: string;
+    resumo: string;
+    selo: string;
+    acao: string;
+    respiroDaAcao: string;
+    precoNaLinhaDeBaixo: boolean;
+  }
+> = {
+  compacto: {
+    raio: 'rounded-2xl',
+    recheio: 'p-3 sm:p-4',
+    nome: 'text-sm sm:text-base leading-snug',
+    preco: 'text-sm sm:text-base',
+    resumo: 'text-[11px] sm:text-xs',
+    selo: 'right-2 top-2 px-2 py-0.5 text-[9px]',
+    acao: 'px-2 py-2 text-[11px]',
+    respiroDaAcao: 'p-3',
+    precoNaLinhaDeBaixo: true,
+  },
+  medio: {
+    raio: 'rounded-[2rem]',
+    recheio: 'p-6',
+    nome: 'text-xl',
+    preco: 'text-lg',
+    resumo: 'text-sm',
+    selo: 'right-4 top-4 px-3 py-1 text-[10px]',
+    acao: 'px-6 py-3 text-sm',
+    respiroDaAcao: 'p-6',
+    precoNaLinhaDeBaixo: false,
+  },
+  grande: {
+    raio: 'rounded-[2.5rem]',
+    recheio: 'p-8',
+    nome: 'text-2xl',
+    preco: 'text-xl',
+    resumo: 'text-base',
+    selo: 'right-5 top-5 px-4 py-1.5 text-xs',
+    acao: 'px-8 py-4 text-base',
+    respiroDaAcao: 'p-8',
+    precoNaLinhaDeBaixo: false,
+  },
+};
+
+const ProductCard: React.FC<{
+  product: Product;
+  onSelect: (p: Product) => void;
+  tamanho?: TamanhoDoCartao;
+}> = ({ product, onSelect, tamanho = 'medio' }) => {
   const resumo = product.shortDescription || product.description || product.longDescription || '';
   const emEstoque = estoqueDisponivel(product) > 0;
   const foto = assetUrl(product.images?.[0]);
+  const estilo = ESTILO_DO_CARTAO[tamanho];
 
   return (
-    <motion.article whileHover={{ y: -10 }} className="group relative glass overflow-hidden rounded-[2rem]">
+    <motion.article
+      whileHover={{ y: -10 }}
+      className={cn('group relative glass overflow-hidden', estilo.raio)}
+    >
       {/* Um botao de verdade: funciona com Enter, Espaco e leitor de tela */}
       <button
         type="button"
@@ -394,8 +463,18 @@ const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }
               Foto em breve
             </div>
           )}
-          <div className="absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg/80 to-transparent p-6 opacity-0 transition-opacity group-hover:opacity-100">
-            <span className="w-full rounded-xl bg-brand-accent px-6 py-3 text-center text-sm font-bold uppercase text-brand-bg">
+          <div
+            className={cn(
+              'absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg/80 to-transparent opacity-0 transition-opacity group-hover:opacity-100',
+              estilo.respiroDaAcao,
+            )}
+          >
+            <span
+              className={cn(
+                'w-full rounded-xl bg-brand-accent text-center font-bold uppercase text-brand-bg',
+                estilo.acao,
+              )}
+            >
               {product.isPersonalizable ? 'Personalizar' : 'Ver produto'}
             </span>
           </div>
@@ -404,7 +483,8 @@ const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }
               oferta enganosa (CDC art. 37) */}
           <div
             className={cn(
-              'absolute right-4 top-4 rounded-full border px-3 py-1 text-[10px] font-bold uppercase backdrop-blur-md',
+              'absolute rounded-full border font-bold uppercase backdrop-blur-md',
+              estilo.selo,
               emEstoque
                 ? 'border-brand-accent/30 bg-brand-accent/20 text-brand-accent'
                 : 'border-white/20 bg-black/40 text-gray-200'
@@ -414,12 +494,24 @@ const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }
           </div>
         </div>
 
-        <div className="p-6">
-          <div className="mb-2 flex items-start justify-between gap-3">
-            <h3 className="text-xl font-bold">{product.name}</h3>
-            <span className="text-lg font-bold text-brand-accent">R$ {unitPrice(product).toFixed(2)}</span>
+        <div className={estilo.recheio}>
+          <div
+            className={cn(
+              'mb-2 gap-1',
+              estilo.precoNaLinhaDeBaixo
+                ? 'flex flex-col'
+                : 'flex items-start justify-between gap-3',
+            )}
+          >
+            {/* O nome quebra em duas linhas no maximo: no compacto ele e
+                largo demais para uma so, e deixa-lo crescer empurraria o
+                preco para fora do cartao. */}
+            <h3 className={cn('line-clamp-2 font-bold', estilo.nome)}>{product.name}</h3>
+            <span className={cn('shrink-0 font-bold text-brand-accent', estilo.preco)}>
+              R$ {unitPrice(product).toFixed(2)}
+            </span>
           </div>
-          {resumo && <p className="line-clamp-2 text-sm text-gray-300">{resumo}</p>}
+          {resumo && <p className={cn('line-clamp-2 text-gray-300', estilo.resumo)}>{resumo}</p>}
         </div>
       </button>
     </motion.article>
@@ -458,7 +550,7 @@ const APARENCIA_PADRAO: Aparencia = { productCardSize: 'medio', blocks: [] };
 
 /** Quantas colunas a vitrine usa, conforme o escolhido no painel. */
 const gradeDaVitrine = (tamanho: Aparencia['productCardSize']) => {
-  if (tamanho === 'compacto') return 'grid gap-5 grid-cols-2 md:grid-cols-3 lg:grid-cols-5';
+  if (tamanho === 'compacto') return 'grid gap-3 grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-5';
   if (tamanho === 'grande') return 'grid gap-10 md:grid-cols-2 lg:grid-cols-3';
   return 'grid gap-8 md:grid-cols-2 lg:grid-cols-4';
 };
@@ -2580,7 +2672,7 @@ export default function App() {
                   ) : (
                     <div className={gradeDaVitrine(aparencia.productCardSize)}>
                       {produtosVisiveis.map((p) => (
-                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} />
+                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} />
                       ))}
                     </div>
                   )}

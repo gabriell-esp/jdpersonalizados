@@ -23,6 +23,9 @@ const RAIZ = process.env.REPO_ROOT || path.resolve(process.cwd(), "..");
 const SCRIPT = path.join(RAIZ, "scripts", "atualizar.sh");
 const TRAVA = path.join(RAIZ, ".atualizacao.lock");
 const LOG = path.join(RAIZ, ".atualizacao.log");
+// Andamento publicado pelo script, passo a passo. E daqui que sai a barra de
+// progresso: sao passos de verdade concluidos, nao um relogio.
+const ESTADO = path.join(RAIZ, ".atualizacao.estado.json");
 
 // Uma atualizacao travada por mais de 30 minutos e uma atualizacao que morreu.
 const TRAVA_VENCE_EM_MS = 30 * 60 * 1000;
@@ -57,6 +60,36 @@ async function atualizacaoEmAndamento() {
     return { rodando: true, desde: inicio.toISOString() };
   } catch {
     return { rodando: false, desde: null };
+  }
+}
+
+/**
+ * Andamento da atualizacao, como o script o deixou.
+ *
+ * O script grava num temporario e renomeia, entao o arquivo nunca e lido pela
+ * metade. Ainda assim ele pode nao existir (primeira atualizacao) - por isso
+ * tudo aqui tolera ausencia.
+ */
+async function lerAndamento() {
+  try {
+    const dados = JSON.parse(await fsp.readFile(ESTADO, "utf8"));
+
+    const total = Number(dados.total) || 0;
+    const passo = Number(dados.passo) || 0;
+
+    return {
+      passo,
+      total,
+      nome: String(dados.nome || ""),
+      situacao: String(dados.situacao || ""),
+      detalhe: String(dados.detalhe || ""),
+      inicio: dados.inicio || null,
+      // Calculado aqui para o numero vir de um lugar so.
+      percentual: total > 0 ? Math.min(100, Math.round((passo / total) * 100)) : 0,
+      passos: Array.isArray(dados.passos) ? dados.passos : [],
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -141,6 +174,9 @@ router.post("/update", async (req, res) => {
   // Limpa o log anterior para a tela nao mostrar a corrida passada como se
   // fosse esta.
   await fsp.writeFile(LOG, `Atualizacao solicitada em ${new Date().toISOString()}\n`).catch(() => undefined);
+  // O andamento tambem: sem isto a barra abriria cheia, mostrando o fim da
+  // atualizacao anterior como se fosse esta.
+  await fsp.rm(ESTADO, { force: true }).catch(() => undefined);
 
   try {
     const processo = spawn("bash", [SCRIPT], {
@@ -169,6 +205,7 @@ router.post("/update", async (req, res) => {
 /** Registro da ultima atualizacao, para a tela acompanhar em tempo real. */
 router.get("/update/log", async (req, res) => {
   const andamento = await atualizacaoEmAndamento();
+  const progresso = await lerAndamento();
 
   try {
     const conteudo = await fsp.readFile(LOG, "utf8");
@@ -176,10 +213,11 @@ router.get("/update/log", async (req, res) => {
 
     return res.json({
       atualizando: andamento.rodando,
+      progresso,
       linhas: linhas.slice(-300),
     });
   } catch {
-    return res.json({ atualizando: andamento.rodando, linhas: [] });
+    return res.json({ atualizando: andamento.rodando, progresso, linhas: [] });
   }
 });
 

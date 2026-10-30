@@ -25,6 +25,7 @@ import {
   LogOut,
   Mail,
   Menu,
+  Minus,
   Moon,
   MessageSquare,
   Package,
@@ -6011,10 +6012,132 @@ interface NovidadeDoGit {
  * suporte deixa de dar acesso so aos dados e passa a publicar codigo no
  * servidor.
  */
+/** Andamento publicado pelo script de atualizacao, passo a passo. */
+type AndamentoDaAtualizacao = {
+  passo: number;
+  total: number;
+  nome: string;
+  situacao: 'rodando' | 'concluido' | 'falhou' | string;
+  detalhe: string;
+  inicio: string | null;
+  percentual: number;
+  passos: { nome: string; estado: 'ok' | 'falhou' | 'dispensado' | string; segundos: number }[];
+};
+
+const duracao = (segundos: number) => {
+  if (segundos < 60) return `${segundos}s`;
+  const minutos = Math.floor(segundos / 60);
+  return `${minutos}min ${segundos % 60}s`;
+};
+
+/**
+ * Barra de progresso da atualizacao.
+ *
+ * O numero vem do script: passos concluidos sobre passos previstos. Nao ha
+ * relogio nem estimativa - uma barra que anda sozinha enquanto o servidor
+ * esta parado e pior do que barra nenhuma, porque mente sobre o que esta
+ * acontecendo.
+ *
+ * O total pode diminuir no meio do caminho, quando o script descobre que uma
+ * reinstalacao de dependencia era desnecessaria. Diminuir o total so empurra
+ * a barra para frente, nunca para tras.
+ */
+function BarraDeProgresso({ andamento }: { andamento: AndamentoDaAtualizacao }) {
+  const falhou = andamento.situacao === 'falhou';
+  const concluido = andamento.situacao === 'concluido';
+  const percentual = falhou ? andamento.percentual : concluido ? 100 : andamento.percentual;
+
+  return (
+    <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">
+          {falhou ? 'Atualizacao interrompida' : concluido ? 'Atualizacao concluida' : 'Atualizando'}
+        </h2>
+        <span
+          className={cn(
+            'text-2xl font-black tabular-nums',
+            falhou ? 'text-red-300' : 'text-brand-accent',
+          )}
+        >
+          {percentual}%
+        </span>
+      </div>
+
+      <div
+        role="progressbar"
+        aria-valuenow={percentual}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Andamento da atualizacao"
+        className="mt-3 h-3 overflow-hidden rounded-full bg-white/10"
+      >
+        <div
+          className={cn(
+            'h-full rounded-full transition-[width] duration-500 ease-out',
+            falhou ? 'bg-red-400' : 'bg-brand-accent',
+          )}
+          style={{ width: `${percentual}%` }}
+        />
+      </div>
+
+      <p className="mt-3 text-sm font-bold text-white/70">
+        {falhou ? andamento.detalhe || 'A atualizacao parou.' : andamento.nome}
+        {!falhou && !concluido && andamento.total > 0 && (
+          <span className="ml-2 text-[11px] font-black uppercase tracking-widest text-white/30">
+            passo {andamento.passo} de {andamento.total}
+          </span>
+        )}
+      </p>
+
+      {concluido && andamento.detalhe && (
+        <p className="mt-1 text-xs font-medium text-emerald-200/80">{andamento.detalhe}</p>
+      )}
+
+      {andamento.passos.length > 0 && (
+        <ul className="mt-4 space-y-1">
+          {andamento.passos.map((passo, i) => (
+            <li
+              key={`${passo.nome}-${i}`}
+              className="flex items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider"
+            >
+              <span
+                className={cn(
+                  'flex items-center gap-2',
+                  passo.estado === 'falhou'
+                    ? 'text-red-300'
+                    : passo.estado === 'dispensado'
+                      ? 'text-white/25'
+                      : 'text-white/45',
+                )}
+              >
+                {passo.estado === 'falhou' ? (
+                  <AlertTriangle size={13} />
+                ) : passo.estado === 'dispensado' ? (
+                  <Minus size={13} />
+                ) : (
+                  <CheckCircle2 size={13} />
+                )}
+                {passo.nome}
+              </span>
+              {/* Dispensado nao e falha nem demora: e trabalho que o script
+                  concluiu ser desnecessario, e dizer "0s" sugeriria que algo
+                  rodou depressa demais. */}
+              <span className="shrink-0 tabular-nums text-white/20">
+                {passo.estado === 'dispensado' ? 'nao precisou' : duracao(passo.segundos)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function SystemUpdates() {
   const [versao, setVersao] = useState<VersaoInstalada | null>(null);
   const [novidades, setNovidades] = useState<NovidadeDoGit[] | null>(null);
   const [registro, setRegistro] = useState<string[]>([]);
+  const [andamento, setAndamento] = useState<AndamentoDaAtualizacao | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [procurando, setProcurando] = useState(false);
   const [atualizando, setAtualizando] = useState(false);
@@ -6037,8 +6160,28 @@ function SystemUpdates() {
     }
   };
 
+  // Le o registro uma vez ao abrir a tela. Sem isto, uma atualizacao que
+  // falhou sumia da vista assim que a pagina era recarregada: a trava ja nao
+  // existe, entao o acompanhamento ao vivo nem comecava, e o motivo da falha
+  // ficava so no servidor.
+  const lerRegistro = async () => {
+    try {
+      const dados = await apiCargos<{
+        atualizando: boolean;
+        progresso: AndamentoDaAtualizacao | null;
+        linhas: string[];
+      }>('/api/system/update/log');
+
+      setRegistro(dados.linhas);
+      if (dados.progresso) setAndamento(dados.progresso);
+    } catch {
+      // Sem registro ainda: a tela abre sem ele, que e o normal na primeira vez.
+    }
+  };
+
   useEffect(() => {
     lerVersao();
+    lerRegistro();
   }, []);
 
   // Enquanto a atualizacao roda, o registro e relido a cada 2s. A API reinicia
@@ -6049,8 +6192,14 @@ function SystemUpdates() {
 
     const buscar = async () => {
       try {
-        const dados = await apiCargos<{ atualizando: boolean; linhas: string[] }>('/api/system/update/log');
+        const dados = await apiCargos<{
+          atualizando: boolean;
+          progresso: AndamentoDaAtualizacao | null;
+          linhas: string[];
+        }>('/api/system/update/log');
+
         setRegistro(dados.linhas);
+        if (dados.progresso) setAndamento(dados.progresso);
 
         if (!dados.atualizando) {
           setAtualizando(false);
@@ -6098,6 +6247,7 @@ function SystemUpdates() {
     setErro('');
     setAviso('');
     setRegistro([]);
+    setAndamento(null);
 
     try {
       await apiCargos('/api/system/update', { method: 'POST' });
@@ -6207,6 +6357,8 @@ function SystemUpdates() {
           </ul>
         </section>
       )}
+
+      {andamento && <BarraDeProgresso andamento={andamento} />}
 
       {registro.length > 0 && (
         <section className="rounded-3xl border border-white/10 bg-black/40 p-6">

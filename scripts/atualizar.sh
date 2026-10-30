@@ -8,6 +8,10 @@
 #
 # Nao recebe nenhum argumento de proposito: tudo que ele faz e fixo. Assim
 # nada que venha de uma requisicao chega a virar comando.
+#
+# Alem do registro em texto, publica o andamento em .atualizacao.estado.json,
+# que e o que a barra de progresso do painel le. O numero que aparece la e o
+# de passos realmente concluidos - nao um relogio fingindo progresso.
 
 set -uo pipefail
 
@@ -16,6 +20,7 @@ cd "$RAIZ" || exit 1
 
 TRAVA="$RAIZ/.atualizacao.lock"
 LOG="$RAIZ/.atualizacao.log"
+ESTADO="$RAIZ/.atualizacao.estado.json"
 
 # Uma atualizacao por vez. Duas ao mesmo tempo deixariam o node_modules e as
 # migracoes num estado que ninguem sabe explicar depois.
@@ -30,17 +35,104 @@ trap 'rm -f "$TRAVA"' EXIT
 
 exec > >(tee "$LOG") 2>&1
 
-registra() { echo ""; echo "=== $* ==="; }
+INICIO="$(date -Iseconds)"
+PASSO=0
+# Comeca no maximo e so diminui: assim a barra nunca anda para tras quando
+# descobrimos que havia menos trabalho do que o previsto.
+TOTAL=13
+NOME_ATUAL="Comecando"
+FEITOS=""
+PASSO_INICIADO_EM=$(date +%s)
+PASSO_ABERTO=0
+
+# Escreve num arquivo temporario e so entao renomeia. O painel le a cada dois
+# segundos: sem isto, uma leitura pegaria o arquivo pela metade.
+publica_estado() {
+  local situacao="$1"
+  local detalhe="${2:-}"
+
+  {
+    printf '{'
+    printf '"passo":%d,' "$PASSO"
+    printf '"total":%d,' "$TOTAL"
+    printf '"nome":"%s",' "$NOME_ATUAL"
+    printf '"situacao":"%s",' "$situacao"
+    printf '"detalhe":"%s",' "$detalhe"
+    printf '"inicio":"%s",' "$INICIO"
+    printf '"atualizadoEm":"%s",' "$(date -Iseconds)"
+    printf '"passos":[%s]' "$FEITOS"
+    printf '}'
+  } > "$ESTADO.tmp" 2>/dev/null && mv -f "$ESTADO.tmp" "$ESTADO"
+}
+
+# Fecha o passo anterior na lista e abre o proximo.
+registra() {
+  encerra_passo "ok"
+
+  PASSO=$((PASSO + 1))
+  NOME_ATUAL="$1"
+  PASSO_INICIADO_EM=$(date +%s)
+  PASSO_ABERTO=1
+
+  echo ""
+  echo "=== [$PASSO/$TOTAL] $NOME_ATUAL ==="
+  publica_estado "rodando"
+}
+
+# Anota o passo aberto na lista e o fecha. A marca PASSO_ABERTO existe para
+# que fechar duas vezes (por exemplo, dispensar algo logo depois de terminar
+# um passo) nao registre o mesmo passo duas vezes.
+encerra_passo() {
+  [ "$PASSO_ABERTO" -eq 0 ] && return 0
+
+  local resultado="$1"
+  local segundos=$(( $(date +%s) - PASSO_INICIADO_EM ))
+
+  anota_na_lista "$NOME_ATUAL" "$resultado" "$segundos"
+  PASSO_ABERTO=0
+}
+
+anota_na_lista() {
+  [ -n "$FEITOS" ] && FEITOS="$FEITOS,"
+  FEITOS="$FEITOS{\"nome\":\"$1\",\"estado\":\"$2\",\"segundos\":$3}"
+}
+
+# Passo que nao precisou acontecer. Sai da conta para a barra nao prometer
+# trabalho que nao existe, e entra na lista como dispensado - para o registro
+# mostrar que a decisao foi tomada, e nao que o passo foi esquecido.
+#
+# Fecha antes o passo que estiver aberto, senao a lista sairia fora de ordem
+# e o passo aberto herdaria o nome errado.
+dispensa_passo() {
+  encerra_passo "ok"
+
+  TOTAL=$((TOTAL - 1))
+  anota_na_lista "$1" "dispensado" 0
+
+  echo "    ($1 dispensado: $2)"
+  publica_estado "rodando"
+}
 
 falhou() {
+  encerra_passo "falhou"
+  publica_estado "falhou" "$1"
+
   echo ""
-  echo "### FALHOU: $* ###"
+  echo "### FALHOU: $1 ###"
   echo "O sistema continua rodando na versao anterior."
   exit 1
 }
 
-echo "Atualizacao iniciada em $(date -Iseconds)"
+concluiu() {
+  encerra_passo "ok"
+  PASSO="$TOTAL"
+  NOME_ATUAL="Concluido"
+  publica_estado "concluido" "${1:-}"
+}
+
+echo "Atualizacao iniciada em $INICIO"
 echo "Pasta: $RAIZ"
+publica_estado "rodando"
 
 # ---------------------------------------------------------------- verificacoes
 registra "Conferindo o repositorio"
@@ -69,6 +161,8 @@ PENDENTES="$(git rev-list --count "HEAD..origin/$RAMO")"
 
 if [ "$PENDENTES" -eq 0 ]; then
   echo "Ja esta na versao mais recente. Nada a fazer."
+  TOTAL=2
+  concluiu "Ja estava na versao mais recente."
   exit 0
 fi
 
@@ -76,7 +170,7 @@ echo "$PENDENTES atualizacao(oes) para aplicar:"
 git log --oneline "HEAD..origin/$RAMO"
 
 # ------------------------------------------------------------------- aplicando
-registra "Baixando"
+registra "Baixando a nova versao"
 # --ff-only: se o historico divergiu, para em vez de criar um merge no servidor
 git pull --ff-only origin "$RAMO" || falhou "o historico local divergiu do Git"
 
@@ -85,14 +179,29 @@ echo "Nova versao: ${DEPOIS:0:8}"
 
 MUDARAM="$(git diff --name-only "$ANTES" "$DEPOIS")"
 
-# As dependencias so sao reinstaladas quando o package-lock mudou: npm ci nos
-# quatro projetos leva minutos, e quase toda atualizacao nao mexe neles.
+# As dependencias sao reinstaladas quando o package-lock mudou OU quando a
+# pasta node_modules nem existe. O segundo caso e o que derrubava a loja
+# depois de um projeto novo entrar no repositorio: o lock nao "mudou" para
+# quem nunca o instalou, e o servico subia sem as bibliotecas.
+precisa_instalar() {
+  local projeto="$1"
+
+  [ ! -d "$RAIZ/$projeto/node_modules" ] && return 0
+  echo "$MUDARAM" | grep -q "^$projeto/package-lock.json$" && return 0
+
+  return 1
+}
+
 instala_se_preciso() {
   local projeto="$1"
-  if echo "$MUDARAM" | grep -q "^$projeto/package-lock.json$"; then
-    registra "Dependencias de $projeto"
-    (cd "$RAIZ/$projeto" && npm ci) || falhou "npm ci em $projeto"
+
+  if ! precisa_instalar "$projeto"; then
+    dispensa_passo "Dependencias de $projeto" "nada mudou em $projeto/package-lock.json"
+    return 0
   fi
+
+  registra "Dependencias de $projeto"
+  (cd "$RAIZ/$projeto" && npm ci) || falhou "npm ci em $projeto"
 }
 
 instala_se_preciso back-end
@@ -100,13 +209,14 @@ instala_se_preciso store-api
 instala_se_preciso dashboard
 instala_se_preciso site
 
-registra "Banco de dados"
+registra "Banco do sistema interno"
 (cd "$RAIZ/back-end" \
   && node_modules/.bin/prisma migrate deploy \
   && node_modules/.bin/prisma generate \
   && node_modules/.bin/prisma generate --schema=prisma/store.prisma) \
   || falhou "migracoes do sistema interno"
 
+registra "Banco da loja"
 (cd "$RAIZ/store-api" \
   && node_modules/.bin/prisma migrate deploy \
   && node_modules/.bin/prisma generate) \
@@ -125,5 +235,47 @@ registra "Reiniciando os servicos"
 # dela, ele sobrevive e termina de escrever o log.
 pm2 restart all --update-env || falhou "reinicio pelo PM2"
 
-registra "Pronto"
+# --------------------------------------------------------------- conferindo
+# Reiniciar nao e o mesmo que voltar. Sem esta conferencia, uma atualizacao
+# que derrubou um servico terminaria dizendo "pronto" e o lojista so
+# descobriria pelo cliente reclamando.
+registra "Conferindo os servicos"
+
+confere_porta() {
+  local nome="$1"
+  local porta="$2"
+  local tentativa=0
+
+  while [ "$tentativa" -lt 20 ]; do
+    if curl -sf -o /dev/null --max-time 3 "http://127.0.0.1:$porta/" 2>/dev/null \
+      || curl -s -o /dev/null --max-time 3 -w '%{http_code}' "http://127.0.0.1:$porta/" 2>/dev/null | grep -qE '^[2-4]'; then
+      echo "    $nome (porta $porta): no ar"
+      return 0
+    fi
+
+    tentativa=$((tentativa + 1))
+    sleep 1
+  done
+
+  echo "    $nome (porta $porta): NAO RESPONDEU"
+  return 1
+}
+
+FORA=""
+confere_porta "API interna" 3333 || FORA="$FORA API-interna"
+confere_porta "API da loja" 3334 || FORA="$FORA API-da-loja"
+confere_porta "Painel" 3001     || FORA="$FORA Painel"
+confere_porta "Loja" 3000       || FORA="$FORA Loja"
+
+if [ -n "$FORA" ]; then
+  echo ""
+  echo "Servicos que nao voltaram:$FORA"
+  echo "Veja o motivo com: pm2 logs --lines 50"
+  falhou "a atualizacao foi aplicada, mas nem todo servico voltou"
+fi
+
+concluiu "Atualizado de ${ANTES:0:8} para ${DEPOIS:0:8}"
+
+echo ""
+echo "=== Pronto ==="
 echo "Atualizado de ${ANTES:0:8} para ${DEPOIS:0:8} em $(date -Iseconds)"

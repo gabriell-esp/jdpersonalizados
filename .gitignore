@@ -16,6 +16,7 @@ store-api/uploads/
 # a atualizacao recusar a si propria.
 .atualizacao.lock
 .atualizacao.log
+.atualizacao.estado.json
 .codex-run-logs/
 
 # Builds
