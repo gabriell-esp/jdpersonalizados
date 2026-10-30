@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, CreditCard } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, ProductVariant } from './types';
-import confetti from 'canvas-confetti';
 import companyLogo from './assets/brand/logo-jd.png';
 import {
   CompanyLegal,
@@ -22,6 +21,24 @@ type MarketingConfig = {
 };
 
 type StoreCategory = { name: string; slug: string; parent?: string };
+
+// O endereco de um produto e o dominio mais o slug dele, sem prefixo. Entao
+// qualquer palavra solta na raiz pode ser um produto - menos estas, que o
+// site ja usa para outra coisa.
+const CAMINHOS_RESERVADOS = new Set(['checkout', 'pedido-confirmado', 'api', 'uploads', 'artes', 'assets']);
+
+/** Slug do produto no endereco atual, ou vazio quando nao e pagina de produto. */
+const slugDaUrl = () => {
+  try {
+    const partes = window.location.pathname.split('/').filter(Boolean);
+    if (partes.length !== 1) return '';
+
+    const slug = decodeURIComponent(partes[0]).toLowerCase();
+    return CAMINHOS_RESERVADOS.has(slug) ? '' : slug;
+  } catch {
+    return '';
+  }
+};
 
 const assetUrl = (url?: string | null) => {
   if (!url) return '';
@@ -301,9 +318,21 @@ const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
           className="relative aspect-square"
         >
           <div className="absolute inset-0 bg-gradient-to-tr from-brand-accent/20 to-transparent rounded-full blur-3xl opacity-30" />
-          <img 
-            src="https://images.unsplash.com/photo-1544991587-b842c27f8574?auto=format&fit=crop&q=80&w=1000" 
+          {/* Maior elemento da primeira tela, e por isso o que decide a
+              sensacao de lentidao. `fetchPriority` manda o navegador busca-la
+              antes do resto; largura e altura declaradas evitam o pulo do
+              layout quando ela chega.
+
+              Continua vindo do Unsplash, que e um servidor de fora: trocar
+              por uma foto propria, servida daqui, poupa uma conexao inteira
+              (DNS + TLS) antes da primeira pintura. */}
+          <img
+            src="https://images.unsplash.com/photo-1544991587-b842c27f8574?auto=format&fit=crop&q=80&w=800"
             alt="Cuia de porungo personalizada, destaque da colecao"
+            width={800}
+            height={800}
+            fetchPriority="high"
+            decoding="async"
             className="w-full h-full object-contain relative z-10 drop-shadow-[0_20px_50px_rgba(0,255,170,0.3)]"
             referrerPolicy="no-referrer"
           />
@@ -353,6 +382,10 @@ const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }
             <img
               src={foto}
               alt={product.name}
+              loading="lazy"
+              decoding="async"
+              width={640}
+              height={800}
               className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
               referrerPolicy="no-referrer"
             />
@@ -394,6 +427,152 @@ const ProductCard: React.FC<{ product: Product; onSelect: (p: Product) => void }
 };
 
 // --- Personalizer ---
+
+// --- Aparencia publicada pelo painel --------------------------------------
+
+type BlocoVitrine =
+  | {
+      id: string;
+      type: 'categorias';
+      title?: string;
+      subtitle?: string;
+      items: { label: string; categorySlug: string; imageUrl: string }[];
+    }
+  | {
+      id: string;
+      type: 'banner';
+      title?: string;
+      subtitle?: string;
+      mediaType: 'imagem' | 'video';
+      mediaUrl: string;
+      ctaLabel?: string;
+      categorySlug?: string;
+    };
+
+type Aparencia = {
+  productCardSize: 'compacto' | 'medio' | 'grande';
+  blocks: BlocoVitrine[];
+};
+
+const APARENCIA_PADRAO: Aparencia = { productCardSize: 'medio', blocks: [] };
+
+/** Quantas colunas a vitrine usa, conforme o escolhido no painel. */
+const gradeDaVitrine = (tamanho: Aparencia['productCardSize']) => {
+  if (tamanho === 'compacto') return 'grid gap-5 grid-cols-2 md:grid-cols-3 lg:grid-cols-5';
+  if (tamanho === 'grande') return 'grid gap-10 md:grid-cols-2 lg:grid-cols-3';
+  return 'grid gap-8 md:grid-cols-2 lg:grid-cols-4';
+};
+
+/**
+ * Blocos montados pelo lojista, acima do catalogo.
+ *
+ * O conteudo vem do painel ja conferido pelo servidor; aqui so e desenhado.
+ * Um bloco sem o que mostrar simplesmente nao aparece - melhor do que uma
+ * faixa vazia no meio da loja.
+ */
+const BlocosDaVitrine = ({
+  blocks,
+  onSelectCategory,
+}: {
+  blocks: BlocoVitrine[];
+  onSelectCategory: (slug: string) => void;
+}) => {
+  if (blocks.length === 0) return null;
+
+  return (
+    <div className="space-y-16">
+      {blocks.map((bloco) => {
+        if (bloco.type === 'categorias') {
+          const itens = (bloco.items || []).filter((item) => item.categorySlug && item.label);
+          if (itens.length === 0) return null;
+
+          return (
+            <section key={bloco.id} className="container mx-auto px-6">
+              {bloco.title && <SectionHeading title={bloco.title} subtitle={bloco.subtitle} centered />}
+
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
+                {itens.map((item) => (
+                  <button
+                    key={`${bloco.id}-${item.categorySlug}`}
+                    type="button"
+                    onClick={() => onSelectCategory(item.categorySlug)}
+                    className="group relative aspect-[4/3] overflow-hidden rounded-[1.5rem] border border-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                  >
+                    {item.imageUrl ? (
+                      <img
+                        src={assetUrl(item.imageUrl)}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                      />
+                    ) : (
+                      <div className="h-full w-full bg-white/5" />
+                    )}
+
+                    <div className="absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg via-brand-bg/30 to-transparent p-4">
+                      <span className="text-left text-sm font-black uppercase leading-tight tracking-wide">
+                        {item.label}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        }
+
+        if (!bloco.mediaUrl) return null;
+
+        return (
+          <section key={bloco.id} className="container mx-auto px-6">
+            <div className="relative overflow-hidden rounded-[2rem] border border-white/10">
+              {bloco.mediaType === 'video' ? (
+                <video
+                  src={assetUrl(bloco.mediaUrl)}
+                  // Mudo, em repeticao e sem controles: e fundo, nao filme.
+                  // `playsInline` e o que impede o celular de abrir em tela
+                  // cheia sozinho no meio da navegacao.
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  preload="metadata"
+                  aria-hidden="true"
+                  className="h-[260px] w-full object-cover md:h-[380px]"
+                />
+              ) : (
+                <img
+                  src={assetUrl(bloco.mediaUrl)}
+                  alt={bloco.title || ''}
+                  loading="lazy"
+                  decoding="async"
+                  className="h-[260px] w-full object-cover md:h-[380px]"
+                />
+              )}
+
+              {(bloco.title || bloco.subtitle || bloco.categorySlug) && (
+                <div className="absolute inset-0 flex flex-col items-start justify-end gap-3 bg-gradient-to-t from-brand-bg via-brand-bg/40 to-transparent p-8 md:p-12">
+                  {bloco.title && (
+                    <h2 className="max-w-xl text-3xl font-black uppercase leading-tight md:text-5xl">
+                      {bloco.title}
+                    </h2>
+                  )}
+                  {bloco.subtitle && <p className="max-w-xl text-sm text-gray-200 md:text-base">{bloco.subtitle}</p>}
+                  {bloco.categorySlug && (
+                    <Button className="mt-2" onClick={() => onSelectCategory(bloco.categorySlug as string)}>
+                      {bloco.ctaLabel || 'Ver produtos'} <ArrowRight size={16} />
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+};
 
 const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAddToCart: (item: CartItem) => void; onBack: () => void }) => {
   const [text, setText] = useState('');
@@ -757,72 +936,382 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
 
 // --- Cart ---
 
-const Cart = ({ items, onRemove, onUpdateQuantity, onCheckout }: { items: CartItem[]; onRemove: (index: number) => void; onUpdateQuantity: (index: number, q: number) => void; onCheckout: () => void }) => {
+/**
+ * Envio da arte do cliente.
+ *
+ * Mora fora da tela de personalizacao porque agora o carrinho tambem envia:
+ * a mesma arte, a mesma rota, o mesmo cuidado de nao deixar previa na tela
+ * quando o envio falhou.
+ */
+const enviarArte = async (file: File) => {
+  const corpo = new FormData();
+  corpo.append('arte', file);
+
+  const resposta = await fetch('/api/artes', { method: 'POST', body: corpo });
+  const dados = await resposta.json().catch(() => ({}));
+
+  if (!resposta.ok) throw new Error(dados.message || 'Nao foi possivel enviar a arte.');
+
+  return String(dados.path || '');
+};
+
+/** Campo de quantidade: digitavel e com os botoes. */
+const QuantidadeCampo = ({
+  valor,
+  onChange,
+  max,
+}: {
+  valor: number;
+  onChange: (q: number) => void;
+  max?: number;
+}) => {
+  // Enquanto o cliente digita, o campo guarda o texto cru - inclusive vazio,
+  // que nao e quantidade nenhuma mas e um passo normal de quem vai trocar o
+  // numero. So no blur (ou no Enter) ele vira quantidade de verdade.
+  const [texto, setTexto] = useState(String(valor));
+
+  useEffect(() => {
+    setTexto(String(valor));
+  }, [valor]);
+
+  const confirmar = () => {
+    const limpo = Number(texto.replace(/\D/g, ''));
+    const quantidade = Number.isFinite(limpo) && limpo > 0 ? limpo : 1;
+    const limitada = max && max > 0 ? Math.min(quantidade, max) : quantidade;
+
+    setTexto(String(limitada));
+    if (limitada !== valor) onChange(limitada);
+  };
+
+  return (
+    <div className="flex items-center gap-1 rounded-lg bg-white/5 p-1">
+      <button
+        type="button"
+        onClick={() => onChange(Math.max(1, valor - 1))}
+        disabled={valor <= 1}
+        aria-label="Diminuir quantidade"
+        className="flex h-8 w-8 items-center justify-center rounded-md text-lg leading-none transition hover:bg-white/10 hover:text-brand-accent disabled:opacity-30 disabled:hover:bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+      >
+        −
+      </button>
+
+      <input
+        type="text"
+        inputMode="numeric"
+        value={texto}
+        onChange={(e) => setTexto(e.target.value.replace(/\D/g, ''))}
+        onBlur={confirmar}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        aria-label="Quantidade"
+        className="h-8 w-12 rounded-md border border-transparent bg-transparent text-center text-sm font-bold focus:border-brand-accent/50 focus:outline-none"
+      />
+
+      <button
+        type="button"
+        onClick={() => onChange(valor + 1)}
+        disabled={Boolean(max && max > 0 && valor >= max)}
+        aria-label="Aumentar quantidade"
+        className="flex h-8 w-8 items-center justify-center rounded-md text-lg leading-none transition hover:bg-white/10 hover:text-brand-accent disabled:opacity-30 disabled:hover:bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+      >
+        +
+      </button>
+    </div>
+  );
+};
+
+/**
+ * Uma linha do carrinho.
+ *
+ * A personalizacao fica escondida atras do botao "Personalizar": estava so na
+ * tela anterior, e quem chegava no carrinho sem ter reparado nela nao tinha
+ * mais como voltar atras sem refazer o item.
+ */
+const CartItemRow: React.FC<{
+  item: CartItem;
+  index: number;
+  onRemove: (index: number) => void;
+  onUpdateQuantity: (index: number, q: number) => void;
+  onUpdatePersonalization: (index: number, dados: CartItem['personalization']) => void;
+}> = ({ item, index, onRemove, onUpdateQuantity, onUpdatePersonalization }) => {
+  const [aberto, setAberto] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState('');
+
+  const artes = item.predefinedPersonalizationArts || item.personalizationArts || [];
+  const personalizacao = item.personalization || {};
+  const temPersonalizacao = Boolean(
+    personalizacao.text || personalizacao.artworkPath || personalizacao.predefinedArtName,
+  );
+
+  const mudar = (patch: Partial<NonNullable<CartItem['personalization']>>) =>
+    onUpdatePersonalization(index, { ...personalizacao, ...patch });
+
+  const trocarArquivo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setEnviando(true);
+    setErro('');
+
+    try {
+      const caminho = await enviarArte(file);
+      // A previa e lida aqui so depois do envio dar certo: mostrar a imagem
+      // antes faria o cliente acreditar que mandou a arte quando nao mandou.
+      const leitor = new FileReader();
+      leitor.onload = (evento) =>
+        mudar({ artworkPath: caminho, imageUrl: evento.target?.result as string, predefinedArtName: undefined });
+      leitor.readAsDataURL(file);
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : 'Nao foi possivel enviar a arte.');
+    } finally {
+      setEnviando(false);
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="glass rounded-2xl p-4">
+      <div className="flex gap-4">
+        <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-white/5">
+          {assetUrl(item.images?.[0]) ? (
+            <img
+              src={assetUrl(item.images[0])}
+              alt={item.name}
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div aria-hidden="true" className="h-full w-full" />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <h4 className="font-bold">{item.name}</h4>
+            <button
+              type="button"
+              onClick={() => onRemove(index)}
+              aria-label={`Remover ${item.name} do carrinho`}
+              className="p-1 text-gray-300 transition hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="mt-1 text-xs font-bold uppercase tracking-widest text-gray-400">
+            {item.variantLabel ? `Variacao: ${item.variantLabel}` : 'Variacao padrao'}
+          </div>
+
+          {personalizacao.text && (
+            <div className="mt-1 text-[10px] font-bold uppercase text-brand-accent">
+              Gravação: {personalizacao.text}
+            </div>
+          )}
+          {personalizacao.predefinedArtName && (
+            <div className="mt-1 text-[10px] font-bold uppercase text-brand-accent">
+              Arte: {personalizacao.predefinedArtName}
+            </div>
+          )}
+          {personalizacao.artworkPath && !personalizacao.predefinedArtName && (
+            <div className="mt-1 text-[10px] font-bold uppercase text-brand-accent">Arte enviada</div>
+          )}
+
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <QuantidadeCampo
+              valor={item.quantity}
+              onChange={(q) => onUpdateQuantity(index, q)}
+              max={estoqueDisponivel(item) || undefined}
+            />
+            <div className="font-bold">R$ {itemTotal(item).toFixed(2)}</div>
+          </div>
+        </div>
+      </div>
+
+      {item.isPersonalizable && (
+        <>
+          <button
+            type="button"
+            onClick={() => setAberto((atual) => !atual)}
+            aria-expanded={aberto}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-brand-accent/30 bg-brand-accent/5 px-4 py-2.5 text-[11px] font-black uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+          >
+            <Pencil size={14} />
+            {temPersonalizacao ? 'Editar personalização' : 'Personalizar'}
+            <ChevronDown size={14} className={cn('transition-transform', aberto && 'rotate-180')} />
+          </button>
+
+          {aberto && (
+            <div className="mt-3 space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <label className="block space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
+                  Texto da gravação
+                </span>
+                <input
+                  type="text"
+                  value={personalizacao.text || ''}
+                  onChange={(e) => mudar({ text: e.target.value })}
+                  maxLength={60}
+                  placeholder="Nome, frase ou data"
+                  className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm transition-colors focus:border-brand-accent focus:outline-none"
+                />
+              </label>
+
+              {artes.length > 0 && (
+                <div className="space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
+                    Artes prontas
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {artes.map((arte) => {
+                      const escolhida = personalizacao.predefinedArtName === arte.name;
+                      return (
+                        <button
+                          key={arte.id || arte.name}
+                          type="button"
+                          onClick={() =>
+                            mudar(
+                              escolhida
+                                ? { predefinedArtName: undefined, imageUrl: undefined }
+                                : {
+                                    predefinedArtName: arte.name,
+                                    imageUrl: assetUrl(arte.url),
+                                    // Escolher arte pronta descarta o arquivo
+                                    // enviado: sao duas respostas para a mesma
+                                    // pergunta, e as duas juntas confundem a producao.
+                                    artworkPath: undefined,
+                                  },
+                            )
+                          }
+                          aria-pressed={escolhida}
+                          className={cn(
+                            'rounded-lg border px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                            escolhida
+                              ? 'border-brand-accent bg-brand-accent/20 text-brand-accent'
+                              : 'border-white/15 text-gray-300 hover:border-white/40',
+                          )}
+                        >
+                          {arte.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
+                  Enviar a sua arte
+                </span>
+
+                <label
+                  className={cn(
+                    'flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-white/25 px-4 py-3 text-xs font-bold uppercase tracking-widest text-gray-300 transition hover:border-brand-accent/60 hover:text-brand-accent',
+                    enviando && 'pointer-events-none opacity-60',
+                  )}
+                >
+                  <Upload size={14} />
+                  {enviando ? 'Enviando...' : personalizacao.artworkPath ? 'Trocar arquivo' : 'Escolher arquivo'}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+                    onChange={trocarArquivo}
+                    className="hidden"
+                  />
+                </label>
+
+                {personalizacao.imageUrl && (
+                  <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-white/5 p-2">
+                    <img
+                      src={personalizacao.imageUrl}
+                      alt="Previa da arte escolhida"
+                      className="h-12 w-12 rounded object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        mudar({ artworkPath: undefined, imageUrl: undefined, predefinedArtName: undefined })
+                      }
+                      className="text-[10px] font-bold uppercase tracking-widest text-gray-400 transition hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+                    >
+                      Remover arte
+                    </button>
+                  </div>
+                )}
+
+                {erro && <p className="text-[11px] font-bold text-red-300">{erro}</p>}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+const Cart = ({
+  items,
+  onRemove,
+  onUpdateQuantity,
+  onUpdatePersonalization,
+  onCheckout,
+  onContinueShopping,
+}: {
+  items: CartItem[];
+  onRemove: (index: number) => void;
+  onUpdateQuantity: (index: number, q: number) => void;
+  onUpdatePersonalization: (index: number, dados: CartItem['personalization']) => void;
+  onCheckout: () => void;
+  onContinueShopping: () => void;
+}) => {
   const total = cartTotal(items);
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="px-8 pt-8 pb-4 flex items-center justify-between">
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between px-8 pb-4 pt-8">
         <h2 className="text-2xl font-bold uppercase">Meu Carrinho</h2>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-8 space-y-6">
+      <div className="flex-1 space-y-6 overflow-y-auto px-8">
         {items.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-gray-300 gap-4">
+          <div className="flex h-full flex-col items-center justify-center gap-4 text-gray-300">
             <ShoppingCart size={48} strokeWidth={1} />
             <p>Seu carrinho está vazio</p>
+            <Button variant="outline" onClick={onContinueShopping}>
+              Ver produtos
+            </Button>
           </div>
         ) : (
           items.map((item, idx) => (
-            <div key={`${item.id}-${idx}`} className="flex gap-4 glass p-4 rounded-2xl group">
-              <div className="w-24 h-24 rounded-xl overflow-hidden bg-white/5">
-                {assetUrl(item.images?.[0]) ? (
-                  <img src={assetUrl(item.images[0])} alt={item.name} className="h-full w-full object-cover" />
-                ) : (
-                  <div aria-hidden="true" className="h-full w-full" />
-                )}
-              </div>
-              <div className="flex-1">
-                <div className="flex justify-between items-start">
-                  <h4 className="font-bold">{item.name}</h4>
-                  <button onClick={() => onRemove(idx)} className="text-gray-300 hover:text-red-400 p-1">
-                    <X size={16} />
-                  </button>
-                </div>
-                <div className="text-xs text-gray-400 mt-1 uppercase font-bold tracking-widest">
-                  {item.variantLabel ? `Variacao: ${item.variantLabel}` : 'Variacao padrao'}
-                </div>
-                {item.personalization?.text && (
-                  <div className="text-[10px] text-brand-accent mt-1 uppercase font-bold">
-                    Gravação: {item.personalization.text}
-                  </div>
-                )}
-                {item.personalization?.predefinedArtName && (
-                  <div className="text-[10px] text-brand-accent mt-1 uppercase font-bold">
-                    Arte: {item.personalization.predefinedArtName}
-                  </div>
-                )}
-                <div className="flex justify-between items-center mt-3">
-                   <div className="flex items-center gap-3 bg-white/5 px-2 py-1 rounded-lg">
-                      <button onClick={() => onUpdateQuantity(idx, Math.max(1, item.quantity - 1))} className="hover:text-brand-accent">-</button>
-                      <span className="text-xs font-bold w-4 text-center">{item.quantity}</span>
-                      <button onClick={() => onUpdateQuantity(idx, item.quantity + 1)} className="hover:text-brand-accent">+</button>
-                   </div>
-                   <div className="font-bold">R$ {itemTotal(item).toFixed(2)}</div>
-                </div>
-              </div>
-            </div>
+            <CartItemRow
+              key={`${item.id}-${idx}`}
+              item={item}
+              index={idx}
+              onRemove={onRemove}
+              onUpdateQuantity={onUpdateQuantity}
+              onUpdatePersonalization={onUpdatePersonalization}
+            />
           ))
         )}
       </div>
 
-      <div className="p-8 border-t border-white/10 space-y-6">
-        <div className="flex justify-between items-center text-xl font-bold">
+      <div className="space-y-4 border-t border-white/10 p-8">
+        <div className="flex items-center justify-between text-xl font-bold">
           <span>Total</span>
           <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
         </div>
-        <Button className="w-full h-14" disabled={items.length === 0} onClick={onCheckout}>
+
+        <Button className="h-14 w-full" disabled={items.length === 0} onClick={onCheckout}>
           Finalizar Compra <ChevronRight size={18} />
+        </Button>
+
+        <Button variant="outline" className="h-12 w-full" onClick={onContinueShopping}>
+          <ChevronLeft size={16} /> Continuar comprando
         </Button>
       </div>
     </div>
@@ -1673,9 +2162,22 @@ export default function App() {
   // entao e aqui que decidimos se a rota existe
   const [currentPage, setCurrentPage] = useState(() => {
     try {
-      return window.location.pathname === '/' ? 'home' : 'nao-encontrada';
+      if (window.location.pathname === '/') return 'home';
+      // Com slug no endereco a pagina so se decide depois da busca: ate la
+      // nao da para saber se o produto existe.
+      return slugDaUrl() ? 'home' : 'nao-encontrada';
     } catch {
       return 'home';
+    }
+  });
+  // Produto pedido direto pelo endereco, ainda sendo buscado. Sem isto a
+  // vitrine aparecia por um instante antes do produto, piscando na cara de
+  // quem abriu o link.
+  const [carregandoProduto, setCarregandoProduto] = useState(() => {
+    try {
+      return Boolean(slugDaUrl());
+    } catch {
+      return false;
     }
   });
   const [cartOpen, setCartOpen] = useState(false);
@@ -1699,6 +2201,7 @@ export default function App() {
     closedMessage?: string;
   }>({ salesEnabled: true });
   const [formasDePagamento, setFormasDePagamento] = useState<string[]>([]);
+  const [aparencia, setAparencia] = useState<Aparencia>(APARENCIA_PADRAO);
   const [legalPage, setLegalPage] = useState<LegalPageKey | null>(null);
   const [consent, setConsent] = useState<ConsentChoice | null>(() => readConsent());
   const [askConsent, setAskConsent] = useState(() => readConsent() === null);
@@ -1732,6 +2235,26 @@ export default function App() {
     document.title = titulo;
   }, [currentPage, legalPage, selectedProduct, company.tradeName]);
 
+  /** Abre a pagina do produto e poe o endereco dele na barra. */
+  const abrirProduto = (produto: Product) => {
+    const destino = produto.slug ? `/${produto.slug}` : '/';
+    if (window.location.pathname !== destino) window.history.pushState(null, '', destino);
+
+    setSelectedProduct(produto);
+    setLegalPage(null);
+    setCurrentPage('home');
+    window.scrollTo({ top: 0 });
+  };
+
+  /** Volta para a vitrine, na raiz. */
+  const irParaVitrine = () => {
+    if (window.location.pathname !== '/') window.history.pushState(null, '', '/');
+
+    setSelectedProduct(null);
+    setLegalPage(null);
+    setCurrentPage('home');
+  };
+
   const abrirLegal = (page: LegalPageKey) => {
     setLegalPage(page);
     setSelectedProduct(null);
@@ -1763,6 +2286,17 @@ export default function App() {
       )
       .catch(() => undefined);
 
+    // Aparencia montada no painel: tamanho do produto e blocos da vitrine
+    fetch('/api/catalog/settings/appearance')
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((data: Partial<Aparencia>) =>
+        setAparencia({
+          productCardSize: data?.productCardSize || 'medio',
+          blocks: Array.isArray(data?.blocks) ? data.blocks : [],
+        }),
+      )
+      .catch(() => undefined);
+
     // Formas de pagamento liberadas para o site
     fetch('/api/catalog/settings/payments')
       .then((res) => (res.ok ? res.json() : {}))
@@ -1785,6 +2319,68 @@ export default function App() {
       .catch(() => setCategories([]));
   }, []);
 
+  // Quem chegou por um link de produto precisa ver o produto, nao a vitrine.
+  // A busca e pelo slug, direto na store-api: o catalogo inteiro pode ainda
+  // nem ter chegado.
+  useEffect(() => {
+    const slug = slugDaUrl();
+    if (!slug) return;
+
+    let valendo = true;
+
+    fetch(`/api/catalog/products/${encodeURIComponent(slug)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((produto: Product | null) => {
+        if (!valendo) return;
+
+        if (produto?.id) {
+          setSelectedProduct(produto);
+        } else {
+          setCurrentPage('nao-encontrada');
+        }
+      })
+      .catch(() => {
+        if (valendo) setCurrentPage('nao-encontrada');
+      })
+      .finally(() => {
+        if (valendo) setCarregandoProduto(false);
+      });
+
+    return () => {
+      valendo = false;
+    };
+  }, []);
+
+  // Voltar e avancar do navegador tem de funcionar como em qualquer site.
+  useEffect(() => {
+    const aoVoltar = () => {
+      const slug = slugDaUrl();
+
+      if (!slug) {
+        setSelectedProduct(null);
+        setCurrentPage(window.location.pathname === '/' ? 'home' : 'nao-encontrada');
+        return;
+      }
+
+      const conhecido = products.find((p) => p.slug === slug);
+      if (conhecido) {
+        setSelectedProduct(conhecido);
+        setCurrentPage('home');
+        return;
+      }
+
+      fetch(`/api/catalog/products/${encodeURIComponent(slug)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((produto: Product | null) =>
+          produto?.id ? setSelectedProduct(produto) : setCurrentPage('nao-encontrada'),
+        )
+        .catch(() => setCurrentPage('nao-encontrada'));
+    };
+
+    window.addEventListener('popstate', aoVoltar);
+    return () => window.removeEventListener('popstate', aoVoltar);
+  }, [products]);
+
   useEffect(() => {
     try {
       localStorage.setItem('lux_cart', JSON.stringify(cart));
@@ -1796,8 +2392,7 @@ export default function App() {
   const addToCart = (item: CartItem) => {
     setCart([...cart, item]);
     setCartOpen(true);
-    setCurrentPage('home');
-    setSelectedProduct(null);
+    irParaVitrine();
   };
 
   const removeFromCart = (index: number) => {
@@ -1806,6 +2401,13 @@ export default function App() {
 
   const updateQuantity = (index: number, q: number) => {
     setCart((atual) => atual.map((item, i) => (i === index ? { ...item, quantity: q } : item)));
+  };
+
+  // A personalizacao pode mudar depois do item ja estar no carrinho. O que
+  // viaja no pedido continua sendo so o caminho da arte no servidor; a previa
+  // fica aqui para o cliente ver o que escolheu.
+  const updatePersonalization = (index: number, dados: CartItem['personalization']) => {
+    setCart((atual) => atual.map((item, i) => (i === index ? { ...item, personalization: dados } : item)));
   };
 
   const handleCheckoutComplete = async (checkoutData: CheckoutFormData) => {
@@ -1853,12 +2455,18 @@ export default function App() {
         return;
       }
 
-      confetti({
-        particleCount: 150,
-        spread: 70,
-        origin: { y: 0.6 },
-        colors: ['#FFC200', '#ffffff', '#002244'],
-      });
+      // Carregado so agora, e sem travar a confirmacao se falhar: confete
+      // que nao vem nao e motivo para o cliente achar que o pedido deu errado.
+      import('canvas-confetti')
+        .then(({ default: confetti }) =>
+          confetti({
+            particleCount: 150,
+            spread: 70,
+            origin: { y: 0.6 },
+            colors: ['#FFC200', '#ffffff', '#002244'],
+          }),
+        )
+        .catch(() => undefined);
 
       setCart([]);
       setPedidoConfirmado({ reference: dados.reference, total: Number(dados.total) || 0 });
@@ -1892,9 +2500,7 @@ export default function App() {
         activeCategory={activeCategory}
         onSelectCategory={(slug) => {
           setActiveCategory(slug);
-          setLegalPage(null);
-          setSelectedProduct(null);
-          setCurrentPage('home');
+          irParaVitrine();
           document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
         }}
       />
@@ -1908,10 +2514,26 @@ export default function App() {
       )}
 
       <AnimatePresence mode="wait">
-        {!legalPage && currentPage === 'home' && !selectedProduct && (
+        {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
           <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Hero onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })} />
-            
+
+            {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
+                Saem de cena junto com o catalogo quando as vendas param: sao
+                vitrine, e vitrine fechada nao anuncia. */}
+            {lojaStatus.salesEnabled && (
+              <div className="pt-12">
+                <BlocosDaVitrine
+                  blocks={aparencia.blocks}
+                  onSelectCategory={(slug) => {
+                    setActiveCategory(slug);
+                    irParaVitrine();
+                    document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                />
+              </div>
+            )}
+
             <section id="shop" className="container mx-auto px-6 py-24">
               {/* Vendas suspensas: o site segue no ar, com o recado no lugar
                   do catalogo. Nada foi apagado - e so o sistema interno que
@@ -1956,9 +2578,9 @@ export default function App() {
                         : 'Nenhum produto nesta categoria por enquanto.'}
                     </p>
                   ) : (
-                    <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-4">
+                    <div className={gradeDaVitrine(aparencia.productCardSize)}>
                       {produtosVisiveis.map((p) => (
-                        <ProductCard key={p.id} product={p} onSelect={setSelectedProduct} />
+                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} />
                       ))}
                     </div>
                   )}
@@ -1976,9 +2598,9 @@ export default function App() {
 
         {selectedProduct && (
           <motion.div key="personalize" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Personalizer 
-              product={selectedProduct} 
-              onBack={() => setSelectedProduct(null)} 
+            <Personalizer
+              product={selectedProduct}
+              onBack={irParaVitrine}
               onAddToCart={addToCart}
             />
           </motion.div>
@@ -1989,15 +2611,8 @@ export default function App() {
             <PaginaNaoEncontrada
               company={company}
               produtos={products}
-              onIrParaLoja={() => {
-                window.history.replaceState(null, '', '/');
-                setCurrentPage('home');
-              }}
-              onVerProduto={(p) => {
-                window.history.replaceState(null, '', '/');
-                setCurrentPage('home');
-                setSelectedProduct(p);
-              }}
+              onIrParaLoja={irParaVitrine}
+              onVerProduto={abrirProduto}
               onOpenLegal={abrirLegal}
             />
           </motion.div>
@@ -2046,11 +2661,16 @@ export default function App() {
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className="fixed top-0 right-0 h-full w-full max-w-md bg-brand-bg border-l border-white/10 z-[70] shadow-2xl"
             >
-              <Cart 
-                items={cart} 
-                onRemove={removeFromCart} 
-                onUpdateQuantity={updateQuantity} 
+              <Cart
+                items={cart}
+                onRemove={removeFromCart}
+                onUpdateQuantity={updateQuantity}
+                onUpdatePersonalization={updatePersonalization}
                 onCheckout={() => { setCartOpen(false); setCurrentPage('checkout'); }}
+                onContinueShopping={() => {
+                  setCartOpen(false);
+                  irParaVitrine();
+                }}
               />
             </motion.div>
           </>

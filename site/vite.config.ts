@@ -15,6 +15,19 @@ export default defineConfig(({mode}) => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          // React e a biblioteca de animacao quase nunca mudam; o codigo da
+          // loja muda a cada ajuste. Separados, uma atualizacao do site nao
+          // obriga o cliente a rebaixar tudo de novo - so o pedaco que mudou.
+          manualChunks: {
+            react: ['react', 'react-dom'],
+            motion: ['motion/react'],
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.

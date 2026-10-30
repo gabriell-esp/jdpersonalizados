@@ -163,6 +163,37 @@ async function publishSettings() {
   }
 }
 
+/**
+ * Publica a aparencia da vitrine (tamanho do produto e blocos do lojista).
+ *
+ * O conteudo ja chega conferido pela rota; aqui so atravessa para o banco da
+ * loja, que e o unico que o site enxerga.
+ */
+async function publishAppearance() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const config = await prisma.storeAppearance.findFirst({ orderBy: { createdAt: "asc" } });
+
+    const value = {
+      productCardSize: config?.productCardSize || "medio",
+      blocks: Array.isArray(config?.blocks) ? config.blocks : [],
+    };
+
+    await store.storeSetting.upsert({
+      where: { key: "appearance" },
+      update: { value },
+      create: { key: "appearance", value },
+    });
+
+    return { published: true, blocks: value.blocks.length };
+  } catch (error) {
+    console.error("Falha ao publicar a aparencia da loja.", error.message);
+    return { published: false };
+  }
+}
+
 /** Republica o catalogo inteiro e limpa o que nao deve mais aparecer. */
 async function publishAll() {
   const store = storeDb();
@@ -181,6 +212,7 @@ async function publishAll() {
   });
 
   await publishSettings();
+  await publishAppearance();
 
   return { published: visible.length, removed: removed.count, total: products.length };
 }
@@ -257,4 +289,5 @@ module.exports = {
   publishSettings,
   publishStoreStatus,
   unpublishProduct,
+  publishAppearance,
 };

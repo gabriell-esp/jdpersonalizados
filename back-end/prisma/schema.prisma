@@ -417,6 +417,23 @@ model StoreConfig {
   updatedAt DateTime @updatedAt
 }
 
+/**
+ * Aparencia da vitrine: o que o lojista monta sem mexer em codigo.
+ *
+ * Os blocos sao uma lista de tamanho variavel (faixas de categoria, banners),
+ * entao moram em Json. O que entra aqui e conferido na rota antes de gravar -
+ * isto vai parar numa pagina publica.
+ */
+model StoreAppearance {
+  id              String @id @default(uuid())
+  /** compacto | medio | grande - quantas colunas a vitrine usa. */
+  productCardSize String @default("medio")
+  blocks          Json   @default("[]")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model MarketingConfig {
   id              String  @id @default(uuid())
   facebookPixelId String  @default("")

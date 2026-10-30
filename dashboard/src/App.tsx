@@ -6,7 +6,9 @@ import {
   Bell,
   Barcode,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Copy,
   CreditCard,
   Download,
@@ -8431,6 +8433,519 @@ function EmailServerSettings() {
   );
 }
 
+// --- Aparencia da vitrine -------------------------------------------------
+
+type BlocoCategoriaItem = { label: string; categorySlug: string; imageUrl: string };
+
+type BlocoVitrine =
+  | { id: string; type: 'categorias'; title: string; subtitle: string; items: BlocoCategoriaItem[] }
+  | {
+      id: string;
+      type: 'banner';
+      title: string;
+      subtitle: string;
+      mediaType: 'imagem' | 'video';
+      mediaUrl: string;
+      ctaLabel: string;
+      categorySlug: string;
+    };
+
+type AparenciaDaLoja = {
+  productCardSize: 'compacto' | 'medio' | 'grande';
+  blocks: BlocoVitrine[];
+  message?: string;
+};
+
+const TAMANHOS_DA_VITRINE: { id: AparenciaDaLoja['productCardSize']; titulo: string; descricao: string }[] = [
+  { id: 'compacto', titulo: 'Compacto', descricao: 'Mais produtos por linha. Bom para catalogo grande.' },
+  { id: 'medio', titulo: 'Medio', descricao: 'O equilibrio de hoje: quatro por linha no computador.' },
+  { id: 'grande', titulo: 'Grande', descricao: 'Produto em destaque, foto maior. Bom para catalogo curto.' },
+];
+
+const novoId = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Envio de imagem ou video de bloco. Devolve a URL publica do arquivo. */
+async function enviarArquivoDaVitrine(file: File) {
+  const corpo = new FormData();
+  corpo.append('arquivo', file);
+
+  const resposta = await fetch('/api/uploads/vitrine', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getAuthToken()}` },
+    body: corpo,
+  });
+
+  const dados = await resposta.json().catch(() => ({}));
+  if (!resposta.ok) throw new Error(dados.message || 'Nao foi possivel enviar o arquivo.');
+
+  return String(dados.url || '');
+}
+
+/** Botao de envio com previa, usado nos itens de categoria e nos banners. */
+function CampoDeMidia({
+  valor,
+  onChange,
+  aceitaVideo,
+  rotulo,
+}: {
+  valor: string;
+  onChange: (url: string) => void;
+  aceitaVideo?: boolean;
+  rotulo: string;
+}) {
+  const [enviando, setEnviando] = useState(false);
+  const [erro, setErro] = useState('');
+  const ehVideo = /\.(mp4|webm)$/i.test(valor);
+
+  const escolher = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setEnviando(true);
+    setErro('');
+
+    try {
+      onChange(await enviarArquivoDaVitrine(file));
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : 'Nao foi possivel enviar o arquivo.');
+    } finally {
+      setEnviando(false);
+      event.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <span className={fieldLabelClass}>{rotulo}</span>
+
+      <div className="flex items-center gap-3">
+        {valor ? (
+          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-white/5">
+            {ehVideo ? (
+              <video src={valor} muted className="h-full w-full object-cover" />
+            ) : (
+              <img src={valor} alt="" className="h-full w-full object-cover" />
+            )}
+          </div>
+        ) : (
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-white/25">
+            <ImageIcon size={18} />
+          </div>
+        )}
+
+        <label
+          className={cn(
+            'flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 text-[10px] font-black uppercase tracking-widest text-white/60 transition hover:border-brand-accent/50 hover:text-brand-accent',
+            enviando && 'pointer-events-none opacity-60',
+          )}
+        >
+          <Upload size={14} />
+          {enviando ? 'Enviando' : valor ? 'Trocar' : 'Enviar'}
+          <input
+            type="file"
+            accept={aceitaVideo ? 'image/*,video/mp4,video/webm' : 'image/*'}
+            onChange={escolher}
+            className="hidden"
+          />
+        </label>
+
+        {valor && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            className="text-[10px] font-black uppercase tracking-widest text-white/35 transition hover:text-red-300"
+          >
+            Remover
+          </button>
+        )}
+      </div>
+
+      {erro && <p className="text-[10px] font-bold uppercase leading-relaxed text-red-300">{erro}</p>}
+    </div>
+  );
+}
+
+/**
+ * Aparencia da vitrine.
+ *
+ * Duas coisas: o tamanho com que o produto aparece e os blocos que o lojista
+ * monta acima do catalogo - faixas de categoria com foto e banners com imagem
+ * ou video. Tudo e conferido de novo no servidor antes de ir para o ar.
+ */
+function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
+  const [tamanho, setTamanho] = useState<AparenciaDaLoja['productCardSize']>('medio');
+  const [blocos, setBlocos] = useState<BlocoVitrine[]>([]);
+  const [categorias, setCategorias] = useState<Category[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+
+  useEffect(() => {
+    apiCargos<AparenciaDaLoja>('/api/store-appearance')
+      .then((dados) => {
+        setTamanho(dados.productCardSize || 'medio');
+        setBlocos(Array.isArray(dados.blocks) ? dados.blocks : []);
+      })
+      .catch((e) => setErro(e instanceof Error ? e.message : 'Nao foi possivel carregar a aparencia.'))
+      .finally(() => setCarregando(false));
+
+    apiCargos<Category[]>('/api/categories')
+      .then((lista) => setCategorias(Array.isArray(lista) ? lista : []))
+      .catch(() => undefined);
+  }, []);
+
+  const mudarBloco = (id: string, patch: Partial<BlocoVitrine>) =>
+    setBlocos((atual) => atual.map((b) => (b.id === id ? ({ ...b, ...patch } as BlocoVitrine) : b)));
+
+  const mover = (indice: number, direcao: -1 | 1) =>
+    setBlocos((atual) => {
+      const destino = indice + direcao;
+      if (destino < 0 || destino >= atual.length) return atual;
+
+      const copia = [...atual];
+      [copia[indice], copia[destino]] = [copia[destino], copia[indice]];
+      return copia;
+    });
+
+  const adicionarCategorias = () =>
+    setBlocos((atual) => [
+      ...atual,
+      { id: novoId(), type: 'categorias', title: 'Escolha por categoria', subtitle: '', items: [] },
+    ]);
+
+  const adicionarBanner = () =>
+    setBlocos((atual) => [
+      ...atual,
+      {
+        id: novoId(),
+        type: 'banner',
+        title: '',
+        subtitle: '',
+        mediaType: 'imagem',
+        mediaUrl: '',
+        ctaLabel: 'Ver produtos',
+        categorySlug: '',
+      },
+    ]);
+
+  const salvar = async () => {
+    setSalvando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<AparenciaDaLoja>('/api/store-appearance', {
+        method: 'PUT',
+        body: JSON.stringify({ productCardSize: tamanho, blocks: blocos }),
+      });
+
+      // O servidor devolve o que de fato gravou: um item sem categoria, por
+      // exemplo, nao volta. Melhor a tela mostrar a verdade do banco.
+      setTamanho(resposta.productCardSize || 'medio');
+      setBlocos(Array.isArray(resposta.blocks) ? resposta.blocks : []);
+      setAviso(resposta.message || 'Aparencia salva.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <h2 className="text-2xl font-black uppercase tracking-tight">Aparencia da loja</h2>
+      <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+        O tamanho com que o produto aparece na vitrine e os blocos que ficam acima do catalogo. Salvar publica no
+        site na hora - nao precisa republicar o catalogo.
+      </p>
+
+      {carregando ? (
+        <p className="mt-8 text-xs font-black uppercase tracking-widest text-white/30">Carregando...</p>
+      ) : (
+        <>
+          <div className="mt-8">
+            <span className={fieldLabelClass}>Tamanho do produto na vitrine</span>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              {TAMANHOS_DA_VITRINE.map((opcao) => (
+                <button
+                  key={opcao.id}
+                  type="button"
+                  onClick={() => setTamanho(opcao.id)}
+                  aria-pressed={tamanho === opcao.id}
+                  className={cn(
+                    'rounded-2xl border p-4 text-left transition',
+                    tamanho === opcao.id
+                      ? 'border-brand-accent bg-brand-accent/10'
+                      : 'border-white/10 bg-white/[0.03] hover:border-white/30',
+                  )}
+                >
+                  <div className="text-xs font-black uppercase tracking-widest">{opcao.titulo}</div>
+                  <p className="mt-1 text-[11px] font-medium leading-relaxed text-white/40">{opcao.descricao}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-10">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <span className={fieldLabelClass}>Blocos da vitrine</span>
+                <p className="mt-1 text-[11px] font-medium leading-relaxed text-white/40">
+                  Aparecem na ordem desta lista, entre o topo do site e o catalogo.
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <AdminButton type="button" variant="outline" className="h-10" onClick={adicionarCategorias}>
+                  <Plus size={14} /> Categorias
+                </AdminButton>
+                <AdminButton type="button" variant="outline" className="h-10" onClick={adicionarBanner}>
+                  <Plus size={14} /> Banner
+                </AdminButton>
+              </div>
+            </div>
+
+            {blocos.length === 0 ? (
+              <p className="mt-6 rounded-2xl border border-dashed border-white/10 px-6 py-10 text-center text-[11px] font-bold uppercase tracking-widest text-white/30">
+                Nenhum bloco. O site mostra so o catalogo.
+              </p>
+            ) : (
+              <div className="mt-6 space-y-4">
+                {blocos.map((bloco, indice) => (
+                  <div key={bloco.id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+                    <div className="mb-4 flex items-center justify-between gap-3">
+                      <span className="rounded-full border border-brand-accent/30 bg-brand-accent/10 px-3 py-1 text-[9px] font-black uppercase tracking-widest text-brand-accent">
+                        {bloco.type === 'categorias' ? 'Categorias' : 'Banner'}
+                      </span>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => mover(indice, -1)}
+                          disabled={indice === 0}
+                          aria-label="Subir bloco"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:border-brand-accent/50 hover:text-brand-accent disabled:opacity-25"
+                        >
+                          <ChevronUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => mover(indice, 1)}
+                          disabled={indice === blocos.length - 1}
+                          aria-label="Descer bloco"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:border-brand-accent/50 hover:text-brand-accent disabled:opacity-25"
+                        >
+                          <ChevronDown size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBlocos((atual) => atual.filter((b) => b.id !== bloco.id))}
+                          aria-label="Remover bloco"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-red-400/20 bg-red-500/10 text-red-200 transition hover:border-red-400/50"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="space-y-2">
+                        <span className={fieldLabelClass}>Titulo</span>
+                        <input
+                          value={bloco.title}
+                          onChange={(e) => mudarBloco(bloco.id, { title: e.target.value })}
+                          className={inputClass}
+                          placeholder={bloco.type === 'banner' ? 'Frase do banner' : 'Escolha por categoria'}
+                        />
+                      </label>
+
+                      <label className="space-y-2">
+                        <span className={fieldLabelClass}>Subtitulo</span>
+                        <input
+                          value={bloco.subtitle}
+                          onChange={(e) => mudarBloco(bloco.id, { subtitle: e.target.value })}
+                          className={inputClass}
+                          placeholder="Opcional"
+                        />
+                      </label>
+                    </div>
+
+                    {bloco.type === 'banner' ? (
+                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <CampoDeMidia
+                          rotulo="Imagem ou video do banner"
+                          valor={bloco.mediaUrl}
+                          aceitaVideo
+                          onChange={(url) =>
+                            mudarBloco(bloco.id, {
+                              mediaUrl: url,
+                              mediaType: /\.(mp4|webm)$/i.test(url) ? 'video' : 'imagem',
+                            } as Partial<BlocoVitrine>)
+                          }
+                        />
+
+                        <div className="space-y-4">
+                          <label className="block space-y-2">
+                            <span className={fieldLabelClass}>Leva para a categoria</span>
+                            <select
+                              value={bloco.categorySlug}
+                              onChange={(e) =>
+                                mudarBloco(bloco.id, { categorySlug: e.target.value } as Partial<BlocoVitrine>)
+                              }
+                              className={selectClass}
+                            >
+                              <option value="">Nenhuma - so a imagem</option>
+                              {categorias.map((c) => (
+                                <option key={c.id} value={c.slug}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          <label className="block space-y-2">
+                            <span className={fieldLabelClass}>Texto do botao</span>
+                            <input
+                              value={bloco.ctaLabel}
+                              onChange={(e) =>
+                                mudarBloco(bloco.id, { ctaLabel: e.target.value } as Partial<BlocoVitrine>)
+                              }
+                              className={inputClass}
+                              placeholder="Ver produtos"
+                            />
+                          </label>
+                        </div>
+
+                        {bloco.mediaType === 'video' && (
+                          <p className={cn(hintClass, 'sm:col-span-2')}>
+                            Video no banner roda mudo e em repeticao, como fundo. Pesa no disco da VPS: com o
+                            servidor de arquivos (SFTP) ligado em Integracoes, ele sai daqui assim que sobe.
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="mt-4 space-y-4">
+                        {bloco.items.map((item, i) => (
+                          <div
+                            key={`${bloco.id}-${i}`}
+                            className="grid gap-4 rounded-xl border border-white/5 bg-white/[0.02] p-4 sm:grid-cols-3"
+                          >
+                            <label className="space-y-2">
+                              <span className={fieldLabelClass}>Nome no bloco</span>
+                              <input
+                                value={item.label}
+                                onChange={(e) =>
+                                  mudarBloco(bloco.id, {
+                                    items: bloco.items.map((x, j) =>
+                                      j === i ? { ...x, label: e.target.value } : x,
+                                    ),
+                                  } as Partial<BlocoVitrine>)
+                                }
+                                className={inputClass}
+                              />
+                            </label>
+
+                            <label className="space-y-2">
+                              <span className={fieldLabelClass}>Categoria</span>
+                              <select
+                                value={item.categorySlug}
+                                onChange={(e) =>
+                                  mudarBloco(bloco.id, {
+                                    items: bloco.items.map((x, j) =>
+                                      j === i ? { ...x, categorySlug: e.target.value } : x,
+                                    ),
+                                  } as Partial<BlocoVitrine>)
+                                }
+                                className={selectClass}
+                              >
+                                <option value="">Escolha</option>
+                                {categorias.map((c) => (
+                                  <option key={c.id} value={c.slug}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <div className="flex items-end justify-between gap-3">
+                              <CampoDeMidia
+                                rotulo="Foto"
+                                valor={item.imageUrl}
+                                onChange={(url) =>
+                                  mudarBloco(bloco.id, {
+                                    items: bloco.items.map((x, j) => (j === i ? { ...x, imageUrl: url } : x)),
+                                  } as Partial<BlocoVitrine>)
+                                }
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  mudarBloco(bloco.id, {
+                                    items: bloco.items.filter((_, j) => j !== i),
+                                  } as Partial<BlocoVitrine>)
+                                }
+                                aria-label="Remover categoria do bloco"
+                                className="mb-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-red-400/20 bg-red-500/10 text-red-200 transition hover:border-red-400/50"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+
+                        <AdminButton
+                          type="button"
+                          variant="outline"
+                          className="h-10"
+                          onClick={() =>
+                            mudarBloco(bloco.id, {
+                              items: [...bloco.items, { label: '', categorySlug: '', imageUrl: '' }],
+                            } as Partial<BlocoVitrine>)
+                          }
+                        >
+                          <Plus size={14} /> Adicionar categoria
+                        </AdminButton>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {aviso && (
+            <div className="mt-6 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.07] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-emerald-200">
+              {aviso}
+            </div>
+          )}
+
+          {erro && (
+            <div className="mt-6 rounded-xl border border-red-400/20 bg-red-500/[0.07] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-red-200">
+              {erro}
+            </div>
+          )}
+
+          <div className="mt-8 flex justify-end border-t border-white/5 pt-6">
+            <AdminButton type="button" className="h-12 px-8" disabled={salvando} onClick={salvar}>
+              <Save size={16} /> {salvando ? 'Salvando' : 'Salvar e publicar'}
+            </AdminButton>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function SettingsManagement() {
   const [activeModule, setActiveModule] = useState<string | null>(null);
   const [marketingForm, setMarketingForm] = useState<MarketingSettingsFormState>(initialMarketingSettingsForm);
@@ -8473,6 +8988,13 @@ function SettingsManagement() {
       title: 'Formas de pagamento',
       description: 'O que aparece no site, no PDV e para o vendedor externo.',
       icon: CreditCard,
+      enabled: true,
+    },
+    {
+      id: 'appearance',
+      title: 'Aparencia da loja',
+      description: 'Tamanho do produto na vitrine, blocos de categoria e banners.',
+      icon: LayoutDashboard,
       enabled: true,
     },
   ];
@@ -8873,6 +9395,8 @@ function SettingsManagement() {
         {activeModule === 'store-status' && <StoreStatusSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'payments' && <PaymentMethodSettings onVoltar={() => setActiveModule(null)} />}
+
+        {activeModule === 'appearance' && <StoreAppearanceSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'integrations' && (
           <section className="glass rounded-[2rem] p-6 lg:p-8">
@@ -11434,6 +11958,11 @@ export default function App() {
   };
 
   const handleProductSaved = (product: Product, mode: 'create' | 'edit') => {
+    // Quem editou veio da lista e quer voltar para ela. Ficar na tela de
+    // cadastro, agora em branco, parece que o salvo virou um produto novo.
+    // Cadastrar segue como estava: quem cadastra costuma cadastrar outro.
+    if (mode === 'edit') setActiveView('product-list');
+
     setProducts((current) => {
       const nextProducts = mode === 'create' ? [product, ...current] : current.map((item) => (item.id === product.id ? product : item));
       const counts = new Map<string, number>();

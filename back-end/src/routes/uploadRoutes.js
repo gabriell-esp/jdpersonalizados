@@ -11,9 +11,11 @@ const { enviarEApagarLocal } = require("../lib/storage");
 const router = express.Router();
 const uploadRoot = path.join(process.cwd(), "uploads", "products");
 const artworkRoot = path.join(process.cwd(), "uploads", "artes");
+const vitrineRoot = path.join(process.cwd(), "uploads", "vitrine");
 
 fs.mkdirSync(uploadRoot, { recursive: true });
 fs.mkdirSync(artworkRoot, { recursive: true });
+fs.mkdirSync(vitrineRoot, { recursive: true });
 
 /** Nome de arquivo previsivel e sem acento, a partir do que o cliente enviou. */
 function nomeSeguro(originalname, padrao) {
@@ -118,6 +120,51 @@ const artworkUpload = multer({
     cb(null, true);
   },
 });
+
+// Imagem e video dos blocos da vitrine. Aceita video porque o lojista monta
+// banners, e por isso o limite e maior que o das fotos de produto - um video
+// curto de banner nao cabe em 8 MB.
+//
+// Video pesa, e pesa no disco da VPS. Com o servidor de arquivos (SFTP)
+// ligado, o arquivo sai daqui assim que sobe.
+const VITRINE_ACEITO = ["image/png", "image/jpeg", "image/webp", "image/gif", "video/mp4", "video/webm"];
+
+const vitrineUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, vitrineRoot),
+    filename: (req, file, cb) => cb(null, nomeSeguro(file.originalname, "vitrine")),
+  }),
+  limits: { files: 1, fileSize: 40 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (!VITRINE_ACEITO.includes(file.mimetype)) {
+      cb(new Error("Envie uma imagem (PNG, JPG, WEBP, GIF) ou um video MP4 ou WEBM."));
+      return;
+    }
+
+    cb(null, true);
+  },
+});
+
+router.post(
+  "/vitrine",
+  authMiddleware,
+  permissionMiddleware("settings.manage"),
+  vitrineUpload.single("arquivo"),
+  async (req, res) => {
+    if (!req.file) return res.status(400).json({ message: "Nenhum arquivo recebido." });
+
+    return res.status(201).json({
+      fileName: req.file.filename,
+      url: await enviarEApagarLocal(
+        req.file.path,
+        `vitrine/${req.file.filename}`,
+        `/uploads/vitrine/${req.file.filename}`,
+      ),
+      size: req.file.size,
+      mimeType: req.file.mimetype,
+    });
+  },
+);
 
 router.post(
   "/artes",
