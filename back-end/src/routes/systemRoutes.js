@@ -21,6 +21,12 @@ const router = express.Router();
 // A API roda a partir de back-end/, entao o repositorio e a pasta acima.
 const RAIZ = process.env.REPO_ROOT || path.resolve(process.cwd(), "..");
 const SCRIPT = path.join(RAIZ, "scripts", "atualizar.sh");
+// Copia que roda de fato. O git pull reescreve o scripts/atualizar.sh no
+// meio da atualizacao; o bash le o arquivo conforme executa, entao rodar o
+// original e contar com a sorte de o git trocar o inode em vez de gravar por
+// cima. A copia fica fora do Git (ignorada), para nao disparar a checagem de
+// arvore limpa.
+const COPIA = path.join(RAIZ, "scripts", ".atualizacao-em-curso.sh");
 const TRAVA = path.join(RAIZ, ".atualizacao.lock");
 const LOG = path.join(RAIZ, ".atualizacao.log");
 // Andamento publicado pelo script, passo a passo. E daqui que sai a barra de
@@ -179,11 +185,17 @@ router.post("/update", async (req, res) => {
   await fsp.rm(ESTADO, { force: true }).catch(() => undefined);
 
   try {
-    const processo = spawn("bash", [SCRIPT], {
+    // A copia e refeita a cada corrida, a partir do script versionado.
+    await fsp.copyFile(SCRIPT, COPIA);
+
+    const processo = spawn("bash", [COPIA], {
       cwd: RAIZ,
       detached: true,
       stdio: "ignore",
       windowsHide: true,
+      // A raiz vai pelo ambiente porque a copia nao consegue se localizar
+      // sozinha. Sai daqui, de uma constante, e nao do corpo da requisicao.
+      env: { ...process.env, REPO_ROOT: RAIZ },
     });
 
     processo.on("error", (erro) => {

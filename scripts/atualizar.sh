@@ -15,7 +15,11 @@
 
 set -uo pipefail
 
-RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# A raiz pode vir pronta pelo ambiente. Isso existe porque o painel roda uma
+# COPIA deste arquivo: o git pull troca o atualizar.sh no meio da execucao, e
+# um script que se reescreve enquanto roda e uma aposta que nao precisa
+# existir. REPO_ROOT vem do codigo da API, nunca de uma requisicao.
+RAIZ="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 cd "$RAIZ" || exit 1
 
 TRAVA="$RAIZ/.atualizacao.lock"

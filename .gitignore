@@ -17,6 +17,8 @@ store-api/uploads/
 .atualizacao.lock
 .atualizacao.log
 .atualizacao.estado.json
+# Copia do script que esta rodando agora (veja systemRoutes.js)
+scripts/.atualizacao-em-curso.sh
 .codex-run-logs/
 
 # Builds
