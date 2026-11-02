@@ -17,6 +17,17 @@ async function proxyToBackend(req: express.Request, res: express.Response) {
     if (req.headers.authorization) headers.authorization = String(req.headers.authorization);
     if (req.headers.accept) headers.accept = String(req.headers.accept);
 
+    // Quem pediu precisa chegar no back-end. Sem isto, os limites de taxa
+    // dele veem o painel inteiro como uma pessoa so: vinte tentativas de
+    // login erradas - de qualquer um - trancariam a porta para a equipe
+    // toda, e a protecao contra forca bruta deixaria de ser por atacante.
+    //
+    // Vai o IP que ESTE servidor apurou, sobrescrevendo o que tenha vindo no
+    // pedido: ninguem escolhe por qual IP e contado.
+    const quemPediu = req.ip || req.socket.remoteAddress || '';
+    if (quemPediu) headers['x-forwarded-for'] = quemPediu;
+    headers['x-forwarded-proto'] = req.protocol;
+
     const hasBody = !['GET', 'HEAD'].includes(req.method) && Buffer.isBuffer(req.body) && req.body.length > 0;
 
     const response = await fetch(targetUrl, {
@@ -39,6 +50,11 @@ async function proxyToBackend(req: express.Request, res: express.Response) {
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || 3001);
+
+  // Atras do Nginx em producao, para o IP real do operador chegar aos limites
+  // de taxa do back-end. Fora de producao nao: aqui nao ha Nginx na frente, e
+  // acreditar no cabecalho deixaria qualquer um escolher o proprio IP.
+  if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend,
   // inclusive uploads multipart, sem corromper os dados.
