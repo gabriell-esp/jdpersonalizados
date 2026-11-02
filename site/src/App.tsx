@@ -441,6 +441,15 @@ const ESTILO_DO_CARTAO: Record<
     selo: string;
     acao: string;
     respiroDaAcao: string;
+    /**
+     * Teto do bloco de texto.
+     *
+     * O recorte de duas linhas corta o que aparece, mas em alguns navegadores
+     * de celular a caixa guarda a altura do texto inteiro - o cartao fica
+     * comprido, com um vao vazio embaixo do resumo. O teto fecha esse vao.
+     * Fica com folga sobre a altura real, para nunca cortar linha legitima.
+     */
+    tetoDoTexto: string;
     precoNaLinhaDeBaixo: boolean;
   }
 > = {
@@ -453,6 +462,7 @@ const ESTILO_DO_CARTAO: Record<
     selo: 'right-2 top-2 px-2 py-0.5 text-[9px]',
     acao: 'px-2 py-2 text-[11px]',
     respiroDaAcao: 'p-3',
+    tetoDoTexto: 'max-h-36 sm:max-h-40',
     precoNaLinhaDeBaixo: true,
   },
   medio: {
@@ -464,6 +474,7 @@ const ESTILO_DO_CARTAO: Record<
     selo: 'right-4 top-4 px-3 py-1 text-[10px]',
     acao: 'px-6 py-3 text-sm',
     respiroDaAcao: 'p-6',
+    tetoDoTexto: 'max-h-48',
     precoNaLinhaDeBaixo: false,
   },
   grande: {
@@ -475,6 +486,7 @@ const ESTILO_DO_CARTAO: Record<
     selo: 'right-5 top-5 px-4 py-1.5 text-xs',
     acao: 'px-8 py-4 text-base',
     respiroDaAcao: 'p-8',
+    tetoDoTexto: 'max-h-56',
     precoNaLinhaDeBaixo: false,
   },
 };
@@ -549,7 +561,7 @@ const ProductCard: React.FC<{
           </div>
         </div>
 
-        <div className={estilo.recheio}>
+        <div className={cn('overflow-hidden', estilo.recheio, estilo.tetoDoTexto)}>
           <div
             className={cn(
               'mb-2 gap-1',
