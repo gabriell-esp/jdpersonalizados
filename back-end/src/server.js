@@ -60,6 +60,19 @@ if (process.env.JWT_SECRET === INSECURE_JWT_SECRET) {
   console.warn("[aviso] JWT_SECRET e o valor de exemplo. Troque antes de colocar no ar.");
 }
 
+// Sem chave propria, as credenciais das integracoes sao cifradas com o
+// JWT_SECRET. Isso amarra duas coisas que nao tem nada a ver uma com a outra:
+// trocar o JWT_SECRET - que e so uma troca de sessao - tornaria ilegiveis, de
+// uma vez e em silencio, o token do Asaas, os do Melhor Envio e as senhas de
+// e-mail. Quem descobriria seria o cliente, na hora de pagar.
+if (!process.env.INTEGRATIONS_SECRET) {
+  console.warn(
+    "[aviso] INTEGRATIONS_SECRET vazio: as credenciais das integracoes estao cifradas com o JWT_SECRET.\n" +
+      "        Defina uma chave propria antes de trocar o JWT_SECRET, ou elas se perdem junto.\n" +
+      "        Para trocar sem perder nada: back-end/scripts/trocar-chave-das-credenciais.js",
+  );
+}
+
 // --- Seguranca basica ------------------------------------------------------
 app.disable("x-powered-by");
 app.set("trust proxy", 1);

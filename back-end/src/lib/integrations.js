@@ -4,41 +4,61 @@ const crypto = require("crypto");
 // Por isso ficam cifradas no banco (AES-256-GCM) e so sao decifradas na hora de
 // falar com o provedor. A chave vem de INTEGRATIONS_SECRET; sem ela caimos no
 // JWT_SECRET para nao travar o ambiente local.
-function encryptionKey() {
-  const source = process.env.INTEGRATIONS_SECRET || process.env.JWT_SECRET || "";
-
-  if (!source) {
+/** Chave de cifragem a partir de um texto qualquer. */
+function chaveDe(origem) {
+  if (!origem) {
     throw new Error("Configure INTEGRATIONS_SECRET (ou JWT_SECRET) para guardar credenciais.");
   }
 
-  return crypto.createHash("sha256").update(source).digest();
+  return crypto.createHash("sha256").update(origem).digest();
 }
 
-function encryptSecret(value) {
+function encryptionKey() {
+  return chaveDe(process.env.INTEGRATIONS_SECRET || process.env.JWT_SECRET || "");
+}
+
+/**
+ * Cifra e decifra com uma chave informada.
+ *
+ * Existem separadas para a troca de chave poder usar duas ao mesmo tempo: a
+ * antiga para ler o que esta gravado, a nova para gravar de volta. Sem isso,
+ * trocar a chave obrigaria a recadastrar todas as credenciais - e seria o
+ * mesmo codigo escrito duas vezes, que e como as duas versoes divergem.
+ */
+function encryptWith(chave, value) {
   const plain = String(value || "");
   if (!plain) return "";
 
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey(), iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", chave, iv);
   const encrypted = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
   const tag = cipher.getAuthTag();
 
   return `v1:${iv.toString("base64")}:${tag.toString("base64")}:${encrypted.toString("base64")}`;
 }
 
-function decryptSecret(stored) {
+/** Levanta erro quando a chave nao serve. Quem quiser tolerar, que capture. */
+function decryptWith(chave, stored) {
   const value = String(stored || "");
   if (!value) return "";
 
   // Valor gravado antes da cifragem continua legivel
   if (!value.startsWith("v1:")) return value;
 
-  try {
-    const [, iv, tag, payload] = value.split(":");
-    const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey(), Buffer.from(iv, "base64"));
-    decipher.setAuthTag(Buffer.from(tag, "base64"));
+  const [, iv, tag, payload] = value.split(":");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", chave, Buffer.from(iv, "base64"));
+  decipher.setAuthTag(Buffer.from(tag, "base64"));
 
-    return Buffer.concat([decipher.update(Buffer.from(payload, "base64")), decipher.final()]).toString("utf8");
+  return Buffer.concat([decipher.update(Buffer.from(payload, "base64")), decipher.final()]).toString("utf8");
+}
+
+function encryptSecret(value) {
+  return encryptWith(encryptionKey(), value);
+}
+
+function decryptSecret(stored) {
+  try {
+    return decryptWith(encryptionKey(), stored);
   } catch (error) {
     console.error("Nao foi possivel decifrar a credencial da integracao.", error.message);
     return "";
@@ -243,8 +263,11 @@ function mapIntegration(provider, row) {
 module.exports = {
   PROVIDERS,
   PROVIDER_IDS,
+  chaveDe,
   decryptSecret,
+  decryptWith,
   encryptSecret,
+  encryptWith,
   mapIntegration,
   maskSecret,
 };
