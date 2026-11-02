@@ -3,7 +3,12 @@ const cors = require("cors");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const path = require("path");
-require("dotenv").config();
+
+// O .env deste servico manda, mesmo que o ambiente ja traga a variavel. Sem
+// `override`, o que foi herdado de quem iniciou o processo vence o arquivo -
+// e um servico rodando com a configuracao de outro e exatamente o tipo de
+// problema que leva horas para ser achado.
+require("dotenv").config({ override: true });
 
 const authRoutes = require("./routes/authRoutes");
 const userRoutes = require("./routes/userRoutes");
@@ -173,12 +178,7 @@ const PORT = process.env.PORT || 3333;
 // Mesma fila de conexoes dos demais. Aqui tambem passam as imagens enquanto
 // elas nao migraram para o servidor de arquivos, e uma vitrine cheia pede
 // varias de uma vez.
-app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096), (error) => {
-  if (error) {
-    console.error(`Erro ao iniciar servidor na porta ${PORT}:`, error.message);
-    process.exit(1);
-  }
-
+const servidor = app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096), () => {
   console.log(`Servidor interno rodando na porta ${PORT}`);
   console.log(`Loja: ${process.env.STORE_DATABASE_URL ? "banco separado configurado" : "nao configurada"}`);
 
@@ -201,4 +201,26 @@ app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096), (error) => {
   // Imagem que nao conseguiu subir para o servidor de arquivos fica no disco
   // e e tentada de novo aqui, de tempo em tempo, ate conseguir.
   console.log(`Fila do servidor de arquivos: a cada ${iniciarFilaDeArquivos()}s`);
+});
+
+/**
+ * Nao subiu. O recado precisa dizer o que fazer, nao so o que houve.
+ *
+ * "address already in use" ja custou horas de procura uma vez: outro servico
+ * estava nesta porta e este aqui ficava reiniciando em silencio. Quem le o
+ * log as duas da manha merece o comando pronto.
+ */
+servidor.on("error", (erro) => {
+  if (erro.code === "EADDRINUSE") {
+    console.error(
+      `A porta ${PORT} ja esta ocupada por outro processo.\n` +
+        "  Veja quem e:  ss -ltnp | grep ':" + PORT + "'\n" +
+        "  Se for outro servico do JD rodando na porta errada, o .env dele esta sendo\n" +
+        "  vencido por uma variavel herdada de quem o iniciou.",
+    );
+  } else {
+    console.error(`Erro ao iniciar servidor na porta ${PORT}:`, erro.message);
+  }
+
+  process.exit(1);
 });
