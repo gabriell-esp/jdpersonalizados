@@ -33,9 +33,25 @@ if [ -e "$TRAVA" ]; then
   exit 2
 fi
 
-date -Iseconds > "$TRAVA"
+# A trava guarda quando comecou e QUEM esta trabalhando. O pid e o que permite
+# ao painel saber a diferenca entre "demorando" e "morreu": processo que nao
+# existe mais nao vai terminar passo nenhum.
+printf '%s\n%s\n' "$(date -Iseconds)" "$$" > "$TRAVA"
+
+# Saiu sem concluir nem falhar e porque foi morto no meio: kill, falta de
+# memoria, queda da maquina. Sem avisar, o painel ficaria para sempre com a
+# barra parada no ultimo passo, sem dizer que nao ha mais ninguem trabalhando.
+TERMINOU=0
+
+encerramento() {
+  rm -f "$TRAVA"
+  [ "$TERMINOU" -eq 1 ] && return 0
+
+  publica_estado "interrompido" "A atualizacao parou no meio. O sistema continua na versao anterior."
+}
+
 # A trava sai mesmo se o script morrer no meio.
-trap 'rm -f "$TRAVA"' EXIT
+trap encerramento EXIT
 
 exec > >(tee "$LOG") 2>&1
 
@@ -119,6 +135,7 @@ dispensa_passo() {
 
 falhou() {
   encerra_passo "falhou"
+  TERMINOU=1
   publica_estado "falhou" "$1"
 
   echo ""
@@ -131,6 +148,7 @@ concluiu() {
   encerra_passo "ok"
   PASSO="$TOTAL"
   NOME_ATUAL="Concluido"
+  TERMINOU=1
   publica_estado "concluido" "${1:-}"
 }
 

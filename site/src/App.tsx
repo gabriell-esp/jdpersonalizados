@@ -204,6 +204,85 @@ declare global {
   }
 }
 
+// --- Sistema em atualizacao ---
+
+/**
+ * Avisa quando o sistema esta sendo atualizado.
+ *
+ * Pergunta a este mesmo servidor, e nao a API: durante a atualizacao e a API
+ * que esta fora do ar, e perguntar a quem nao pode responder e como a loja
+ * acabaria mostrando produto sumindo e carrinho falhando sem explicar nada.
+ *
+ * Quando a resposta nao vem - o proprio site tambem reinicia por alguns
+ * segundos -, vale a ultima que veio. Nao se inventa aviso por causa de uma
+ * pergunta perdida.
+ */
+const useAtualizacaoDoSistema = () => {
+  const [atualizando, setAtualizando] = useState(false);
+
+  useEffect(() => {
+    let valendo = true;
+    let anterior = false;
+
+    const perguntar = async () => {
+      try {
+        const resposta = await fetch('/estado-do-sistema', { cache: 'no-store' });
+        if (!resposta.ok || !valendo) return;
+
+        const dados = (await resposta.json()) as { atualizando?: boolean };
+        const agora = Boolean(dados?.atualizando);
+
+        // Acabou de terminar: recarrega para pegar a versao nova da loja em
+        // vez de seguir com os arquivos antigos que ja estao na memoria.
+        if (anterior && !agora) {
+          window.location.reload();
+          return;
+        }
+
+        anterior = agora;
+        setAtualizando(agora);
+      } catch {
+        // Servidor reiniciando. A proxima pergunta responde.
+      }
+    };
+
+    void perguntar();
+    const relogio = window.setInterval(perguntar, 15_000);
+
+    return () => {
+      valendo = false;
+      window.clearInterval(relogio);
+    };
+  }, []);
+
+  return atualizando;
+};
+
+/**
+ * O que o cliente ve enquanto o sistema atualiza.
+ *
+ * Sem prazo inventado e sem porcentagem: para quem esta do lado de fora, o
+ * que importa e que vai voltar e que nao precisa fazer nada. O numero de
+ * passos interessa a quem esta atualizando, nao a quem quer comprar uma cuia.
+ */
+const TelaDeAtualizacao = () => (
+  <div className="flex min-h-screen flex-col items-center justify-center bg-brand-bg px-6 text-center text-white">
+    <img src={companyLogo} alt="JD Personalizações" className="h-20 w-auto object-contain" />
+
+    <h1 className="mt-8 text-2xl font-black uppercase tracking-tight sm:text-3xl">Voltamos em instantes</h1>
+
+    <p className="mt-4 max-w-md text-sm font-medium leading-relaxed text-white/55">
+      Estamos atualizando a loja. Leva poucos minutos, e esta página volta sozinha assim que terminar — você não
+      precisa recarregar nem fazer nada.
+    </p>
+
+    <div className="mt-10 h-1.5 w-48 overflow-hidden rounded-full bg-white/10" role="status" aria-live="polite">
+      <div className="h-full w-full animate-pulse rounded-full bg-brand-accent" />
+      <span className="sr-only">Atualização em andamento</span>
+    </div>
+  </div>
+);
+
 // --- Navbar ---
 
 const Navbar = ({
@@ -2529,6 +2608,7 @@ export default function App() {
   const [formasDePagamento, setFormasDePagamento] = useState<string[]>([]);
   const [aparencia, setAparencia] = useState<Aparencia>(APARENCIA_PADRAO);
   const [legalPage, setLegalPage] = useState<LegalPageKey | null>(null);
+  const sistemaAtualizando = useAtualizacaoDoSistema();
   const [consent, setConsent] = useState<ConsentChoice | null>(() => readConsent());
   const [askConsent, setAskConsent] = useState(() => readConsent() === null);
   const [enviandoPedido, setEnviandoPedido] = useState(false);
@@ -2822,6 +2902,11 @@ export default function App() {
       setEnviandoPedido(false);
     }
   };
+
+  // Antes de qualquer outra coisa: com o sistema atualizando, a loja nao tem
+  // como responder direito, e mostrar a vitrine seria prometer o que nao da
+  // para cumprir.
+  if (sistemaAtualizando) return <TelaDeAtualizacao />;
 
   return (
     <div className="bg-brand-bg text-white selection:bg-brand-accent selection:text-brand-bg">

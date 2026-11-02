@@ -6186,21 +6186,43 @@ const duracao = (segundos: number) => {
  * reinstalacao de dependencia era desnecessaria. Diminuir o total so empurra
  * a barra para frente, nunca para tras.
  */
-function BarraDeProgresso({ andamento }: { andamento: AndamentoDaAtualizacao }) {
+function BarraDeProgresso({
+  andamento,
+  semResposta = 0,
+}: {
+  andamento: AndamentoDaAtualizacao;
+  /** Leituras seguidas sem resposta da API. Zero quando ela esta respondendo. */
+  semResposta?: number;
+}) {
   const falhou = andamento.situacao === 'falhou';
+  // O script morreu no meio: ninguem vai terminar o passo que ficou aberto.
+  const interrompido = andamento.situacao === 'interrompido';
   const concluido = andamento.situacao === 'concluido';
-  const percentual = falhou ? andamento.percentual : concluido ? 100 : andamento.percentual;
+  const percentual = concluido ? 100 : andamento.percentual;
+  const parou = falhou || interrompido;
+
+  // Ate uns trinta segundos sem resposta e o reinicio normal da API, que e um
+  // passo do proprio script. Mais do que isso e sinal de que algo nao voltou.
+  const segundosSemResposta = semResposta * 2;
+  const reiniciando = semResposta > 0 && segundosSemResposta <= 30;
+  const demorouDemais = segundosSemResposta > 30;
 
   return (
     <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">
-          {falhou ? 'Atualizacao interrompida' : concluido ? 'Atualizacao concluida' : 'Atualizando'}
+          {falhou
+            ? 'Atualizacao interrompida'
+            : interrompido
+              ? 'Atualizacao parou no meio'
+              : concluido
+                ? 'Atualizacao concluida'
+                : 'Atualizando'}
         </h2>
         <span
           className={cn(
             'text-2xl font-black tabular-nums',
-            falhou ? 'text-red-300' : 'text-brand-accent',
+            parou ? 'text-red-300' : 'text-brand-accent',
           )}
         >
           {percentual}%
@@ -6218,20 +6240,35 @@ function BarraDeProgresso({ andamento }: { andamento: AndamentoDaAtualizacao }) 
         <div
           className={cn(
             'h-full rounded-full transition-[width] duration-500 ease-out',
-            falhou ? 'bg-red-400' : 'bg-brand-accent',
+            parou ? 'bg-red-400' : 'bg-brand-accent',
           )}
           style={{ width: `${percentual}%` }}
         />
       </div>
 
       <p className="mt-3 text-sm font-bold text-white/70">
-        {falhou ? andamento.detalhe || 'A atualizacao parou.' : andamento.nome}
-        {!falhou && !concluido && andamento.total > 0 && (
+        {parou ? andamento.detalhe || 'A atualizacao parou.' : andamento.nome}
+        {!parou && !concluido && andamento.total > 0 && (
           <span className="ml-2 text-[11px] font-black uppercase tracking-widest text-white/30">
             passo {andamento.passo} de {andamento.total}
           </span>
         )}
       </p>
+
+      {/* Sem isto a barra ficava parada em silencio quando a API nao voltava,
+          e nao havia como saber a diferenca entre "demorando" e "quebrou". */}
+      {reiniciando && (
+        <p className="mt-2 text-[11px] font-bold uppercase tracking-wider text-white/35">
+          Reiniciando os servicos... o andamento acima vem do disco.
+        </p>
+      )}
+
+      {demorouDemais && (
+        <p className="mt-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-[11px] font-bold leading-relaxed text-amber-100">
+          A API nao responde ha {segundosSemResposta}s. O andamento acima vem do disco, entao continua correto -
+          mas se ela nao voltar, confira no servidor com <code>pm2 status</code>.
+        </p>
+      )}
 
       {concluido && andamento.detalhe && (
         <p className="mt-1 text-xs font-medium text-emerald-200/80">{andamento.detalhe}</p>
@@ -6285,6 +6322,9 @@ function SystemUpdates() {
   const [carregando, setCarregando] = useState(true);
   const [procurando, setProcurando] = useState(false);
   const [atualizando, setAtualizando] = useState(false);
+  // Quantas leituras seguidas a API deixou sem resposta. Enquanto for pouco,
+  // e o reinicio normal dela; passando disso, alguma coisa nao voltou.
+  const [semResposta, setSemResposta] = useState(0);
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
 
@@ -6328,30 +6368,87 @@ function SystemUpdates() {
     lerRegistro();
   }, []);
 
+  /**
+   * Andamento lido pelo servidor do painel, direto do disco.
+   *
+   * Nao passa pelo back-end - e esse o ponto. Durante a atualizacao o
+   * back-end reinicia, e se ele nao voltar a barra ficaria parada para
+   * sempre, sem nunca dizer o que aconteceu. Foi assim uma vez.
+   */
+  const lerAndamentoDoDisco = async () => {
+    const resposta = await fetch('/estado-do-sistema', { cache: 'no-store' });
+    if (!resposta.ok) throw new Error('sem resposta');
+
+    return (await resposta.json()) as AtualizacaoEmCurso;
+  };
+
   // Enquanto a atualizacao roda, o registro e relido a cada 2s. A API reinicia
-  // no meio do processo, entao a falha de uma leitura e esperada: ela e
-  // ignorada e a proxima tentativa segue.
+  // no meio do processo, entao a falha de uma leitura e esperada - mas nao
+  // pode virar silencio: quando ela falha, o andamento vem do disco.
   useEffect(() => {
     if (!atualizando) return;
+
+    const encerrar = async () => {
+      setAtualizando(false);
+      setNovidades(null);
+
+      // A versao vem da API. Se ela nao responder depois da atualizacao, e
+      // porque nao voltou - e esse e o recado que precisa aparecer, em vez de
+      // uma tela parada sem explicacao.
+      if (!(await lerVersao())) {
+        setErro(
+          'A atualizacao terminou, mas a API nao voltou. Confira no servidor com "pm2 status" ' +
+            'e "pm2 logs jd-api --err --lines 30".',
+        );
+      }
+    };
 
     const buscar = async () => {
       try {
         const dados = await apiCargos<{
           atualizando: boolean;
+          situacao?: string;
           progresso: AndamentoDaAtualizacao | null;
           linhas: string[];
         }>('/api/system/update/log');
 
         setRegistro(dados.linhas);
-        if (dados.progresso) setAndamento(dados.progresso);
+        setSemResposta(0);
 
-        if (!dados.atualizando) {
-          setAtualizando(false);
-          setNovidades(null);
-          await lerVersao();
+        if (dados.progresso) {
+          // A situacao que vale e a cruzada pelo servidor: o arquivo sozinho
+          // diria "rodando" para sempre se o script tivesse morrido.
+          setAndamento({ ...dados.progresso, situacao: dados.situacao || dados.progresso.situacao });
         }
+
+        if (!dados.atualizando) await encerrar();
       } catch {
-        // API reiniciando: nao e erro, e o passo final do proprio script.
+        // A API esta fora - o que e esperado no meio da atualizacao. Em vez de
+        // ficar no escuro, pergunta ao servidor deste painel, que le o estado
+        // do disco e nao depende dela.
+        setSemResposta((tentativas) => tentativas + 1);
+
+        try {
+          const disco = await lerAndamentoDoDisco();
+
+          if (disco.atualizando) {
+            setAndamento((anterior) =>
+              anterior
+                ? {
+                    ...anterior,
+                    passo: disco.passo || anterior.passo,
+                    total: disco.total || anterior.total,
+                    nome: disco.nome || anterior.nome,
+                    percentual: disco.percentual || anterior.percentual,
+                  }
+                : anterior,
+            );
+          } else {
+            await encerrar();
+          }
+        } catch {
+          // Nem o painel respondeu: ele tambem reinicia por alguns segundos.
+        }
       }
     };
 
@@ -6502,7 +6599,7 @@ function SystemUpdates() {
         </section>
       )}
 
-      {andamento && <BarraDeProgresso andamento={andamento} />}
+      {andamento && <BarraDeProgresso andamento={andamento} semResposta={semResposta} />}
 
       {registro.length > 0 && (
         <section className="rounded-3xl border border-white/10 bg-black/40 p-6">
@@ -12403,8 +12500,117 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
   );
 }
 
+// --- Sistema em atualizacao ------------------------------------------------
+
+type AtualizacaoEmCurso = {
+  atualizando: boolean;
+  situacao: string;
+  passo: number;
+  total: number;
+  nome: string;
+  percentual: number;
+};
+
+const SEM_ATUALIZACAO: AtualizacaoEmCurso = {
+  atualizando: false,
+  situacao: '',
+  passo: 0,
+  total: 0,
+  nome: '',
+  percentual: 0,
+};
+
+/**
+ * Acompanha a atualizacao do sistema.
+ *
+ * Pergunta a este servidor, nao ao back-end: durante a atualizacao o back-end
+ * e justamente quem esta fora do ar. Perguntar a quem nao pode responder foi o
+ * que ja deixou a tela parada no mesmo passo sem nunca dizer o que houve.
+ */
+const useAtualizacaoDoSistema = () => {
+  const [estado, setEstado] = useState<AtualizacaoEmCurso>(SEM_ATUALIZACAO);
+
+  useEffect(() => {
+    let valendo = true;
+    let estavaAtualizando = false;
+
+    const perguntar = async () => {
+      try {
+        const resposta = await fetch('/estado-do-sistema', { cache: 'no-store' });
+        if (!resposta.ok || !valendo) return;
+
+        const dados = (await resposta.json()) as AtualizacaoEmCurso;
+
+        // Terminou: recarrega para o painel vir na versao nova, em vez de
+        // seguir com os arquivos antigos ja carregados.
+        if (estavaAtualizando && !dados.atualizando) {
+          window.location.reload();
+          return;
+        }
+
+        estavaAtualizando = dados.atualizando;
+        setEstado(dados.atualizando ? dados : SEM_ATUALIZACAO);
+      } catch {
+        // Servidor reiniciando. A proxima pergunta responde.
+      }
+    };
+
+    void perguntar();
+    const relogio = window.setInterval(perguntar, 4000);
+
+    return () => {
+      valendo = false;
+      window.clearInterval(relogio);
+    };
+  }, []);
+
+  return estado;
+};
+
+/**
+ * O que a equipe ve enquanto o suporte atualiza o sistema.
+ *
+ * Mostra o passo de verdade, nao um relogio: quem esta esperando merece saber
+ * se esta no comeco ou no fim. Quem atualiza - o suporte - nao ve esta tela,
+ * porque e justamente quem precisa do painel inteiro nessa hora.
+ */
+const TelaDeAtualizacaoDoPainel = ({ estado }: { estado: AtualizacaoEmCurso }) => (
+  <div className="flex min-h-screen flex-col items-center justify-center bg-[#050505] px-6 text-center font-sans text-white">
+    <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+      <RefreshCw size={16} className="animate-spin" /> Atualizando o sistema
+    </div>
+
+    <h1 className="text-2xl font-black uppercase tracking-tight sm:text-3xl">Já voltamos</h1>
+
+    <p className="mt-3 max-w-md text-sm font-medium leading-relaxed text-white/50">
+      O suporte está instalando uma versão nova. Esta tela sai sozinha assim que terminar — não precisa recarregar
+      nem sair do sistema.
+    </p>
+
+    <div className="mt-9 w-full max-w-sm">
+      <div className="h-2 overflow-hidden rounded-full bg-white/10">
+        <div
+          className="h-full rounded-full bg-brand-accent transition-[width] duration-700 ease-out"
+          style={{ width: `${Math.max(estado.percentual, 3)}%` }}
+        />
+      </div>
+
+      <div className="mt-3 flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-white/35">
+        <span>{estado.nome || 'Preparando'}</span>
+        {estado.total > 0 && (
+          <span>
+            {estado.passo} de {estado.total}
+          </span>
+        )}
+      </div>
+    </div>
+  </div>
+);
+
 export default function App() {
   const isInviteRoute = window.location.pathname === '/invite';
+  const atualizacao = useAtualizacaoDoSistema();
+  const [mostrarLoginNaAtualizacao, setMostrarLoginNaAtualizacao] = useState(false);
   const [authToken, setAuthToken] = useState(() => getAuthToken());
   const [currentUser, setCurrentUser] = useState<AdminUser | null>(() => getStoredAdminUser());
   const [isCheckingAuth, setIsCheckingAuth] = useState(() => Boolean(getAuthToken()));
@@ -12438,17 +12644,40 @@ export default function App() {
       },
     })
       .then(async (response) => {
-        if (!response.ok) {
-          throw new Error('Token invalido ou expirado.');
+        // Sessao recusada: ai sim e para sair.
+        if (response.status === 401 || response.status === 403) {
+          throw Object.assign(new Error('Token invalido ou expirado.'), { sessaoRecusada: true });
         }
+
+        if (!response.ok) {
+          // API fora do ar nao e sessao invalida. O painel devolve 502
+          // enquanto o back-end reinicia - e durante uma atualizacao isso e
+          // o normal, nao uma excecao. Deslogar a equipe toda por causa de
+          // alguns segundos de indisponibilidade seria trocar um problema
+          // curto por um transtorno longo.
+          //
+          // Sem usuario guardado nao da para seguir sem saber quem e: ai cai
+          // no login, como antes.
+          if (!getStoredAdminUser()) {
+            throw Object.assign(new Error('Sem sessao guardada.'), { sessaoRecusada: true });
+          }
+
+          return;
+        }
+
         const data = (await response.json().catch(() => ({}))) as { user?: AdminUser };
         if (data.user) {
           setCurrentUser((current) => ({ ...current, ...data.user }) as AdminUser);
           window.localStorage.setItem('admin_user', JSON.stringify(data.user));
         }
       })
-      .catch(() => {
+      .catch((erro) => {
         if (!isCurrent) return;
+
+        // Rede fora, servidor reiniciando: mantem a sessao. Quem nao foi
+        // recusado nao precisa entrar de novo.
+        if (!erro?.sessaoRecusada && getStoredAdminUser()) return;
+
         clearStoredAuthToken();
         setAuthToken('');
         setActiveView('dashboard');
@@ -12622,6 +12851,24 @@ export default function App() {
     return <InviteAcceptPage />;
   }
 
+  // Quem ainda nao entrou veria o login falhar sem explicacao, porque o
+  // back-end esta reiniciando. O suporte precisa passar mesmo assim: e ele
+  // quem esta conduzindo a atualizacao.
+  if (atualizacao.atualizando && !authToken && !mostrarLoginNaAtualizacao) {
+    return (
+      <>
+        <TelaDeAtualizacaoDoPainel estado={atualizacao} />
+        <button
+          type="button"
+          onClick={() => setMostrarLoginNaAtualizacao(true)}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-[10px] font-bold uppercase tracking-widest text-white/25 transition-colors hover:text-white/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+        >
+          Entrar mesmo assim
+        </button>
+      </>
+    );
+  }
+
   if (!authToken) {
     return <LoginPage onLogin={handleLogin} />;
   }
@@ -12632,6 +12879,13 @@ export default function App() {
         <div className="text-xs font-black uppercase tracking-[0.2em] text-brand-accent">Validando acesso...</div>
       </div>
     );
+  }
+
+  // Com o sistema atualizando, o back-end cai no meio: cada tela mostraria um
+  // erro diferente para o mesmo motivo. O suporte continua com tudo - e ele
+  // quem acompanha o andamento na tela de Atualizacoes.
+  if (atualizacao.atualizando && currentUser && !currentUser.isSupportMaster) {
+    return <TelaDeAtualizacaoDoPainel estado={atualizacao} />;
   }
 
   // Quem tem o cargo de vendedor externo cai direto no modulo proprio, feito

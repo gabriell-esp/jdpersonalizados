@@ -48,24 +48,57 @@ function git(args, timeout = 15_000) {
   });
 }
 
-/** Ha uma atualizacao rodando agora? */
+/** O processo de pid informado ainda existe? */
+function processoVivo(pid) {
+  if (!pid) return null;
+
+  try {
+    // Sinal 0 nao envia nada: so pergunta se da para enviar.
+    process.kill(pid, 0);
+    return true;
+  } catch (erro) {
+    // EPERM e processo de outro dono - existe, so nao e nosso.
+    return erro.code === "EPERM";
+  }
+}
+
+/**
+ * Ha uma atualizacao rodando agora?
+ *
+ * A trava guarda a hora de inicio e o pid de quem esta trabalhando. O pid e o
+ * que separa "demorando" de "morreu": um passo pode levar minutos, mas um
+ * processo que nao existe mais nunca vai terminar passo nenhum - e sem essa
+ * distincao a tela ficaria esperando para sempre.
+ */
 async function atualizacaoEmAndamento() {
   try {
     const conteudo = await fsp.readFile(TRAVA, "utf8");
-    const inicio = new Date(conteudo.trim());
+    const [linhaData, linhaPid] = conteudo.trim().split("\n");
 
-    if (Number.isNaN(inicio.getTime())) return { rodando: true, desde: null };
+    const inicio = new Date(String(linhaData || "").trim());
+    const pid = Number(String(linhaPid || "").trim()) || 0;
+    const vivo = processoVivo(pid);
+
+    // Trava com pid de um processo que ja morreu: ninguem esta atualizando.
+    // Acontece quando a maquina cai no meio, e sem isto a trava ficaria no
+    // caminho ate vencer meia hora depois.
+    if (pid && vivo === false) {
+      await fsp.unlink(TRAVA).catch(() => undefined);
+      return { rodando: false, desde: null, pid, morreu: true };
+    }
+
+    if (Number.isNaN(inicio.getTime())) return { rodando: true, desde: null, pid };
 
     if (Date.now() - inicio.getTime() > TRAVA_VENCE_EM_MS) {
       // Travada ha tempo demais: considero morta, senao ninguem consegue
       // atualizar de novo sem entrar no servidor.
       await fsp.unlink(TRAVA).catch(() => undefined);
-      return { rodando: false, desde: null };
+      return { rodando: false, desde: null, pid, venceu: true };
     }
 
-    return { rodando: true, desde: inicio.toISOString() };
+    return { rodando: true, desde: inicio.toISOString(), pid };
   } catch {
-    return { rodando: false, desde: null };
+    return { rodando: false, desde: null, pid: 0 };
   }
 }
 
@@ -83,6 +116,9 @@ async function lerAndamento() {
     const total = Number(dados.total) || 0;
     const passo = Number(dados.passo) || 0;
 
+    const atualizadoEm = dados.atualizadoEm || null;
+    const marca = atualizadoEm ? new Date(atualizadoEm).getTime() : NaN;
+
     return {
       passo,
       total,
@@ -90,6 +126,10 @@ async function lerAndamento() {
       situacao: String(dados.situacao || ""),
       detalhe: String(dados.detalhe || ""),
       inicio: dados.inicio || null,
+      atualizadoEm,
+      // Ha quanto tempo o script nao da sinal de vida. E com isto que a tela
+      // distingue um passo demorado de uma atualizacao que morreu.
+      paradoHaSegundos: Number.isNaN(marca) ? null : Math.max(0, Math.round((Date.now() - marca) / 1000)),
       // Calculado aqui para o numero vir de um lugar so.
       percentual: total > 0 ? Math.min(100, Math.round((passo / total) * 100)) : 0,
       passos: Array.isArray(dados.passos) ? dados.passos : [],
@@ -214,23 +254,46 @@ router.post("/update", async (req, res) => {
   }
 });
 
+/**
+ * Em que pe esta, de verdade.
+ *
+ * O arquivo de estado diz o que o script escreveu por ultimo - e um script
+ * morto deixa "rodando" escrito la para sempre. Por isso a situacao que vai
+ * para a tela cruza as duas coisas: o que foi escrito e se ainda ha alguem
+ * para escrever o proximo passo. Sem esse cruzamento, a barra fica parada no
+ * meio sem nunca dizer que acabou.
+ */
+function situacaoGeral(andamento, progresso) {
+  if (!progresso) return andamento.rodando ? "rodando" : "sem-registro";
+
+  if (["concluido", "falhou", "interrompido"].includes(progresso.situacao)) {
+    return progresso.situacao;
+  }
+
+  return andamento.rodando ? "rodando" : "interrompido";
+}
+
 /** Registro da ultima atualizacao, para a tela acompanhar em tempo real. */
 router.get("/update/log", async (req, res) => {
   const andamento = await atualizacaoEmAndamento();
   const progresso = await lerAndamento();
+  const situacao = situacaoGeral(andamento, progresso);
+
+  let linhas = [];
 
   try {
-    const conteudo = await fsp.readFile(LOG, "utf8");
-    const linhas = conteudo.split("\n");
-
-    return res.json({
-      atualizando: andamento.rodando,
-      progresso,
-      linhas: linhas.slice(-300),
-    });
+    linhas = (await fsp.readFile(LOG, "utf8")).split("\n").slice(-300);
   } catch {
-    return res.json({ atualizando: andamento.rodando, progresso, linhas: [] });
+    linhas = [];
   }
+
+  return res.json({
+    atualizando: andamento.rodando,
+    // "rodando" | "concluido" | "falhou" | "interrompido" | "sem-registro"
+    situacao,
+    progresso,
+    linhas,
+  });
 });
 
 module.exports = router;

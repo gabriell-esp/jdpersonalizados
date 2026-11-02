@@ -1,6 +1,94 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import fsp from 'fs/promises';
 import path from 'path';
+
+// --- Aviso de atualizacao --------------------------------------------------
+//
+// Durante a atualizacao o back-end cai, e o painel precisa dizer isso em vez
+// de mostrar erro em cada tela. A leitura e do disco, nao do back-end: ele e
+// justamente quem esta fora. Perguntar a quem nao pode responder foi o que ja
+// deixou uma atualizacao "em andamento" para sempre.
+const RAIZ_DO_REPO = path.resolve(process.cwd(), '..');
+const TRAVA_DE_ATUALIZACAO = path.join(RAIZ_DO_REPO, '.atualizacao.lock');
+const ESTADO_DA_ATUALIZACAO = path.join(RAIZ_DO_REPO, '.atualizacao.estado.json');
+
+/** Sem sinal de vida por mais que isto, a atualizacao morreu - e o painel volta. */
+const SEM_SINAL_MS = 15 * 60 * 1000;
+
+const SITUACOES_ENCERRADAS = ['concluido', 'falhou', 'interrompido'];
+
+type EstadoDaAtualizacao = {
+  atualizando: boolean;
+  situacao: string;
+  passo: number;
+  total: number;
+  nome: string;
+  percentual: number;
+};
+
+const PARADO: EstadoDaAtualizacao = {
+  atualizando: false,
+  situacao: '',
+  passo: 0,
+  total: 0,
+  nome: '',
+  percentual: 0,
+};
+
+async function lerAtualizacaoDoDisco(): Promise<EstadoDaAtualizacao> {
+  try {
+    const trava = await fsp.stat(TRAVA_DE_ATUALIZACAO);
+    let sinal = trava.mtimeMs;
+
+    let situacao = '';
+    let passo = 0;
+    let total = 0;
+    let nome = '';
+
+    try {
+      const estado = JSON.parse(await fsp.readFile(ESTADO_DA_ATUALIZACAO, 'utf8'));
+
+      situacao = String(estado.situacao || '');
+      passo = Number(estado.passo) || 0;
+      total = Number(estado.total) || 0;
+      nome = String(estado.nome || '');
+
+      const marca = Date.parse(String(estado.atualizadoEm || ''));
+      if (!Number.isNaN(marca)) sinal = Math.max(sinal, marca);
+    } catch {
+      // Sem arquivo de estado: vale o que a trava diz.
+    }
+
+    if (SITUACOES_ENCERRADAS.includes(situacao)) return PARADO;
+
+    // O painel nunca fica preso no aviso: passado o tempo sem sinal, volta
+    // sozinho, mesmo que a trava tenha ficado para tras.
+    if (Date.now() - sinal >= SEM_SINAL_MS) return PARADO;
+
+    return {
+      atualizando: true,
+      situacao: situacao || 'rodando',
+      passo,
+      total,
+      nome,
+      percentual: total > 0 ? Math.min(100, Math.round((passo / total) * 100)) : 0,
+    };
+  } catch {
+    return PARADO;
+  }
+}
+
+let ultimaLeitura = { em: 0, valor: PARADO };
+
+async function estadoDaAtualizacao() {
+  if (Date.now() - ultimaLeitura.em < 2000) return ultimaLeitura.valor;
+
+  const valor = await lerAtualizacaoDoDisco();
+  ultimaLeitura = { em: Date.now(), valor };
+
+  return valor;
+}
 
 const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:3333';
 
@@ -55,6 +143,13 @@ async function startServer() {
   // de taxa do back-end. Fora de producao nao: aqui nao ha Nginx na frente, e
   // acreditar no cabecalho deixaria qualquer um escolher o proprio IP.
   if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+
+  // Fica antes do proxy: e deste servidor que a resposta sai, justamente para
+  // continuar respondendo quando o back-end estiver fora.
+  app.get('/estado-do-sistema', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(await estadoDaAtualizacao());
+  });
 
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend,
   // inclusive uploads multipart, sem corromper os dados.

@@ -2,7 +2,66 @@ import express from 'express';
 import compression from 'compression';
 import helmet from 'helmet';
 import { createServer as createViteServer } from 'vite';
+import fsp from 'fs/promises';
 import path from 'path';
+
+// --- Aviso de atualizacao --------------------------------------------------
+//
+// Enquanto o sistema esta sendo atualizado, a loja nao pode fingir que esta
+// tudo bem: a API cai no meio, e o visitante veria produto sumindo e carrinho
+// falhando sem entender por que.
+//
+// A leitura e do disco, e nao da API, de proposito: durante a atualizacao a
+// API e exatamente o que esta fora do ar. Perguntar a ela seria perguntar a
+// quem nao pode responder - foi assim que uma atualizacao ficou "em
+// andamento" para sempre.
+const RAIZ_DO_REPO = path.resolve(process.cwd(), '..');
+const TRAVA_DE_ATUALIZACAO = path.join(RAIZ_DO_REPO, '.atualizacao.lock');
+const ESTADO_DA_ATUALIZACAO = path.join(RAIZ_DO_REPO, '.atualizacao.estado.json');
+
+/** Sem sinal de vida por mais que isto, a atualizacao morreu - e a loja volta. */
+const SEM_SINAL_MS = 15 * 60 * 1000;
+
+const SITUACOES_ENCERRADAS = ['concluido', 'falhou', 'interrompido'];
+
+async function lerAtualizacaoDoDisco() {
+  try {
+    const trava = await fsp.stat(TRAVA_DE_ATUALIZACAO);
+    let sinal = trava.mtimeMs;
+    let situacao = '';
+
+    try {
+      const estado = JSON.parse(await fsp.readFile(ESTADO_DA_ATUALIZACAO, 'utf8'));
+      situacao = String(estado.situacao || '');
+
+      const marca = Date.parse(String(estado.atualizadoEm || ''));
+      if (!Number.isNaN(marca)) sinal = Math.max(sinal, marca);
+    } catch {
+      // Sem arquivo de estado: vale o que a trava diz.
+    }
+
+    if (SITUACOES_ENCERRADAS.includes(situacao)) return false;
+
+    // A loja nunca fica presa no aviso: passado o tempo sem sinal, ela volta
+    // sozinha, mesmo que a trava tenha ficado para tras.
+    return Date.now() - sinal < SEM_SINAL_MS;
+  } catch {
+    return false;
+  }
+}
+
+// A resposta vale por alguns segundos: cada visitante pergunta de tempos em
+// tempos, e isto e um acesso a disco.
+let ultimaLeitura = { em: 0, valor: false };
+
+async function sistemaEmAtualizacao() {
+  if (Date.now() - ultimaLeitura.em < 3000) return ultimaLeitura.valor;
+
+  const valor = await lerAtualizacaoDoDisco();
+  ultimaLeitura = { em: Date.now(), valor };
+
+  return valor;
+}
 
 // O site conversa APENAS com a store-api, que enxerga so o banco da loja.
 // Nenhuma credencial do sistema interno passa por aqui.
@@ -182,6 +241,14 @@ async function startServer() {
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend sem corromper.
     // 16mb porque por aqui passa a arte do cliente (ate 12 MB). O mesmo valor
   // esta no client_max_body_size do Nginx.
+  // A loja pergunta isto de tempos em tempos para saber se deve mostrar o
+  // aviso de atualizacao. Fica antes do proxy e do curinga da SPA: e deste
+  // servidor que a resposta sai, nao da API.
+  app.get('/estado-do-sistema', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ atualizando: await sistemaEmAtualizacao() });
+  });
+
   app.use(STORE_ROUTES, express.raw({ type: '*/*', limit: '16mb' }), proxyTo(STORE_API_URL, true));
   app.use(UPLOAD_ROUTES, express.raw({ type: '*/*', limit: '2mb' }), proxyTo(UPLOADS_URL));
 
