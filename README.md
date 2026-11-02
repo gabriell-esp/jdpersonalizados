@@ -260,6 +260,19 @@ O teste **falha** se houver qualquer erro de servidor, qualquer `429` ou se o
 p(95) passar de 800 ms. Rodar contra a loja de verdade mede a loja de verdade;
 contra `localhost`, mede o código sem a rede no meio.
 
+Medido em 02/11/2026, contra um catálogo de 200 produtos, com o site e a
+store-api em **um processo cada** e o k6 na mesma máquina (i5-12450H):
+
+| Pessoas | Pedidos | Falhas | p(95) | p(99) |
+|---|---|---|---|---|
+| 100 | 88.706 | 0 | 8,8 ms | 13,9 ms |
+| 1000 | 877.406 | 0 | 54,5 ms | 111,4 ms |
+
+A primeira tentativa com 1000 deu 9,78% de falha e p(95) de 1,88 s. Não era
+carga: era a fila de conexões do Node (`BACKLOG`, 511 de fábrica) estourando
+quando mil pessoas chegavam juntas — conexão recusada antes de virar pedido,
+sem aparecer em log. Com 4096, zero falha.
+
 Cada usuário simulado manda o próprio `X-Forwarded-For`, fazendo o papel de
 pessoas diferentes — senão todos baterim no limite de taxa de um visitante só,
 e o teste mediria o limite, não a loja.
