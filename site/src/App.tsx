@@ -399,13 +399,15 @@ const personalizacaoDe = (product: Product, variante?: ProductVariant | null) =>
   if (!product.isPersonalizable) return { aceita: false, nome: false, logo: false };
   if (variante && variante.isPersonalizable === false) return { aceita: false, nome: false, logo: false };
 
-  const modo = variante?.personalizationMode || product.personalizationMode || 'ambos';
+  const doProduto = product.personalizationMode || 'ambos';
+  const daVariacao = variante?.personalizationMode || doProduto;
 
-  return {
-    aceita: true,
-    nome: modo === 'nome' || modo === 'ambos',
-    logo: modo === 'logo' || modo === 'ambos',
-  };
+  // Vale o que os dois aceitam. Uma variacao pedindo logo num produto que so
+  // grava nome nao libera o logo.
+  const nome = (doProduto === 'nome' || doProduto === 'ambos') && (daVariacao === 'nome' || daVariacao === 'ambos');
+  const logo = (doProduto === 'logo' || doProduto === 'ambos') && (daVariacao === 'logo' || daVariacao === 'ambos');
+
+  return { aceita: nome || logo, nome, logo };
 };
 
 const estoqueDisponivel = (product: Product) => {

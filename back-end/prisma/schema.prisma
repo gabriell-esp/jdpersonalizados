@@ -164,11 +164,11 @@ model ProductVariant {
   position      Int     @default(0)
 
   // Personalizacao por variacao: a caneca pode aceitar gravacao na versao
-  // fosca e nao na brilhante. Comeca ligada para nao mudar o comportamento
-  // de quem ja tem variacao cadastrada - o produto continua mandando, e isto
-  // so restringe.
-  isPersonalizable    Boolean @default(true)
-  // Vazio significa "usa o modo do produto".
+  // fosca e nao na brilhante. Nasce desligada - quem cadastra liga a que
+  // aceita. O produto continua mandando, e isto so restringe.
+  isPersonalizable    Boolean @default(false)
+  // Vazio so aparece em variacao gravada antes disto: significa "usa o modo
+  // do produto".
   personalizationMode String  @default("")
 
   product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)

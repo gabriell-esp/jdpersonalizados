@@ -71,7 +71,15 @@ const MODOS_DE_PERSONALIZACAO = ["nome", "logo", "ambos"];
 const modoDePersonalizacao = (valor, padrao = "ambos") =>
   MODOS_DE_PERSONALIZACAO.includes(valor) ? valor : padrao;
 
-function parseVariants(rawVariants) {
+// A variacao so estreita o que o produto aceita. Pedir "ambos" numa peca que
+// so grava nome nao concede o logo: vale o modo do produto.
+const modoDaVariacao = (modoDoProduto, valor) => {
+  const escolhido = modoDePersonalizacao(valor, modoDoProduto);
+  if (modoDoProduto === "ambos") return escolhido;
+  return escolhido === modoDoProduto ? escolhido : modoDoProduto;
+};
+
+function parseVariants(rawVariants, modoDoProduto = "ambos") {
   if (!Array.isArray(rawVariants)) return [];
 
   return rawVariants
@@ -82,11 +90,9 @@ function parseVariants(rawVariants) {
       stockQuantity: Math.trunc(Number(variant?.stockQuantity ?? 0)),
       priceDelta: Number(variant?.priceDelta ?? 0),
       imageUrl: String(variant?.imageUrl || "").trim() || null,
-      // Comeca ligada quando o campo nao vem: produto cadastrado antes
-      // disto existir continua se comportando como antes.
-      isPersonalizable: variant?.isPersonalizable === undefined ? true : Boolean(variant.isPersonalizable),
-      // Vazio e um valor legitimo aqui: significa "usa o modo do produto".
-      personalizationMode: modoDePersonalizacao(variant?.personalizationMode, ""),
+      // Nasce desligada: quem cadastra liga variacao a variacao.
+      isPersonalizable: Boolean(variant?.isPersonalizable),
+      personalizationMode: modoDaVariacao(modoDoProduto, variant?.personalizationMode),
     }))
     .filter((variant) => variant.color || variant.size)
     .map((variant, index) => ({ ...variant, position: index }));
@@ -234,7 +240,7 @@ function parseProductBody(body) {
   const costPrice = body.costPrice !== "" && body.costPrice !== undefined ? Number(body.costPrice) : null;
   const promotionalPrice = body.promotionalPrice !== "" && body.promotionalPrice !== undefined ? Number(body.promotionalPrice) : null;
   const priceTiers = parsePriceTiers(body.priceTiers);
-  const variants = parseVariants(body.variants);
+  const variants = parseVariants(body.variants, modoDePersonalizacao(body.personalizationMode));
   const weight = Number(body.weight ?? body.grossWeight);
   // Com grade cadastrada o estoque do produto e a soma das variacoes
   const stockQuantity = variants.length > 0

@@ -360,12 +360,29 @@ type PriceTierRow = {
   unitPrice: string;
 };
 
-/** O que o cliente pode personalizar. Vazio na variacao herda o do produto. */
+/** O que o cliente pode personalizar. */
 const MODOS_DE_PERSONALIZACAO = [
   { id: 'ambos', rotulo: 'Nome e logo' },
   { id: 'nome', rotulo: 'So nome' },
   { id: 'logo', rotulo: 'So logo' },
 ] as const;
+
+/**
+ * Modos que uma variacao pode oferecer.
+ *
+ * A variacao so estreita o que o produto ja aceita: num produto que grava
+ * apenas o nome, nenhuma variacao libera o logo.
+ */
+const modosDaVariacao = (modoDoProduto: string) =>
+  modoDoProduto === 'nome' || modoDoProduto === 'logo'
+    ? MODOS_DE_PERSONALIZACAO.filter((modo) => modo.id === modoDoProduto)
+    : MODOS_DE_PERSONALIZACAO;
+
+/** Modo que vale para a variacao: o escolhido, se couber no do produto. */
+const modoDaVariacao = (modoDoProduto: string, escolhido: string) => {
+  const permitidos = modosDaVariacao(modoDoProduto);
+  return permitidos.some((modo) => modo.id === escolhido) ? escolhido : permitidos[0].id;
+};
 
 type VariantRow = {
   color: string;
@@ -374,9 +391,9 @@ type VariantRow = {
   stockQuantity: string;
   priceDelta: string;
   imageUrl: string;
-  /** Uma variacao pode recusar personalizacao num produto que aceita. */
+  /** Nasce desligada: quem cadastra liga variacao a variacao. */
   isPersonalizable: boolean;
-  /** Vazio = usa o modo do produto. */
+  /** nome | logo | ambos, sempre dentro do que o produto aceita. */
   personalizationMode: string;
 };
 
@@ -642,8 +659,8 @@ const emptyVariantRow: VariantRow = {
   stockQuantity: '0',
   priceDelta: '',
   imageUrl: '',
-  isPersonalizable: true,
-  personalizationMode: '',
+  isPersonalizable: false,
+  personalizationMode: 'ambos',
 };
 
 const units = ['UN', 'KG', 'G', 'LT', 'ML', 'CX', 'PC'];
@@ -4767,10 +4784,13 @@ function ProductManagement({
         stockQuantity: String(variant.stockQuantity ?? 0),
         priceDelta: variant.priceDelta ? String(variant.priceDelta) : '',
         imageUrl: variant.imageUrl || '',
-        // Produto cadastrado antes disto existir nao traz o campo: entra
-        // ligado, que e como ele se comportava.
-        isPersonalizable: variant.isPersonalizable !== false,
-        personalizationMode: variant.personalizationMode || '',
+        isPersonalizable: variant.isPersonalizable === true,
+        // Variacao gravada antes disto vinha vazia querendo dizer "igual ao
+        // produto"; agora cada uma carrega o seu proprio modo.
+        personalizationMode: modoDaVariacao(
+          product.personalizationMode || 'ambos',
+          variant.personalizationMode || product.personalizationMode || 'ambos',
+        ),
       })),
     );
     setForm({
@@ -4893,7 +4913,7 @@ function ProductManagement({
           priceDelta: row.priceDelta ? Number(row.priceDelta) : 0,
           imageUrl: row.imageUrl,
           isPersonalizable: row.isPersonalizable,
-          personalizationMode: row.personalizationMode,
+          personalizationMode: modoDaVariacao(form.personalizationMode, row.personalizationMode),
         })),
       categoryId: form.categoryId,
       mainImageUrl: mainImageUrl || uploadedImages[0]?.url || '',
@@ -5384,14 +5404,13 @@ function ProductManagement({
                                     Tipo
                                   </span>
                                   <select
-                                    value={row.personalizationMode}
+                                    value={modoDaVariacao(form.personalizationMode, row.personalizationMode)}
                                     onChange={(event) =>
                                       updateVariantRow(index, 'personalizationMode', event.target.value)
                                     }
                                     className="h-9 rounded-lg border border-white/10 bg-white/5 px-2 text-xs text-white/70 focus:border-brand-accent focus:outline-none"
                                   >
-                                    <option value="">Igual ao produto</option>
-                                    {MODOS_DE_PERSONALIZACAO.map((modo) => (
+                                    {modosDaVariacao(form.personalizationMode).map((modo) => (
                                       <option key={modo.id} value={modo.id}>
                                         {modo.rotulo}
                                       </option>
