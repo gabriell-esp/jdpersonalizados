@@ -145,11 +145,17 @@ if ! git rev-parse --git-dir > /dev/null 2>&1; then
   falhou "esta pasta nao e um repositorio Git"
 fi
 
-# Alteracao local seria sobrescrita pelo pull. Melhor parar e avisar do que
-# apagar em silencio algo que alguem editou no servidor.
-if [ -n "$(git status --porcelain)" ]; then
-  echo "Ha alteracoes locais nao salvas:"
-  git status --short
+# Arquivo VERSIONADO alterado seria sobrescrito pelo pull. Melhor parar e
+# avisar do que apagar em silencio algo que alguem editou no servidor.
+#
+# Arquivo nao versionado nao entra nesta conta: um .env.bak ao lado do .env
+# nao corre risco nenhum, e barrar a atualizacao por causa dele so obrigava
+# a entrar no servidor para mexer a mao. O caso em que ele atrapalha de
+# verdade - a atualizacao trazer um arquivo com o mesmo caminho - e conferido
+# depois do fetch, que e quando se sabe o que vem.
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "Ha alteracoes em arquivos versionados:"
+  git status --short --untracked-files=no
   falhou "existem alteracoes locais no servidor"
 fi
 
@@ -172,6 +178,23 @@ fi
 
 echo "$PENDENTES atualizacao(oes) para aplicar:"
 git log --oneline "HEAD..origin/$RAMO"
+
+# O git recusa o checkout quando a atualizacao traz um arquivo que ja existe
+# na pasta sem estar versionado. Prefiro dizer qual e, aqui, a deixar o pull
+# falhar com uma mensagem que nao aponta o culpado.
+COLIDEM="$(
+  git diff --name-only "HEAD..origin/$RAMO"     | sort > /tmp/.jd-vem-ai.$$
+  git ls-files --others --exclude-standard | sort > /tmp/.jd-soltos.$$
+  comm -12 /tmp/.jd-vem-ai.$$ /tmp/.jd-soltos.$$
+  rm -f /tmp/.jd-vem-ai.$$ /tmp/.jd-soltos.$$
+)"
+
+if [ -n "$COLIDEM" ]; then
+  echo "Estes arquivos existem na pasta sem estar no Git, e a atualizacao traz"
+  echo "arquivos com o mesmo caminho:"
+  echo "$COLIDEM" | sed 's/^/  /'
+  falhou "arquivo solto no caminho de um arquivo da atualizacao"
+fi
 
 # ------------------------------------------------------------------- aplicando
 registra "Baixando a nova versao"

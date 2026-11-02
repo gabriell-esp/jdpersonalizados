@@ -4,6 +4,9 @@ node_modules/
 # Segredos - NUNCA comitar
 .env
 *.env.local
+# Backup feito a mao no servidor (.env.bak e companhia). Fora do Git porque
+# um backup de .env tem exatamente os mesmos segredos do .env.
+*.bak
 
 # Dados de execucao
 back-end/uploads/
