@@ -66,20 +66,29 @@ router.put("/:provider", async (req, res) => {
     const environment = ENVIRONMENTS.includes(body.environment) ? body.environment : "sandbox";
     const existing = await prisma.integration.findUnique({ where: { provider } });
 
-    // Campo de credencial em branco significa "manter a que ja esta salva"
-    const informedSecret = String(body.secret || "").trim();
-    const secret = informedSecret ? encryptSecret(informedSecret) : existing?.secret || "";
-
-    if (body.isActive && !secret && !PROVIDERS[provider].inheritsFrom) {
-      return res.status(400).json({ message: "Informe a credencial antes de ativar a integracao." });
-    }
-
     // Guarda apenas os campos que o provedor declara
     const allowed = PROVIDERS[provider].fields.map((field) => field.key);
     const settings = {};
     for (const key of allowed) {
       const value = body.settings?.[key];
       if (value !== undefined && value !== null) settings[key] = String(value).trim();
+    }
+
+    // Provedor que se conecta por configuracao do servidor nao tem credencial
+    // para guardar. O vazio aqui tambem limpa uma senha salva antes desta
+    // mudanca, para nao ficar sobrando no banco algo que ninguem mais usa.
+    const semCredencial = Boolean(PROVIDERS[provider].conexaoNoServidor);
+
+    // Campo de credencial em branco significa "manter a que ja esta salva"
+    const informedSecret = String(body.secret || "").trim();
+    const secret = semCredencial ? "" : informedSecret ? encryptSecret(informedSecret) : existing?.secret || "";
+
+    if (body.isActive && semCredencial && !allowed.some((key) => settings[key])) {
+      return res.status(400).json({ message: "Preencha a configuracao antes de ativar a integracao." });
+    }
+
+    if (body.isActive && !secret && !semCredencial && !PROVIDERS[provider].inheritsFrom) {
+      return res.status(400).json({ message: "Informe a credencial antes de ativar a integracao." });
     }
 
     const data = {
@@ -142,7 +151,7 @@ router.post("/:provider/test", async (req, res) => {
   const row = rows.get(provider);
   const secret = await resolveSecret(provider, rows);
 
-  if (!secret) {
+  if (!secret && !definition.conexaoNoServidor) {
     return res.status(400).json({ message: "Salve a credencial antes de testar a conexao." });
   }
 

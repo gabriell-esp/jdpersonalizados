@@ -8,7 +8,7 @@
 const express = require("express");
 const authMiddleware = require("../middlewares/authMiddleware");
 const supportMiddleware = require("../middlewares/supportMiddleware");
-const { configuracaoAtiva } = require("../lib/storage");
+const { estado } = require("../lib/storage");
 const { listar, processarFila, resumo } = require("../lib/uploadQueue");
 
 const router = express.Router();
@@ -17,7 +17,7 @@ router.use(authMiddleware, supportMiddleware);
 
 router.get("/files", async (req, res) => {
   try {
-    const config = await configuracaoAtiva();
+    const { config, aviso } = await estado();
 
     const [contagem, arquivos] = await Promise.all([
       resumo(),
@@ -26,9 +26,12 @@ router.get("/files", async (req, res) => {
 
     return res.json({
       // Endereco publico, nao credencial: e o que o navegador do cliente ja
-      // enxerga em cada imagem. Host, usuario e senha nao saem daqui.
+      // enxerga em cada imagem. Endereco interno, usuario e chave nao saem daqui.
       ligado: Boolean(config),
       publicBaseUrl: config?.publicBaseUrl || "",
+      // Ligado e ainda assim sem enviar: diz o que falta, em vez de deixar a
+      // tela afirmar que esta desligado em Integracoes.
+      aviso,
       ...contagem,
       arquivos,
     });
@@ -44,7 +47,11 @@ router.post("/files/retry", async (req, res) => {
     const resultado = await processarFila({ agora: true });
 
     if (resultado.parada) {
-      return res.status(400).json({ message: "O servidor de arquivos (SFTP) esta desligado em Integracoes." });
+      const { aviso } = await estado();
+
+      return res.status(400).json({
+        message: aviso || "O servidor de arquivos (CDN) esta desligado em Integracoes.",
+      });
     }
 
     const mensagem = resultado.erro

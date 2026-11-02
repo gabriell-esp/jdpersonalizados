@@ -159,46 +159,43 @@ const PROVIDERS = {
   },
 
   sftp_storage: {
-    label: "Servidor de arquivos (SFTP)",
+    label: "Servidor de arquivos (CDN)",
     description:
       "Guarda as fotos dos produtos e as artes dos clientes fora da VPS, liberando o disco do servidor.",
-    secretLabel: "Senha do usuario SFTP",
+    secretLabel: "",
     docsUrl: "",
+    // O acesso ao servidor de arquivos e uma chave SSH no disco da VPS, posta
+    // la por quem instalou o servidor. Aqui fica so o endereco publico de
+    // leitura - e por isso esta integracao nao pede credencial nenhuma.
+    conexaoNoServidor: true,
     fields: [
-      { key: "host", label: "Endereco do servidor", type: "text" },
-      { key: "port", label: "Porta (vazio = 22)", type: "text" },
-      { key: "username", label: "Usuario", type: "text" },
-      { key: "remoteDir", label: "Pasta no servidor (ex.: /arquivos/jd)", type: "text" },
       {
         key: "publicBaseUrl",
-        label: "Endereco publico da pasta (https://arquivos.seudominio.com/jd)",
+        label: "Endereco publico do CDN (https://cdn.seudominio.com)",
         type: "text",
       },
     ],
     // Nao e uma API HTTP, mas a tela chama baseUrl para todo provedor.
     baseUrl: () => "",
-    check: async ({ secret, settings }) => {
-      const s = settings || {};
+    check: async ({ settings }) => {
+      const publico = String(settings?.publicBaseUrl || "").trim();
 
-      if (!s.host || !s.username) throw new Error("Informe o endereco do servidor e o usuario.");
-      if (!secret) throw new Error("Informe a senha do usuario SFTP.");
-      if (!s.publicBaseUrl) throw new Error("Informe o endereco publico da pasta.");
+      if (!publico) throw new Error("Salve o endereco publico do CDN antes de testar.");
+      if (!/^https?:\/\//i.test(publico)) {
+        throw new Error("O endereco publico precisa comecar com https://.");
+      }
 
-      // Carregado so aqui para o modulo nao exigir a biblioteca enquanto
-      // ninguem usar o SFTP.
-      const SftpClient = require("ssh2-sftp-client");
-      const sftp = new SftpClient();
-      const pasta = String(s.remoteDir || "/").replace(/\/+$/, "") || "/";
+      // Carregado so aqui: este modulo e a lista de provedores, e nao deve
+      // arrastar o banco para quem so quer ler essa lista.
+      const { conectar, conexaoDoServidor } = require("./storage");
+
+      const conexao = await conexaoDoServidor();
+      if (conexao.erro) throw new Error(conexao.erro);
+
+      const sftp = await conectar(conexao);
+      const pasta = conexao.remoteDir;
 
       try {
-        await sftp.connect({
-          host: String(s.host),
-          port: Number(s.port) || 22,
-          username: String(s.username),
-          password: secret,
-          readyTimeout: 20_000,
-        });
-
         // Escrever e o que importa: conseguir entrar e nao poder gravar daria
         // um "conectado" enganoso, e a falha so apareceria no primeiro upload.
         if (!(await sftp.exists(pasta))) await sftp.mkdir(pasta, true);
@@ -207,7 +204,7 @@ const PROVIDERS = {
         await sftp.put(Buffer.from("ok"), teste);
         await sftp.delete(teste);
 
-        return `Conectado e com permissao de escrita em ${pasta}.`;
+        return `Conectado como ${conexao.username}@${conexao.host} e gravando em ${pasta}.`;
       } finally {
         await sftp.end().catch(() => undefined);
       }
@@ -228,6 +225,7 @@ function mapIntegration(provider, row) {
     secretLabel: definition.secretLabel,
     docsUrl: definition.docsUrl,
     inheritsFrom: definition.inheritsFrom || null,
+    conexaoNoServidor: Boolean(definition.conexaoNoServidor),
     oauth: definition.oauth || null,
     fields: definition.fields,
     isActive: row?.isActive ?? false,

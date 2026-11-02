@@ -128,6 +128,8 @@ export interface Integration {
   secretLabel: string;
   docsUrl?: string;
   inheritsFrom?: string | null;
+  /** Conecta pela configuracao do servidor: nao pede credencial nem ambiente. */
+  conexaoNoServidor?: boolean;
   oauth?: IntegrationOAuth | null;
   fields: IntegrationField[];
   isActive: boolean;

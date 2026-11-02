@@ -3579,7 +3579,9 @@ function IntegrationManagement() {
     }
   };
 
-  const connectedCount = integrations.filter((item) => item.isActive && (item.hasSecret || item.inheritsFrom)).length;
+  const connectedCount = integrations.filter(
+    (item) => item.isActive && (item.hasSecret || item.inheritsFrom || item.conexaoNoServidor),
+  ).length;
 
   return (
     <motion.div key="integrations" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8">
@@ -3639,9 +3641,11 @@ function IntegrationManagement() {
                       >
                         {integration.isActive ? 'Ativa' : 'Inativa'}
                       </span>
-                      <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/40">
-                        {integrationEnvironmentLabels[integration.environment]}
-                      </span>
+                      {!integration.conexaoNoServidor && (
+                        <span className="rounded-full border border-white/10 px-2 py-0.5 text-[9px] font-black uppercase tracking-widest text-white/40">
+                          {integrationEnvironmentLabels[integration.environment]}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1 text-xs font-medium text-white/35">{integration.description}</p>
                     {integration.docsUrl && (
@@ -3685,52 +3689,62 @@ function IntegrationManagement() {
                 </div>
 
                 <div className="grid gap-4 lg:grid-cols-12">
-                  <label className="space-y-2 lg:col-span-4">
-                    <span className={fieldLabelClass}>Ambiente</span>
-                    <select
-                      value={draft.environment}
-                      onChange={(event) =>
-                        updateDraft(integration.provider, {
-                          environment: event.target.value as Integration['environment'],
-                        })
-                      }
-                      className={selectClass}
-                    >
-                      {(Object.keys(integrationEnvironmentLabels) as Integration['environment'][]).map((env) => (
-                        <option key={env} value={env}>
-                          {integrationEnvironmentLabels[env]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {/* Quem conecta pela configuracao do servidor nao tem credencial
+                      nem sandbox: mostrar os dois campos em branco so faria o
+                      suporte procurar o que preencher. */}
+                  {!integration.conexaoNoServidor && (
+                    <>
+                      <label className="space-y-2 lg:col-span-4">
+                        <span className={fieldLabelClass}>Ambiente</span>
+                        <select
+                          value={draft.environment}
+                          onChange={(event) =>
+                            updateDraft(integration.provider, {
+                              environment: event.target.value as Integration['environment'],
+                            })
+                          }
+                          className={selectClass}
+                        >
+                          {(Object.keys(integrationEnvironmentLabels) as Integration['environment'][]).map((env) => (
+                            <option key={env} value={env}>
+                              {integrationEnvironmentLabels[env]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
 
-                  <label className="space-y-2 lg:col-span-8">
-                    <span className={fieldLabelClass}>{integration.secretLabel}</span>
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      value={draft.secret}
-                      onChange={(event) => updateDraft(integration.provider, { secret: event.target.value })}
-                      className={inputClass}
-                      placeholder={
-                        integration.hasSecret
-                          ? `Salva: ${integration.secretHint} - preencha so para trocar`
-                          : usaChaveHerdada && inherited?.hasSecret
-                            ? `Usando a chave de ${inherited.label}`
-                            : 'Cole a credencial do provedor'
-                      }
-                    />
-                    {usaChaveHerdada && (
-                      <p className={hintClass}>
-                        {inherited?.hasSecret
-                          ? `Sem chave propria, usa a de ${inherited.label}.`
-                          : `Configure ${inherited?.label} primeiro ou informe uma chave propria.`}
-                      </p>
-                    )}
-                  </label>
+                      <label className="space-y-2 lg:col-span-8">
+                        <span className={fieldLabelClass}>{integration.secretLabel}</span>
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={draft.secret}
+                          onChange={(event) => updateDraft(integration.provider, { secret: event.target.value })}
+                          className={inputClass}
+                          placeholder={
+                            integration.hasSecret
+                              ? `Salva: ${integration.secretHint} - preencha so para trocar`
+                              : usaChaveHerdada && inherited?.hasSecret
+                                ? `Usando a chave de ${inherited.label}`
+                                : 'Cole a credencial do provedor'
+                          }
+                        />
+                        {usaChaveHerdada && (
+                          <p className={hintClass}>
+                            {inherited?.hasSecret
+                              ? `Sem chave propria, usa a de ${inherited.label}.`
+                              : `Configure ${inherited?.label} primeiro ou informe uma chave propria.`}
+                          </p>
+                        )}
+                      </label>
+                    </>
+                  )}
 
                   {integration.fields.map((field) => (
-                    <label key={field.key} className="space-y-2 lg:col-span-6">
+                    <label
+                      key={field.key}
+                      className={cn('space-y-2', integration.conexaoNoServidor ? 'lg:col-span-12' : 'lg:col-span-6')}
+                    >
                       <span className={fieldLabelClass}>{field.label}</span>
                       <input
                         value={draft.settings[field.key] || ''}
@@ -3739,6 +3753,14 @@ function IntegrationManagement() {
                       />
                     </label>
                   ))}
+
+                  {integration.conexaoNoServidor && (
+                    <p className={cn(hintClass, 'lg:col-span-12')}>
+                      Endereco, usuario e chave de acesso ficam no <code>.env</code> da VPS, que e onde a chave SSH
+                      vive. Aqui vai so o endereco publico de leitura. Use <strong>Testar conexao</strong> para
+                      confirmar que a VPS grava no servidor de arquivos.
+                    </p>
+                  )}
 
                   <label className="space-y-2 lg:col-span-12">
                     <span className={fieldLabelClass}>Observacoes</span>
@@ -9020,7 +9042,7 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
 
             <p className={cn(hintClass, 'mt-2')}>
               O video roda mudo e em repeticao. Prefira um corte curto e leve: ele e a primeira coisa que o
-              celular baixa. Com o servidor de arquivos (SFTP) ligado em Integracoes, ele sai da VPS assim que sobe.
+              celular baixa. Com o servidor de arquivos (CDN) ligado em Integracoes, ele sai da VPS assim que sobe.
             </p>
           </div>
 
@@ -9157,7 +9179,7 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
                         {bloco.mediaType === 'video' && (
                           <p className={cn(hintClass, 'sm:col-span-2')}>
                             Video no banner roda mudo e em repeticao, como fundo. Pesa no disco da VPS: com o
-                            servidor de arquivos (SFTP) ligado em Integracoes, ele sai daqui assim que sobe.
+                            servidor de arquivos (CDN) ligado em Integracoes, ele sai daqui assim que sobe.
                           </p>
                         )}
                       </div>
@@ -9293,9 +9315,11 @@ type ArquivoGuardado = {
 };
 
 type ControleDeArquivos = {
-  /** O SFTP esta configurado e ligado em Integracoes. */
+  /** O servidor de arquivos esta ligado em Integracoes e com conexao na VPS. */
   ligado: boolean;
   publicBaseUrl: string;
+  /** Ligado e ainda assim sem enviar: o que falta para enviar. */
+  aviso: string;
   pendentes: number;
   enviados: number;
   perdidos: number;
@@ -9416,8 +9440,18 @@ function ArquivosDoServidor({ onVoltar }: { onVoltar: () => void }) {
 
       {dados && !dados.ligado && (
         <p className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-5 py-4 text-xs font-bold uppercase leading-relaxed tracking-wide text-amber-100">
-          O servidor de arquivos (SFTP) esta desligado em Integracoes. Enquanto estiver assim, as imagens ficam no
-          disco da VPS de proposito - nao e falha, e o modo sem servidor de arquivos.
+          {dados.aviso ? (
+            // Ligado em Integracoes e ainda sem enviar: dizer "desligado" aqui
+            // mandaria o suporte procurar no lugar errado.
+            <>
+              A integracao esta ligada, mas o envio nao acontece: {dados.aviso}
+            </>
+          ) : (
+            <>
+              O servidor de arquivos (CDN) esta desligado em Integracoes. Enquanto estiver assim, as imagens ficam
+              no disco da VPS de proposito - nao e falha, e o modo sem servidor de arquivos.
+            </>
+          )}
         </p>
       )}
 

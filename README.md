@@ -184,11 +184,24 @@ atualizar.
 As imagens em `back-end/uploads/` não estão no Git: faça backup delas antes de
 qualquer coisa.
 
-## Servidor de arquivos (SFTP)
+## Servidor de arquivos (CDN)
 
-Ligado em **SUPORTE › Integrações**, toda imagem enviada no painel sobe para o
-servidor de arquivos e sai do disco da VPS; o endereço que fica guardado é o
-público de lá.
+Toda imagem enviada no painel sobe para o servidor de arquivos e sai do disco da
+VPS; o endereço que fica guardado é o público de lá.
+
+A configuração é em dois lugares, e é de propósito:
+
+| Onde | O que | Por quê |
+|---|---|---|
+| `.env` da VPS | endereço interno, usuário e chave SSH | a chave vive no disco do servidor; num formulário web ela passaria pelo navegador e ficaria no banco |
+| **SUPORTE › Integrações** | só o endereço público (`https://cdn.seudominio.com`) | é o único pedaço que muda de loja para loja, e o navegador do cliente já o vê em cada imagem |
+
+Com a chave já instalada na VPS, ligar o CDN é colar o endereço público, salvar
+e usar. O botão **Testar conexão** grava um arquivo de teste e o apaga — e diz
+o que falta quando não dá, inclusive quando o que falta é o `.env`.
+
+As imagens vão para subpastas dentro de `STORAGE_SFTP_DIR`: `produtos/`,
+`vitrine/` (banners e topo do site) e `artes/` (arte enviada pelo cliente).
 
 Quando o envio falha, a imagem **não some**: fica em `back-end/uploads/`,
 continua sendo servida dali e entra numa fila que tenta de novo sozinha (1, 2,
@@ -200,7 +213,8 @@ Para ver a fila: **Configurações › Arquivos no servidor**, visível só para
 suporte. O intervalo do worker vem de `UPLOAD_QUEUE_SECONDS` (padrão 120s).
 
 O endereço público é publicado no banco da loja para o site liberá-lo na
-política de segurança de conteúdo. Credencial nenhuma sai do sistema interno.
+política de segurança de conteúdo. Credencial nenhuma sai do sistema interno —
+e o endereço interno do servidor de arquivos também não.
 
 ## Senhas
 
