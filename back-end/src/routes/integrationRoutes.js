@@ -11,19 +11,28 @@ const {
 } = require("../lib/integrations");
 const { publishStorage } = require("../lib/publishCatalog");
 const { PROVEDOR: PROVEDOR_DE_ARQUIVOS } = require("../lib/storage");
+const { adotarOQueJaEstaNaVps } = require("../lib/uploadQueue");
 
 /**
- * Avisa a loja quando o servidor de arquivos muda.
+ * Avisa a loja quando o servidor de arquivos muda, e comeca a migracao.
  *
  * A loja libera imagem apenas do proprio dominio e do endereco publicado
- * aqui; sem este aviso, ligar o SFTP faria as fotos novas serem bloqueadas no
+ * aqui; sem este aviso, ligar o CDN faria as fotos novas serem bloqueadas no
  * navegador do cliente.
+ *
+ * Ligar o CDN tambem poe na fila o que ja estava no disco da VPS - que e
+ * justamente o que ocupa espaco. A varredura roda solta: quem salvou a
+ * integracao nao precisa esperar a tela responder por causa dela.
  */
 async function avisarALoja(provider) {
   if (provider !== PROVEDOR_DE_ARQUIVOS) return;
 
   await publishStorage().catch((error) =>
     console.error("Falha ao publicar o endereco do servidor de arquivos.", error.message),
+  );
+
+  adotarOQueJaEstaNaVps().catch((error) =>
+    console.error("Falha ao varrer o disco da VPS.", error.message),
   );
 }
 

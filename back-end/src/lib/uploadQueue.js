@@ -4,15 +4,18 @@
 // arquivos: o arquivo sobe, a copia local e apagada e o endereco gravado no
 // produto e o publico de la.
 //
-// Quando o envio falha - servidor fora do ar, rede caida, senha trocada -, a
+// Quando o envio falha - servidor fora do ar, rede caida, chave trocada -, a
 // imagem nao pode simplesmente deixar de aparecer. Ela fica no disco da VPS,
 // continua sendo servida dali e entra nesta fila, que tenta de novo mais
 // tarde, quantas vezes for preciso. No dia em que o envio der certo, a copia
-// local e apagada e quem pedir o endereco antigo (/uploads/...) e encaminhado
-// para o servidor de arquivos - por isso nada precisa ser reescrito no banco.
+// local e apagada, o endereco guardado passa a ser o do CDN e o endereco
+// antigo (/uploads/...) continua encaminhando para la, para o caso de ter
+// sobrado alguma referencia fora do nosso alcance.
 
 const fs = require("fs/promises");
+const path = require("path");
 const prisma = require("./prisma");
+const { aplicarTrocas } = require("./enderecoDosArquivos");
 const { apagarLocal, conectar, configuracaoAtiva, enviarPelaConexao } = require("./storage");
 
 const PENDENTE = "pendente";
@@ -264,6 +267,10 @@ async function processarFila({ agora = false } = {}) {
   let falhas = 0;
   let seguidas = 0;
 
+  // Enderecos que mudaram de lugar nesta rodada, para trocar no banco de uma
+  // vez so no fim - e nao republicar o mesmo produto a cada foto dele.
+  const trocas = [];
+
   try {
     for (const linha of pendentes) {
       if (!(await existeNoDisco(linha.localPath))) {
@@ -299,6 +306,7 @@ async function processarFila({ agora = false } = {}) {
         // O endereco antigo passa a ser encaminhado: o cache guardava "nao
         // existe" e precisa aprender o novo caminho.
         esquecer(linha.localUrl);
+        trocas.push({ de: linha.localUrl, para: url });
 
         enviados += 1;
         seguidas = 0;
@@ -319,11 +327,106 @@ async function processarFila({ agora = false } = {}) {
     await sftp.end().catch(() => undefined);
   }
 
+  // Agora que as fotos estao no CDN, quem aponta para elas passa a apontar
+  // para la - e o navegador do cliente deixa de passar pela VPS.
+  await aplicarTrocas(trocas);
+
   const restantes = await prisma.storedUpload.count({ where: { status: PENDENTE } });
 
   if (enviados > 0) console.log(`[arquivos] ${enviados} enviado(s) ao servidor de arquivos.`);
 
   return { enviados, falhas, restantes };
+}
+
+// --- O que ja estava na VPS antes do CDN existir ---------------------------
+
+/** Pasta no disco da VPS, nome dela no servidor de arquivos e no endereco. */
+const PASTAS = [
+  { disco: "products", remoto: "produtos" },
+  { disco: "vitrine", remoto: "vitrine" },
+  { disco: "artes", remoto: "artes" },
+];
+
+const TIPOS = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".pdf": "application/pdf",
+};
+
+/**
+ * Poe na fila o que ja estava no disco da VPS.
+ *
+ * Ligar o servidor de arquivos nao pode valer so para as fotos de amanha: as
+ * que ja estao aqui sao justamente as que ocupam o disco. Elas entram na fila
+ * como qualquer outra e sobem aos poucos, sem travar nada - e cada uma que
+ * sobe tem o endereco trocado para o CDN.
+ *
+ * Roda ao ligar a integracao, ao subir o sistema e no botao do suporte. Nao
+ * roda a cada rodada da fila: seria varrer o disco inteiro de dois em dois
+ * minutos para, quase sempre, nao achar nada novo.
+ */
+async function adotarOQueJaEstaNaVps() {
+  const config = await configuracaoAtiva();
+  if (!config) return { adotados: 0 };
+
+  const raiz = path.join(process.cwd(), "uploads");
+  let adotados = 0;
+
+  for (const pasta of PASTAS) {
+    const caminhoDaPasta = path.join(raiz, pasta.disco);
+    let nomes = [];
+
+    try {
+      nomes = await fs.readdir(caminhoDaPasta);
+    } catch {
+      // Pasta que nunca recebeu upload nao existe. Nao e erro.
+      continue;
+    }
+
+    for (const nome of nomes) {
+      const remoteName = `${pasta.remoto}/${nome}`;
+
+      try {
+        const jaConhecido = await prisma.storedUpload.findUnique({
+          where: { remoteName },
+          select: { id: true },
+        });
+
+        if (jaConhecido) continue;
+
+        const caminhoLocal = path.join(caminhoDaPasta, nome);
+        const info = await fs.stat(caminhoLocal);
+        if (!info.isFile()) continue;
+
+        await prisma.storedUpload.create({
+          data: {
+            remoteName,
+            localPath: caminhoLocal,
+            localUrl: `/uploads/${pasta.disco}/${nome}`,
+            status: PENDENTE,
+            attempts: 0,
+            sizeBytes: info.size,
+            mimeType: TIPOS[path.extname(nome).toLowerCase()] || "",
+            nextTryAt: new Date(),
+            lastError: "Ja estava na VPS quando o servidor de arquivos foi ligado.",
+          },
+        });
+
+        adotados += 1;
+      } catch (error) {
+        console.error(`[arquivos] nao foi possivel adotar ${remoteName}:`, error.message);
+      }
+    }
+  }
+
+  if (adotados > 0) console.log(`[arquivos] ${adotados} arquivo(s) da VPS entraram na fila do CDN.`);
+
+  return { adotados };
 }
 
 // --- Leitura para a tela do suporte ----------------------------------------
@@ -377,7 +480,12 @@ function iniciarWorker() {
   const rodar = () =>
     processarFila().catch((error) => console.error("[arquivos] falha ao processar a fila:", error.message));
 
-  rodar();
+  // A varredura do disco e so na partida: se o sistema reiniciou no meio de
+  // uma migracao, ela continua de onde parou.
+  adotarOQueJaEstaNaVps()
+    .catch((error) => console.error("[arquivos] falha ao varrer o disco da VPS:", error.message))
+    .finally(rodar);
+
   setInterval(rodar, segundos * 1000).unref();
 
   return segundos;
@@ -387,6 +495,7 @@ module.exports = {
   ENVIADO,
   PENDENTE,
   PERDIDO,
+  adotarOQueJaEstaNaVps,
   enderecoRemoto,
   guardarArquivo,
   guardarArquivos,

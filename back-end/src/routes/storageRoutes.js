@@ -9,7 +9,7 @@ const express = require("express");
 const authMiddleware = require("../middlewares/authMiddleware");
 const supportMiddleware = require("../middlewares/supportMiddleware");
 const { estado } = require("../lib/storage");
-const { listar, processarFila, resumo } = require("../lib/uploadQueue");
+const { adotarOQueJaEstaNaVps, listar, processarFila, resumo } = require("../lib/uploadQueue");
 
 const router = express.Router();
 
@@ -44,6 +44,9 @@ router.get("/files", async (req, res) => {
 /** Tenta a fila agora. Quem acabou de arrumar o SFTP nao espera a rodada. */
 router.post("/files/retry", async (req, res) => {
   try {
+    // Varre o disco antes: quem clica aqui depois de arrumar o servidor quer
+    // que tudo suba, inclusive o que chegou na VPS por outro caminho.
+    const { adotados } = await adotarOQueJaEstaNaVps();
     const resultado = await processarFila({ agora: true });
 
     if (resultado.parada) {
@@ -54,9 +57,12 @@ router.post("/files/retry", async (req, res) => {
       });
     }
 
+    const encontrados = adotados ? `${adotados} arquivo(s) da VPS entraram na fila. ` : "";
+
     const mensagem = resultado.erro
       ? `Servidor de arquivos inacessivel: ${resultado.erro}`
-      : `${resultado.enviados} enviado(s), ${resultado.falhas} com falha. ${resultado.restantes} ainda na fila.`;
+      : `${encontrados}${resultado.enviados} enviado(s), ${resultado.falhas} com falha. ` +
+        `${resultado.restantes} ainda na fila.`;
 
     return res.json({ ...resultado, message: mensagem });
   } catch (error) {

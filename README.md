@@ -205,9 +205,19 @@ As imagens vão para subpastas dentro de `STORAGE_SFTP_DIR`: `produtos/`,
 
 Quando o envio falha, a imagem **não some**: fica em `back-end/uploads/`,
 continua sendo servida dali e entra numa fila que tenta de novo sozinha (1, 2,
-5, 15, 30 e depois 60 em 60 minutos, para sempre). Assim que o envio dá certo,
-a cópia local é apagada e o endereço antigo passa a redirecionar para o
-servidor de arquivos — nada precisa ser reescrito no banco.
+5, 15, 30 e depois 60 em 60 minutos, para sempre).
+
+Assim que o envio dá certo, a cópia local é apagada e **o endereço guardado
+passa a ser o do CDN** — no produto, na galeria, nas variações, nas artes e na
+aparência (inclusive dentro do JSON dos blocos), e o que mudou é republicado
+na loja. O navegador do cliente vai direto ao CDN, sem passar pela VPS.
+
+O endereço antigo (`/uploads/...`) continua redirecionando para o CDN, como
+rede de segurança para alguma referência que tenha escapado dessa troca.
+
+**Ligar o CDN migra o que já estava na VPS**: ao salvar a integração (e a cada
+partida do sistema) o disco é varrido e todo arquivo ainda não enviado entra na
+fila, 20 por rodada. O botão **Tentar agora** faz a mesma varredura na hora.
 
 Para ver a fila: **Configurações › Arquivos no servidor**, visível só para o
 suporte. O intervalo do worker vem de `UPLOAD_QUEUE_SECONDS` (padrão 120s).
