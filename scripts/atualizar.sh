@@ -260,7 +260,18 @@ registra "Compilando a loja"
 registra "Reiniciando os servicos"
 # A partir daqui a API cai por alguns segundos. Como este script nao e filho
 # dela, ele sobrevive e termina de escrever o log.
-pm2 restart all --update-env || falhou "reinicio pelo PM2"
+# Sem --update-env, e de proposito.
+#
+# Esse sinalizador copia o ambiente de quem rodou este script para dentro de
+# TODOS os apps. Rodando pelo painel, quem roda e o back-end: a store-api, o
+# painel e a loja recebiam o PORT=3333 dele - e subiam na porta errada, uma
+# por cima da outra - alem do DATABASE_URL do banco interno, do JWT_SECRET e
+# do INTEGRATIONS_SECRET, justamente no servico exposto na internet.
+#
+# Cada servico le o proprio .env na partida, entao reiniciar ja basta para
+# pegar configuracao nova. O que o --update-env acrescentava era so o
+# vazamento.
+pm2 restart all || falhou "reinicio pelo PM2"
 
 # --------------------------------------------------------------- conferindo
 # Reiniciar nao e o mesmo que voltar. Sem esta conferencia, uma atualizacao
