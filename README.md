@@ -135,6 +135,19 @@ exposta na internet — só a 80 e a 443.
 O `site` e o `dashboard` já fazem o proxy interno para as APIs: o Nginx só
 precisa enxergar as portas 3000 e 3001.
 
+O Nginx **precisa** repassar o IP de quem acessou — é por ele que o limite de
+taxa conta visitante por visitante:
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header Host $host;
+```
+
+Sem essas linhas, todos os visitantes chegam como um só e o limite de taxa
+vira um teto único para a loja inteira: uma pessoa navegando rápido deixaria
+todo mundo de fora, e o décimo primeiro pedido do dia seria recusado.
+
 ### Diferenças em relação ao ambiente local
 
 | | Local | VPS |
@@ -225,6 +238,45 @@ suporte. O intervalo do worker vem de `UPLOAD_QUEUE_SECONDS` (padrão 120s).
 O endereço público é publicado no banco da loja para o site liberá-lo na
 política de segurança de conteúdo. Credencial nenhuma sai do sistema interno —
 e o endereço interno do servidor de arquivos também não.
+
+## Teste de carga
+
+O script fica em `scripts/carga/vitrine.js` e roda com o
+[k6](https://k6.io). Ele simula gente navegando: abre a vitrine, carrega o que
+a página pede, filtra por categoria e entra num produto.
+
+```bash
+k6 run scripts/carga/vitrine.js
+k6 run -e VUS=1000 -e ALVO=https://jdpersonalizados.com scripts/carga/vitrine.js
+```
+
+| Variável | Para quê | Padrão |
+|---|---|---|
+| `ALVO` | endereço da loja | `http://127.0.0.1:3100` |
+| `VUS` | pessoas ao mesmo tempo | 100 |
+| `DURACAO` | tempo no pico | `10m` |
+
+O teste **falha** se houver qualquer erro de servidor, qualquer `429` ou se o
+p(95) passar de 800 ms. Rodar contra a loja de verdade mede a loja de verdade;
+contra `localhost`, mede o código sem a rede no meio.
+
+Cada usuário simulado manda o próprio `X-Forwarded-For`, fazendo o papel de
+pessoas diferentes — senão todos baterim no limite de taxa de um visitante só,
+e o teste mediria o limite, não a loja.
+
+## Cache da vitrine
+
+A vitrine é igual para todo mundo e só muda quando o painel publica, então as
+respostas ficam guardadas na memória da store-api por 60 s (produtos) e 120 s
+(menu e ajustes). Guardado é o **texto JSON já montado e a etiqueta dele**:
+numa vitrine de 200 produtos são 400 KB que, sem isso, seriam remontados a
+cada visita.
+
+Cada resposta sai com `Cache-Control` e `ETag`, então o navegador e o CDN
+guardam também, e quem volta recebe `304` em vez do catálogo inteiro.
+
+Não há invalidação: o painel publica noutro processo e não teria como avisar.
+O pior caso é um preço alguns segundos atrasado.
 
 ## Senhas
 

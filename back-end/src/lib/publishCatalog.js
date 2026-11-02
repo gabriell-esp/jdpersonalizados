@@ -77,7 +77,14 @@ function shouldBeVisible(product) {
  * Espelha um produto na loja. Chamado ao salvar e ao excluir no painel.
  * Falha de publicacao nunca derruba a operacao interna: so registra o erro.
  */
-async function publishProduct(productId) {
+/**
+ * Espelha um produto na loja.
+ *
+ * `comMenu: false` para quem vai republicar varios de uma vez e cuida do menu
+ * no fim - senao uma renomeacao de categoria com cem produtos remontaria o
+ * menu cem vezes.
+ */
+async function publishProduct(productId, { comMenu = true } = {}) {
   const store = storeDb();
   if (!store) return { skipped: true, reason: "Loja nao configurada." };
 
@@ -89,7 +96,7 @@ async function publishProduct(productId) {
 
     if (!product || !shouldBeVisible(product)) {
       await store.publishedProduct.deleteMany({ where: { id: productId } });
-      await publishCategories();
+      if (comMenu) await publishCategories();
 
       return { published: false, removed: true };
     }
@@ -99,7 +106,7 @@ async function publishProduct(productId) {
 
     // O menu da loja so mostra categoria que leva a produto: salvar o ultimo
     // produto de uma categoria, ou esgotar o estoque dele, muda o menu.
-    await publishCategories();
+    if (comMenu) await publishCategories();
 
     return { published: true };
   } catch (error) {

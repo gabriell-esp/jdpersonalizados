@@ -13,6 +13,18 @@ const app = express();
 // Esta API e publica: ela enxerga apenas o banco da loja e nunca recebe
 // credencial do sistema interno.
 app.disable("x-powered-by");
+
+// Esta API nunca e exposta direto: na frente dela ficam o servidor do site e,
+// em producao, o Nginx. Sem dizer isso ao Express, o limite de taxa veria
+// todos os visitantes como um so - o proxy - e um unico cliente ativo
+// derrubaria a loja inteira.
+//
+// O numero e de quantos saltos confiar: um, o servidor do site, que e o unico
+// que fala com esta API. E ele quem apura o IP do visitante e o repassa,
+// sobrescrevendo o que o visitante tenha mandado - por isso nao adianta
+// inventar um IP aqui para fugir do limite de taxa.
+app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 1));
+
 app.use(helmet());
 app.use(express.json({ limit: "1mb" }));
 
@@ -34,18 +46,25 @@ app.use(
   })
 );
 
-// Protege contra varredura e abuso do checkout publico
+// Fora do limite: e por aqui que se pergunta se a loja esta de pe, e nao faz
+// sentido a resposta ser "muitas requisicoes".
+app.get("/health", (req, res) => res.json({ status: "ok", service: "store-api" }));
+
+// Protege contra varredura e abuso do checkout publico.
+//
+// O teto e por visitante, e precisa caber uma pessoa navegando de verdade:
+// abrir a loja ja sao sete pedidos, e um escritorio inteiro pode chegar pelo
+// mesmo IP. Checkout e envio de arte tem limites proprios, bem mais apertados,
+// nas rotas deles.
 app.use(
   rateLimit({
     windowMs: 60 * 1000,
-    limit: 120,
+    limit: Number(process.env.RATE_LIMIT_PER_MINUTE || 300),
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: { message: "Muitas requisicoes. Tente novamente em instantes." },
   })
 );
-
-app.get("/health", (req, res) => res.json({ status: "ok", service: "store-api" }));
 
 app.use("/catalog", catalogRoutes);
 app.use("/orders", orderRoutes);

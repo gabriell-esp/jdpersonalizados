@@ -25,6 +25,30 @@ function onlyDigits(value) {
   return String(value || "").replace(/\D/g, "");
 }
 
+/**
+ * Grava o pedido com um codigo que ninguem mais tem.
+ *
+ * O codigo junta o instante com um sorteio curto, e o campo e unico no banco.
+ * Dois pedidos no mesmo milissegundo com o mesmo sorteio sao raros, mas numa
+ * promocao acontecem - e o cliente veria "nao foi possivel registrar o
+ * pedido" depois de ter preenchido tudo. Nessa hora e so sortear de novo.
+ */
+async function criarComReferenciaUnica(data, tentativas = 4) {
+  for (let tentativa = 1; ; tentativa += 1) {
+    const reference = `LOJA-${Date.now().toString(36).toUpperCase()}-${crypto
+      .randomBytes(2)
+      .toString("hex")
+      .toUpperCase()}`;
+
+    try {
+      return await prisma.storeOrder.create({ data: { ...data, reference } });
+    } catch (error) {
+      // P2002 e "ja existe alguem com esse valor unico".
+      if (error.code !== "P2002" || tentativa >= tentativas) throw error;
+    }
+  }
+}
+
 /** Preco por quantidade, igual a regra do sistema interno. */
 function resolveUnitPrice(product, quantity) {
   const base = product.promotionalPrice !== null ? Number(product.promotionalPrice) : Number(product.price);
@@ -162,22 +186,19 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
 
     const { items, subtotal } = await buildItems(body.items);
 
-    const order = await prisma.storeOrder.create({
-      data: {
-        reference: `LOJA-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`,
-        customerName,
-        customerEmail,
-        phone,
-        document: onlyDigits(documento.document).slice(0, 14),
-        documentType,
-        address: String(body.address || "").trim().slice(0, 300),
-        termsAcceptedAt: new Date(),
-        marketingOptIn: body.marketingOptIn === true,
-        items,
-        subtotal,
-        total: subtotal,
-        notes: String(body.notes || "").trim().slice(0, 500),
-      },
+    const order = await criarComReferenciaUnica({
+      customerName,
+      customerEmail,
+      phone,
+      document: onlyDigits(documento.document).slice(0, 14),
+      documentType,
+      address: String(body.address || "").trim().slice(0, 300),
+      termsAcceptedAt: new Date(),
+      marketingOptIn: body.marketingOptIn === true,
+      items,
+      subtotal,
+      total: subtotal,
+      notes: String(body.notes || "").trim().slice(0, 500),
     });
 
     // Devolve o minimo: o cliente so precisa da referencia e do total

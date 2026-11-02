@@ -57,6 +57,25 @@ function proxyTo(baseUrl: string, stripApiPrefix = false) {
       if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
       if (req.headers.accept) headers.accept = String(req.headers.accept);
 
+      // Quem pediu precisa chegar do outro lado. Sem isto, a store-api ve
+      // todos os visitantes com o IP deste servidor e o limite de taxa dela
+      // vira um teto unico para a loja inteira: uma pessoa navegando rapido
+      // deixaria todo mundo de fora.
+      //
+      // Vai o IP que ESTE servidor apurou, sobrescrevendo o que tenha vindo
+      // no pedido - um visitante nao escolhe por qual IP ele e contado.
+      const quemPediu = req.ip || req.socket.remoteAddress || '';
+      if (quemPediu) headers['x-forwarded-for'] = quemPediu;
+      headers['x-forwarded-proto'] = req.protocol;
+
+      // Quem ja tem a versao atual pergunta se mudou. Sem repassar isto, a
+      // pergunta nunca chega a quem sabe responder e o visitante recebe o
+      // catalogo inteiro de novo.
+      for (const condicao of ['if-none-match', 'if-modified-since']) {
+        const valor = req.headers[condicao];
+        if (valor) headers[condicao] = String(valor);
+      }
+
       const hasBody = !['GET', 'HEAD'].includes(req.method) && Buffer.isBuffer(req.body) && req.body.length > 0;
 
       const response = await fetch(targetUrl, {
@@ -200,23 +219,39 @@ async function startServer() {
      */
     const CAMINHOS_RESERVADOS = new Set(['checkout', 'pedido-confirmado', 'assets']);
     const VALIDADE_MS = 5 * 60 * 1000;
-    const slugsConhecidos = new Map<string, { existe: boolean; em: number }>();
+    // Teto de slugs lembrados: o slug vem da URL, e sem limite quem varre a
+    // loja chutando enderecos iria enchendo a memoria deste servidor.
+    const MAXIMO_LEMBRADO = 2000;
+    const slugsConhecidos = new Map<string, { resposta: Promise<boolean>; ate: number }>();
 
-    async function produtoExiste(slug: string) {
+    function produtoExiste(slug: string) {
+      const agora = Date.now();
       const guardado = slugsConhecidos.get(slug);
-      if (guardado && Date.now() - guardado.em < VALIDADE_MS) return guardado.existe;
+      if (guardado && agora < guardado.ate) return guardado.resposta;
 
-      try {
-        const resposta = await fetch(new URL(`/catalog/products/${encodeURIComponent(slug)}`, STORE_API_URL));
-        const existe = resposta.ok;
+      // Guarda a promessa, nao o resultado: com mil pessoas abrindo o link do
+      // mesmo produto no mesmo instante, a store-api recebe uma pergunta, nao
+      // mil.
+      const resposta = fetch(new URL(`/catalog/products/${encodeURIComponent(slug)}`, STORE_API_URL))
+        .then((r) => r.ok)
+        .catch(() => {
+          // Loja fora do ar nao e endereco errado: entregamos a pagina e
+          // deixamos o site mostrar o proprio aviso, em vez de dizer que o
+          // produto sumiu. E nao guardamos esse "sim" de consolo.
+          slugsConhecidos.delete(slug);
+          return true;
+        });
 
-        slugsConhecidos.set(slug, { existe, em: Date.now() });
-        return existe;
-      } catch {
-        // Loja fora do ar nao e endereco errado: entregamos a pagina e deixamos
-        // o site mostrar o proprio aviso, em vez de dizer que o produto sumiu.
-        return true;
+      if (slugsConhecidos.size >= MAXIMO_LEMBRADO) {
+        for (const [chave, item] of slugsConhecidos) {
+          if (agora >= item.ate) slugsConhecidos.delete(chave);
+        }
+
+        if (slugsConhecidos.size >= MAXIMO_LEMBRADO) slugsConhecidos.clear();
       }
+
+      slugsConhecidos.set(slug, { resposta, ate: agora + VALIDADE_MS });
+      return resposta;
     }
     // Express 5: o curinga precisa de nome.
     //
