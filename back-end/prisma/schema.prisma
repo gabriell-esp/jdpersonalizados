@@ -446,10 +446,61 @@ model StoreAppearance {
    * quebrada ocupando a primeira tela.
    */
   heroVideoUrl    String @default("")
+  /**
+   * A mesma coisa, mas para o celular. Uma peca cortada em 16:9 para a tela
+   * do computador vira uma tira no meio do celular; aqui entra a versao em
+   * pe. Vazio faz o celular usar a do computador.
+   */
+  heroMobileUrl   String @default("")
   blocks          Json   @default("[]")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/**
+ * Arquivo a caminho do servidor de arquivos (SFTP).
+ *
+ * Quando o SFTP esta ligado, o arquivo sobe e a copia local e apagada - o
+ * endereco que vale e o publico do servidor de arquivos. Se o envio falhar,
+ * o arquivo fica no disco da VPS, sendo servido normalmente, e esta linha
+ * guarda o que falta fazer: tentar de novo, mais tarde, quantas vezes
+ * precisar.
+ *
+ * Nada aqui e segredo - nome de arquivo e endereco publico. As credenciais
+ * do SFTP continuam so em Integration.
+ */
+model StoredUpload {
+  id String @id @default(uuid())
+
+  /** Caminho no disco da VPS. Vazio depois que o arquivo sai daqui. */
+  localPath  String
+  /** Nome no servidor de arquivos, com a subpasta: "vitrine/123-foto.png". */
+  remoteName String @unique
+  /** Endereco servido pela VPS enquanto o arquivo ainda esta aqui. */
+  localUrl   String
+  /** Endereco publico no servidor de arquivos. Vazio enquanto nao subiu. */
+  remoteUrl  String @default("")
+
+  /** pendente | enviado */
+  status    String @default("pendente")
+  attempts  Int    @default(0)
+  lastError String @default("")
+
+  /** Quando a proxima tentativa pode acontecer. O intervalo cresce a cada falha. */
+  nextTryAt DateTime  @default(now())
+  sentAt    DateTime?
+
+  sizeBytes Int    @default(0)
+  mimeType  String @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // A tela do suporte lista por situacao e o worker busca a proxima da fila.
+  @@index([status, nextTryAt])
+  // O /uploads cai aqui quando o arquivo nao esta mais no disco.
+  @@index([localUrl])
 }
 
 model MarketingConfig {

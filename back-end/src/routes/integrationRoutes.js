@@ -9,6 +9,23 @@ const {
   encryptSecret,
   mapIntegration,
 } = require("../lib/integrations");
+const { publishStorage } = require("../lib/publishCatalog");
+const { PROVEDOR: PROVEDOR_DE_ARQUIVOS } = require("../lib/storage");
+
+/**
+ * Avisa a loja quando o servidor de arquivos muda.
+ *
+ * A loja libera imagem apenas do proprio dominio e do endereco publicado
+ * aqui; sem este aviso, ligar o SFTP faria as fotos novas serem bloqueadas no
+ * navegador do cliente.
+ */
+async function avisarALoja(provider) {
+  if (provider !== PROVEDOR_DE_ARQUIVOS) return;
+
+  await publishStorage().catch((error) =>
+    console.error("Falha ao publicar o endereco do servidor de arquivos.", error.message),
+  );
+}
 
 const router = express.Router();
 
@@ -77,6 +94,8 @@ router.put("/:provider", async (req, res) => {
       ? await prisma.integration.update({ where: { provider }, data })
       : await prisma.integration.create({ data: { provider, ...data } });
 
+    await avisarALoja(provider);
+
     const rows = await loadRows();
     rows.set(provider, row);
     return res.json(mapIntegration(provider, row));
@@ -101,6 +120,8 @@ router.delete("/:provider/secret", async (req, res) => {
       where: { provider },
       data: { secret: "", isActive: false, lastCheckStatus: "", lastCheckMessage: "" },
     });
+
+    await avisarALoja(provider);
 
     return res.json(mapIntegration(provider, row));
   } catch (error) {

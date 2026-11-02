@@ -14,6 +14,39 @@ const UPLOADS_URL = process.env.UPLOADS_URL || 'http://127.0.0.1:3333';
 const STORE_ROUTES = ['/api'];
 const UPLOAD_ROUTES = ['/uploads'];
 
+/**
+ * Dominio do servidor de arquivos, quando o suporte liga o SFTP no painel.
+ *
+ * As fotos passam a vir de fora, e a politica de seguranca de conteudo desta
+ * loja libera imagem so do proprio dominio - sem este endereco na lista, o
+ * navegador do cliente bloquearia as fotos novas. O sistema interno publica o
+ * endereco na loja justamente para o site descobri-lo sozinho, sem ninguem
+ * precisar editar arquivo de configuracao na VPS.
+ *
+ * E so o dominio publico, nunca credencial: usuario, senha e host do SFTP
+ * ficam apenas no sistema interno.
+ */
+let origemDosArquivos = '';
+
+async function lerOrigemDosArquivos() {
+  try {
+    const resposta = await fetch(new URL('/catalog/settings/storage', STORE_API_URL));
+    if (!resposta.ok) return false;
+
+    const dados = (await resposta.json()) as { assetsBaseUrl?: string };
+    const bruto = String(dados?.assetsBaseUrl || '').trim();
+    // So https, e so a origem: o que entra na CSP e o dominio, nao o caminho.
+    const nova = bruto.startsWith('https://') ? new URL(bruto).origin : '';
+
+    const mudou = nova !== origemDosArquivos;
+    origemDosArquivos = nova;
+    return mudou;
+  } catch {
+    // Loja fora do ar neste instante: a proxima leitura resolve.
+    return false;
+  }
+}
+
 function proxyTo(baseUrl: string, stripApiPrefix = false) {
   return async (req: express.Request, res: express.Response) => {
     const path = stripApiPrefix ? req.originalUrl.replace(/^\/api/, '') : req.originalUrl;
@@ -30,6 +63,11 @@ function proxyTo(baseUrl: string, stripApiPrefix = false) {
         method: req.method,
         headers,
         body: hasBody ? req.body : undefined,
+        // 'manual' para o redirecionamento chegar ao navegador em vez de ser
+        // seguido aqui. Uma imagem que ja migrou para o servidor de arquivos
+        // responde 302 apontando para la: seguir aqui faria o arquivo passar
+        // pela VPS de novo, que e exatamente o que a migracao evita.
+        redirect: 'manual',
       });
 
       const contentType = response.headers.get('content-type');
@@ -38,7 +76,7 @@ function proxyTo(baseUrl: string, stripApiPrefix = false) {
       // Sem isto o navegador rebaixava toda imagem de produto a cada visita:
       // o proxy copiava so o content-type e jogava fora o cache-control que
       // vinha do servidor de origem.
-      for (const cabecalho of ['cache-control', 'etag', 'last-modified', 'content-disposition']) {
+      for (const cabecalho of ['cache-control', 'etag', 'last-modified', 'content-disposition', 'location']) {
         const valor = response.headers.get(cabecalho);
         if (valor) res.setHeader(cabecalho, valor);
       }
@@ -65,31 +103,57 @@ async function startServer() {
   // realmente usa; o pixel so e carregado se o visitante consentir.
   app.use(
     helmet({
-      contentSecurityPolicy: producao
-        ? {
-            directives: {
-              defaultSrc: ["'self'"],
-              scriptSrc: ["'self'", 'https://connect.facebook.net'],
-              connectSrc: ["'self'", 'https://connect.facebook.net', 'https://www.facebook.com'],
-              // O site nao busca mais imagem de fora: a do topo saiu e o
-              // resto vem do proprio servidor. Menos origem liberada, menos
-              // lugar de onde algo inesperado poderia ser carregado.
-              imgSrc: ["'self'", 'data:', 'https://www.facebook.com'],
-              mediaSrc: ["'self'"],
-              styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-              fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
-              frameSrc: ["'none'"],
-              objectSrc: ["'none'"],
-              baseUri: ["'self'"],
-              formAction: ["'self'"],
-              upgradeInsecureRequests: [],
-            },
-          }
-        : false, // em desenvolvimento a CSP barraria o HMR do Vite
+      // A CSP vem logo abaixo, montada a parte: ela e a unica que depende de
+      // configuracao (o dominio do servidor de arquivos).
+      contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     })
   );
+
+  // Em desenvolvimento a CSP barraria o HMR do Vite.
+  if (producao) {
+    const montarCsp = (origem: string) => {
+      // Imagem e video vem do proprio dominio e, com o SFTP ligado, tambem do
+      // servidor de arquivos. Mais nada: menos origem liberada, menos lugar de
+      // onde algo inesperado poderia ser carregado.
+      const midia = origem ? ["'self'", origem] : ["'self'"];
+
+      return helmet.contentSecurityPolicy({
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://connect.facebook.net'],
+          connectSrc: ["'self'", 'https://connect.facebook.net', 'https://www.facebook.com'],
+          imgSrc: [...midia, 'data:', 'https://www.facebook.com'],
+          mediaSrc: midia,
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+          frameSrc: ["'none'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          upgradeInsecureRequests: [],
+        },
+      });
+    };
+
+    await lerOrigemDosArquivos();
+    let csp = montarCsp(origemDosArquivos);
+
+    // O suporte pode ligar o SFTP depois do site ja estar no ar. Reler de
+    // tempo em tempo evita ter que reiniciar o site para as fotos novas
+    // aparecerem - e e so uma consulta leve a cada cinco minutos.
+    setInterval(() => {
+      void lerOrigemDosArquivos().then((mudou) => {
+        if (!mudou) return;
+
+        csp = montarCsp(origemDosArquivos);
+        console.log(`Servidor de arquivos: ${origemDosArquivos || 'desligado'}`);
+      });
+    }, 5 * 60 * 1000).unref();
+
+    app.use((req, res, next) => csp(req, res, next));
+  }
 
   // O pacote do site sai com ~470 KB sem compressao e ~145 KB com ela. Numa
   // rede de celular essa diferenca e o que separa a loja de abrir rapido ou

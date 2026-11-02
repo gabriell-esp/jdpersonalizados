@@ -15,6 +15,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  HardDrive,
   Image as ImageIcon,
   Inbox,
   KeyRound,
@@ -35,6 +36,7 @@ import {
   ChevronLeft,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Server,
@@ -8724,8 +8726,10 @@ type BlocoVitrine =
 
 type AparenciaDaLoja = {
   productCardSize: 'compacto' | 'medio' | 'grande';
-  /** Video ou imagem que corre atras do titulo no topo do site. */
+  /** Video ou imagem que corre atras do titulo no topo do site, no computador. */
   heroVideoUrl: string;
+  /** A mesma peca na versao em pe, do celular. Vazio usa a do computador. */
+  heroMobileUrl: string;
   blocks: BlocoVitrine[];
   message?: string;
 };
@@ -8761,11 +8765,14 @@ function CampoDeMidia({
   onChange,
   aceitaVideo,
   rotulo,
+  dica,
 }: {
   valor: string;
   onChange: (url: string) => void;
   aceitaVideo?: boolean;
   rotulo: string;
+  /** Tamanho sugerido, para a peca nao chegar no formato errado. */
+  dica?: string;
 }) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
@@ -8834,6 +8841,7 @@ function CampoDeMidia({
         )}
       </div>
 
+      {dica && <p className="text-[10px] font-medium leading-relaxed text-white/35">{dica}</p>}
       {erro && <p className="text-[10px] font-bold uppercase leading-relaxed text-red-300">{erro}</p>}
     </div>
   );
@@ -8849,6 +8857,7 @@ function CampoDeMidia({
 function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
   const [tamanho, setTamanho] = useState<AparenciaDaLoja['productCardSize']>('medio');
   const [videoDoTopo, setVideoDoTopo] = useState('');
+  const [videoDoCelular, setVideoDoCelular] = useState('');
   const [blocos, setBlocos] = useState<BlocoVitrine[]>([]);
   const [categorias, setCategorias] = useState<Category[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -8861,6 +8870,7 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
       .then((dados) => {
         setTamanho(dados.productCardSize || 'medio');
         setVideoDoTopo(dados.heroVideoUrl || '');
+        setVideoDoCelular(dados.heroMobileUrl || '');
         setBlocos(Array.isArray(dados.blocks) ? dados.blocks : []);
       })
       .catch((e) => setErro(e instanceof Error ? e.message : 'Nao foi possivel carregar a aparencia.'))
@@ -8913,13 +8923,19 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
     try {
       const resposta = await apiCargos<AparenciaDaLoja>('/api/store-appearance', {
         method: 'PUT',
-        body: JSON.stringify({ productCardSize: tamanho, heroVideoUrl: videoDoTopo, blocks: blocos }),
+        body: JSON.stringify({
+          productCardSize: tamanho,
+          heroVideoUrl: videoDoTopo,
+          heroMobileUrl: videoDoCelular,
+          blocks: blocos,
+        }),
       });
 
       // O servidor devolve o que de fato gravou: um item sem categoria, por
       // exemplo, nao volta. Melhor a tela mostrar a verdade do banco.
       setTamanho(resposta.productCardSize || 'medio');
       setVideoDoTopo(resposta.heroVideoUrl || '');
+      setVideoDoCelular(resposta.heroMobileUrl || '');
       setBlocos(Array.isArray(resposta.blocks) ? resposta.blocks : []);
       setAviso(resposta.message || 'Aparencia salva.');
     } catch (e) {
@@ -8979,14 +8995,30 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
               nada aqui, o topo fica so com o texto - que e melhor do que uma imagem que nao carrega.
             </p>
 
-            <CampoDeMidia
-              rotulo="Video ou imagem do topo"
-              valor={videoDoTopo}
-              aceitaVideo
-              onChange={setVideoDoTopo}
-            />
+            <div className="grid gap-5 sm:grid-cols-2">
+              <CampoDeMidia
+                rotulo="Computador"
+                valor={videoDoTopo}
+                aceitaVideo
+                onChange={setVideoDoTopo}
+                dica="Deitado, 16:9. Sugestao: 1920 x 1080."
+              />
 
-            <p className={cn(hintClass, 'mt-3')}>
+              <CampoDeMidia
+                rotulo="Celular"
+                valor={videoDoCelular}
+                aceitaVideo
+                onChange={setVideoDoCelular}
+                dica="Em pe, 9:16. Sugestao: 1080 x 1920. Vazio usa a do computador."
+              />
+            </div>
+
+            <p className={cn(hintClass, 'mt-4')}>
+              Sao duas pecas porque a mesma nao serve nos dois lugares: o corte deitado vira uma tira no meio da
+              tela do celular. O site escolhe uma so - o cliente nunca baixa as duas.
+            </p>
+
+            <p className={cn(hintClass, 'mt-2')}>
               O video roda mudo e em repeticao. Prefira um corte curto e leve: ele e a primeira coisa que o
               celular baixa. Com o servidor de arquivos (SFTP) ligado em Integracoes, ele sai da VPS assim que sobe.
             </p>
@@ -9243,7 +9275,270 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
   );
 }
 
-function SettingsManagement() {
+// --- Arquivos no servidor de arquivos -------------------------------------
+
+type ArquivoGuardado = {
+  id: string;
+  remoteName: string;
+  localUrl: string;
+  remoteUrl: string;
+  status: 'pendente' | 'enviado' | 'perdido';
+  attempts: number;
+  lastError: string;
+  nextTryAt: string;
+  sentAt: string | null;
+  sizeBytes: number;
+  mimeType: string;
+  createdAt: string;
+};
+
+type ControleDeArquivos = {
+  /** O SFTP esta configurado e ligado em Integracoes. */
+  ligado: boolean;
+  publicBaseUrl: string;
+  pendentes: number;
+  enviados: number;
+  perdidos: number;
+  /** Quanto as imagens pendentes ocupam no disco da VPS. */
+  bytesNaVps: number;
+  arquivos: ArquivoGuardado[];
+};
+
+const tamanhoLegivel = (bytes: number) => {
+  if (!bytes) return '-';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const quando = (valor?: string | null) => (valor ? new Date(valor).toLocaleString('pt-BR') : '-');
+
+const SITUACOES: { id: string; rotulo: string }[] = [
+  { id: '', rotulo: 'Todos' },
+  { id: 'pendente', rotulo: 'Na VPS' },
+  { id: 'enviado', rotulo: 'Enviados' },
+  { id: 'perdido', rotulo: 'Perdidos' },
+];
+
+const CORES_DA_SITUACAO: Record<string, string> = {
+  pendente: 'border-amber-400/30 bg-amber-500/10 text-amber-200',
+  enviado: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200',
+  perdido: 'border-red-400/30 bg-red-500/10 text-red-200',
+};
+
+const NOME_DA_SITUACAO: Record<string, string> = {
+  pendente: 'Na VPS',
+  enviado: 'Enviado',
+  perdido: 'Perdido',
+};
+
+/**
+ * Controle dos arquivos a caminho do servidor de arquivos.
+ *
+ * Com o SFTP ligado, cada imagem enviada no painel sobe para o servidor de
+ * arquivos e sai do disco da VPS. Quando o envio falha, a imagem fica aqui,
+ * continua aparecendo no site e entra numa fila que tenta de novo sozinha, de
+ * tempo em tempo, ate conseguir. Esta tela e para enxergar essa fila: o que ja
+ * subiu, o que ainda ocupa disco e por que ainda ocupa.
+ *
+ * So o suporte ve - e o servidor tambem recusa a rota para quem nao e.
+ */
+function ArquivosDoServidor({ onVoltar }: { onVoltar: () => void }) {
+  const [dados, setDados] = useState<ControleDeArquivos | null>(null);
+  const [situacao, setSituacao] = useState('');
+  const [carregando, setCarregando] = useState(true);
+  const [tentando, setTentando] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+
+  const carregar = (filtro: string) => {
+    setCarregando(true);
+    setErro('');
+
+    return apiCargos<ControleDeArquivos>(`/api/storage/files?limite=200${filtro ? `&status=${filtro}` : ''}`)
+      .then(setDados)
+      .catch((e) => setErro(e instanceof Error ? e.message : 'Nao foi possivel carregar os arquivos.'))
+      .finally(() => setCarregando(false));
+  };
+
+  useEffect(() => {
+    void carregar(situacao);
+  }, [situacao]);
+
+  const tentarAgora = async () => {
+    setTentando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<{ message?: string }>('/api/storage/files/retry', { method: 'POST' });
+      setAviso(resposta.message || 'Fila processada.');
+      await carregar(situacao);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel processar a fila.');
+    } finally {
+      setTentando(false);
+    }
+  };
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+            <HardDrive size={16} /> Area do suporte
+          </div>
+          <h2 className="text-2xl font-black uppercase tracking-tight">Arquivos no servidor</h2>
+          <p className="mt-2 max-w-2xl text-sm font-medium leading-relaxed text-white/45">
+            Toda imagem enviada no painel sobe para o servidor de arquivos e sai do disco da VPS. Quando o envio
+            falha, ela fica aqui, continua aparecendo no site e e tentada de novo sozinha ate conseguir.
+          </p>
+        </div>
+
+        <AdminButton
+          type="button"
+          variant="outline"
+          className="h-11 shrink-0"
+          onClick={tentarAgora}
+          disabled={tentando || !dados?.ligado}
+        >
+          <RefreshCw size={14} /> {tentando ? 'Tentando' : 'Tentar agora'}
+        </AdminButton>
+      </div>
+
+      {dados && !dados.ligado && (
+        <p className="mt-6 rounded-2xl border border-amber-400/25 bg-amber-500/10 px-5 py-4 text-xs font-bold uppercase leading-relaxed tracking-wide text-amber-100">
+          O servidor de arquivos (SFTP) esta desligado em Integracoes. Enquanto estiver assim, as imagens ficam no
+          disco da VPS de proposito - nao e falha, e o modo sem servidor de arquivos.
+        </p>
+      )}
+
+      {erro && (
+        <p className="mt-6 rounded-2xl border border-red-400/25 bg-red-500/10 px-5 py-4 text-xs font-bold uppercase leading-relaxed tracking-wide text-red-100">
+          {erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="mt-6 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 px-5 py-4 text-xs font-bold uppercase leading-relaxed tracking-wide text-emerald-100">
+          {aviso}
+        </p>
+      )}
+
+      {dados && (
+        <>
+          <div className="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              { rotulo: 'Ainda na VPS', valor: String(dados.pendentes) },
+              { rotulo: 'Disco ocupado', valor: tamanhoLegivel(dados.bytesNaVps) },
+              { rotulo: 'Ja no servidor', valor: String(dados.enviados) },
+              { rotulo: 'Perdidos', valor: String(dados.perdidos) },
+            ].map((item) => (
+              <div key={item.rotulo} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                <div className="text-[10px] font-black uppercase tracking-widest text-white/35">{item.rotulo}</div>
+                <div className="mt-2 text-2xl font-black tracking-tight">{item.valor}</div>
+              </div>
+            ))}
+          </div>
+
+          {dados.publicBaseUrl && (
+            <p className={cn(hintClass, 'mt-4 break-all')}>Endereco publico: {dados.publicBaseUrl}</p>
+          )}
+
+          <div className="mt-8 flex flex-wrap gap-2">
+            {SITUACOES.map((opcao) => (
+              <button
+                key={opcao.id || 'todos'}
+                type="button"
+                onClick={() => setSituacao(opcao.id)}
+                aria-pressed={situacao === opcao.id}
+                className={cn(
+                  'rounded-xl border px-4 py-2 text-[10px] font-black uppercase tracking-widest transition',
+                  situacao === opcao.id
+                    ? 'border-brand-accent bg-brand-accent/10 text-brand-accent'
+                    : 'border-white/10 text-white/45 hover:border-white/30',
+                )}
+              >
+                {opcao.rotulo}
+              </button>
+            ))}
+          </div>
+
+          {carregando ? (
+            <p className="mt-8 text-xs font-black uppercase tracking-widest text-white/30">Carregando...</p>
+          ) : dados.arquivos.length === 0 ? (
+            <p className="mt-6 rounded-2xl border border-dashed border-white/10 px-6 py-10 text-center text-[11px] font-bold uppercase tracking-widest text-white/30">
+              Nenhum arquivo nesta situacao.
+            </p>
+          ) : (
+            <div className="mt-6 space-y-3">
+              {dados.arquivos.map((arquivo) => (
+                <div key={arquivo.id} className="rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-[9px] font-black uppercase tracking-widest',
+                        CORES_DA_SITUACAO[arquivo.status] || 'border-white/10 text-white/50',
+                      )}
+                    >
+                      {NOME_DA_SITUACAO[arquivo.status] || arquivo.status}
+                    </span>
+
+                    <span className="min-w-0 flex-1 break-all text-xs font-bold text-white/80">
+                      {arquivo.remoteName}
+                    </span>
+
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/35">
+                      {tamanhoLegivel(arquivo.sizeBytes)}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 grid gap-2 text-[10px] font-bold uppercase tracking-widest text-white/35 sm:grid-cols-3">
+                    <span>Enviado no painel: {quando(arquivo.createdAt)}</span>
+
+                    {arquivo.status === 'enviado' ? (
+                      <span>Subiu em: {quando(arquivo.sentAt)}</span>
+                    ) : (
+                      <span>Proxima tentativa: {quando(arquivo.nextTryAt)}</span>
+                    )}
+
+                    <span>Tentativas: {arquivo.attempts}</span>
+                  </div>
+
+                  {arquivo.lastError && (
+                    <p className="mt-3 break-words text-[10px] font-bold leading-relaxed text-amber-200/80">
+                      {arquivo.lastError}
+                    </p>
+                  )}
+
+                  <a
+                    href={arquivo.status === 'enviado' ? arquivo.remoteUrl || arquivo.localUrl : arquivo.localUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 inline-flex items-center gap-2 break-all text-[10px] font-black uppercase tracking-widest text-white/35 transition hover:text-brand-accent"
+                  >
+                    <Link2 size={12} />
+                    {arquivo.status === 'enviado' ? arquivo.remoteUrl || arquivo.localUrl : arquivo.localUrl}
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) {
   const [activeModule, setActiveModule] = useState<string | null>(null);
   const [marketingForm, setMarketingForm] = useState<MarketingSettingsFormState>(initialMarketingSettingsForm);
   const [companyForm, setCompanyForm] = useState<CompanySettingsFormState>(initialCompanySettingsForm);
@@ -9294,6 +9589,20 @@ function SettingsManagement() {
       icon: LayoutDashboard,
       enabled: true,
     },
+    // So o suporte: o lojista ve imagem funcionando, nao fila de envio. O
+    // servidor tambem recusa a rota para quem nao e suporte - esconder o
+    // cartao e cortesia, nao a tranca.
+    ...(currentUser?.isSupportMaster
+      ? [
+          {
+            id: 'arquivos',
+            title: 'Arquivos no servidor',
+            description: 'O que subiu para o servidor de arquivos e o que ainda ocupa disco na VPS.',
+            icon: HardDrive,
+            enabled: true,
+          },
+        ]
+      : []),
   ];
 
   useEffect(() => {
@@ -9694,6 +10003,8 @@ function SettingsManagement() {
         {activeModule === 'payments' && <PaymentMethodSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'appearance' && <StoreAppearanceSettings onVoltar={() => setActiveModule(null)} />}
+
+        {activeModule === 'arquivos' && <ArquivosDoServidor onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'integrations' && (
           <section className="glass rounded-[2rem] p-6 lg:p-8">
@@ -12605,7 +12916,7 @@ export default function App() {
           ) : visibleActiveView === 'taxes' ? (
             <TaxManagement categories={categories} />
           ) : visibleActiveView === 'settings' ? (
-            <SettingsManagement />
+            <SettingsManagement currentUser={currentUser} />
           ) : (
             <ModulePlaceholder activeView={visibleActiveView} onBack={() => setActiveView(currentUser ? defaultViewFor(currentUser) : 'products')} />
           )}

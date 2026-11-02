@@ -6,7 +6,7 @@ const multer = require("multer");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const permissionMiddleware = require("../middlewares/permissionMiddleware");
-const { enviarEApagarLocal } = require("../lib/storage");
+const { guardarArquivo, guardarArquivos } = require("../lib/uploadQueue");
 
 const router = express.Router();
 const uploadRoot = path.join(process.cwd(), "uploads", "products");
@@ -77,21 +77,26 @@ router.post(
     const files = req.files || [];
 
     // Com o SFTP ligado, a URL devolvida ja e a publica do servidor de
-    // arquivos; sem ele, continua sendo a local. Quem chama nao precisa saber
-    // qual dos dois foi.
-    const enviados = await Promise.all(
-      files.map(async (file) => ({
-        originalName: file.originalname,
-        fileName: file.filename,
-        url: await enviarEApagarLocal(
-          file.path,
-          `produtos/${file.filename}`,
-          `/uploads/products/${file.filename}`,
-        ),
-        size: file.size,
+    // arquivos; sem ele - ou se o envio falhar e o arquivo entrar na fila -,
+    // continua sendo a local. Quem chama nao precisa saber qual dos dois foi:
+    // as duas mostram a imagem.
+    const enderecos = await guardarArquivos(
+      files.map((file) => ({
+        caminhoLocal: file.path,
+        nomeRemoto: `produtos/${file.filename}`,
+        urlLocal: `/uploads/products/${file.filename}`,
+        tamanho: file.size,
         mimeType: file.mimetype,
       })),
     );
+
+    const enviados = files.map((file, indice) => ({
+      originalName: file.originalname,
+      fileName: file.filename,
+      url: enderecos[indice],
+      size: file.size,
+      mimeType: file.mimetype,
+    }));
 
     return res.status(201).json({ files: enviados });
   }
@@ -155,11 +160,13 @@ router.post(
 
     return res.status(201).json({
       fileName: req.file.filename,
-      url: await enviarEApagarLocal(
-        req.file.path,
-        `vitrine/${req.file.filename}`,
-        `/uploads/vitrine/${req.file.filename}`,
-      ),
+      url: await guardarArquivo({
+        caminhoLocal: req.file.path,
+        nomeRemoto: `vitrine/${req.file.filename}`,
+        urlLocal: `/uploads/vitrine/${req.file.filename}`,
+        tamanho: req.file.size,
+        mimeType: req.file.mimetype,
+      }),
       size: req.file.size,
       mimeType: req.file.mimetype,
     });
@@ -177,11 +184,13 @@ router.post(
     return res.status(201).json({
       originalName: req.file.originalname,
       fileName: req.file.filename,
-      url: await enviarEApagarLocal(
-        req.file.path,
-        `artes/${req.file.filename}`,
-        `/uploads/artes/${req.file.filename}`,
-      ),
+      url: await guardarArquivo({
+        caminhoLocal: req.file.path,
+        nomeRemoto: `artes/${req.file.filename}`,
+        urlLocal: `/uploads/artes/${req.file.filename}`,
+        tamanho: req.file.size,
+        mimeType: req.file.mimetype,
+      }),
       size: req.file.size,
       mimeType: req.file.mimetype,
     });

@@ -1,5 +1,6 @@
 const prisma = require("./prisma");
 const { storeDb, isStoreConfigured } = require("./storeDb");
+const { configuracaoAtiva } = require("./storage");
 
 // Campos que PODEM ir para a vitrine. Tudo o que nao esta aqui fica so no
 // sistema interno: preco de custo, estoque minimo, NCM, CEST, origem, dados do
@@ -184,6 +185,7 @@ async function publishAppearance() {
     const value = {
       productCardSize: config?.productCardSize || "medio",
       heroVideoUrl: config?.heroVideoUrl || "",
+      heroMobileUrl: config?.heroMobileUrl || "",
       blocks: Array.isArray(config?.blocks) ? config.blocks : [],
     };
 
@@ -196,6 +198,36 @@ async function publishAppearance() {
     return { published: true, blocks: value.blocks.length };
   } catch (error) {
     console.error("Falha ao publicar a aparencia da loja.", error.message);
+    return { published: false };
+  }
+}
+
+/**
+ * Publica o endereco publico do servidor de arquivos.
+ *
+ * Isto nao e credencial: e o dominio que o navegador do cliente ja ve em cada
+ * imagem. O site precisa dele por um motivo so - a politica de seguranca de
+ * conteudo da loja libera imagem apenas do proprio dominio, e uma foto vinda
+ * do servidor de arquivos seria bloqueada se ele nao estivesse na lista.
+ * Host, usuario e senha do SFTP continuam so no sistema interno.
+ */
+async function publishStorage() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const config = await configuracaoAtiva();
+    const value = { assetsBaseUrl: config?.publicBaseUrl || "" };
+
+    await store.storeSetting.upsert({
+      where: { key: "storage" },
+      update: { value },
+      create: { key: "storage", value },
+    });
+
+    return { published: true, assetsBaseUrl: value.assetsBaseUrl };
+  } catch (error) {
+    console.error("Falha ao publicar o endereco do servidor de arquivos.", error.message);
     return { published: false };
   }
 }
@@ -219,6 +251,7 @@ async function publishAll() {
 
   await publishSettings();
   await publishAppearance();
+  await publishStorage();
 
   return { published: visible.length, removed: removed.count, total: products.length };
 }
@@ -296,4 +329,5 @@ module.exports = {
   publishStoreStatus,
   unpublishProduct,
   publishAppearance,
+  publishStorage,
 };

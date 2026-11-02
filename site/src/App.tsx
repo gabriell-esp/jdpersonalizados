@@ -296,6 +296,40 @@ const Navbar = ({
 
 // --- Hero ---
 
+/** Largura em que o topo troca para a peca em pe. E o `sm` do Tailwind. */
+const TELA_DE_CELULAR = '(max-width: 639px)';
+
+/**
+ * Verdadeiro na largura de celular.
+ *
+ * A escolha da midia do topo e feita aqui, e nao por CSS, para o navegador
+ * baixar so a peca que vai aparecer: um video escondido com `hidden` continua
+ * sendo baixado, e isso dobraria o peso da primeira tela na rede do cliente.
+ */
+const useTelaDeCelular = () => {
+  const [celular, setCelular] = useState(() => window.matchMedia(TELA_DE_CELULAR).matches);
+
+  useEffect(() => {
+    const media = window.matchMedia(TELA_DE_CELULAR);
+    // O `resize` entra junto porque nem todo navegador dispara o `change` da
+    // consulta quando a janela muda de tamanho - girar o celular e o caso
+    // comum. Reavaliar duas vezes nao custa nada: o valor repetido nao
+    // redesenha a tela.
+    const conferir = () => setCelular(media.matches);
+
+    conferir();
+    media.addEventListener('change', conferir);
+    window.addEventListener('resize', conferir);
+
+    return () => {
+      media.removeEventListener('change', conferir);
+      window.removeEventListener('resize', conferir);
+    };
+  }, []);
+
+  return celular;
+};
+
 /**
  * Topo do site.
  *
@@ -303,13 +337,31 @@ const Navbar = ({
  * nao carregava e ocupava metade da primeira tela. Saiu junto com a etiqueta
  * flutuante que a acompanhava.
  *
- * No lugar entra, quando o lojista configura, um video de fundo atras do
- * proprio titulo - os produtos em uso, por tras das palavras. Sem video
- * configurado o topo fica so com o texto, centrado e inteiro.
+ * No lugar entra, quando o lojista configura, um video (ou foto) de fundo
+ * atras do proprio titulo - os produtos em uso, por tras das palavras. Sem
+ * nada configurado o topo fica so com o texto, centrado e inteiro.
+ *
+ * Sao duas pecas, uma para cada destino: o corte deitado do computador vira
+ * uma tira no meio da tela do celular, e o em pe do celular fica recortado no
+ * computador. O lojista envia as duas no painel; aqui so escolhemos.
  */
-const Hero = ({ onShopNow, midiaUrl }: { onShopNow: () => void; midiaUrl?: string }) => {
-  const temMidia = Boolean(midiaUrl);
-  const ehVideo = /\.(mp4|webm)(\?|$)/i.test(midiaUrl || '');
+const Hero = ({
+  onShopNow,
+  midiaUrl,
+  midiaUrlCelular,
+}: {
+  onShopNow: () => void;
+  midiaUrl?: string;
+  midiaUrlCelular?: string;
+}) => {
+  const celular = useTelaDeCelular();
+
+  // Faltando a peca de um dos lados, vale a do outro: uma foto no formato
+  // errado ainda e melhor do que a primeira tela vazia.
+  const midia = (celular ? midiaUrlCelular || midiaUrl : midiaUrl || midiaUrlCelular) || '';
+
+  const temMidia = Boolean(midia);
+  const ehVideo = /\.(mp4|webm)(\?|$)/i.test(midia);
 
   return (
     <section className="relative flex min-h-screen items-center overflow-hidden pt-20">
@@ -318,7 +370,7 @@ const Hero = ({ onShopNow, midiaUrl }: { onShopNow: () => void; midiaUrl?: strin
         <div className="absolute inset-0 z-0">
           {ehVideo ? (
             <video
-              src={assetUrl(midiaUrl)}
+              src={assetUrl(midia)}
               // Mudo, em repeticao, sem controles: e cenario, nao filme.
               // `playsInline` impede o celular de abrir em tela cheia sozinho.
               autoPlay
@@ -331,7 +383,7 @@ const Hero = ({ onShopNow, midiaUrl }: { onShopNow: () => void; midiaUrl?: strin
             />
           ) : (
             <img
-              src={assetUrl(midiaUrl)}
+              src={assetUrl(midia)}
               alt=""
               aria-hidden="true"
               fetchPriority="high"
@@ -612,10 +664,18 @@ type Aparencia = {
   productCardSize: 'compacto' | 'medio' | 'grande';
   /** Video ou imagem atras do titulo, no topo. Vazio deixa so o texto. */
   heroVideoUrl: string;
+  /** A mesma peca na versao em pe, para o celular. Vazio usa a do computador. */
+  heroMobileUrl: string;
   blocks: BlocoVitrine[];
 };
 
-const APARENCIA_PADRAO: Aparencia = { productCardSize: 'medio', heroVideoUrl: '', blocks: [] };
+const APARENCIA_PADRAO: Aparencia = {
+  productCardSize: 'medio',
+  heroVideoUrl: '',
+  heroMobileUrl: '',
+  blocks: [],
+};
+
 
 /** Quantas colunas a vitrine usa, conforme o escolhido no painel. */
 const gradeDaVitrine = (tamanho: Aparencia['productCardSize']) => {
@@ -2446,6 +2506,7 @@ export default function App() {
         setAparencia({
           productCardSize: data?.productCardSize || 'medio',
           heroVideoUrl: data?.heroVideoUrl || '',
+          heroMobileUrl: data?.heroMobileUrl || '',
           blocks: Array.isArray(data?.blocks) ? data.blocks : [],
         }),
       )
@@ -2678,6 +2739,7 @@ export default function App() {
             <Hero
               onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })}
               midiaUrl={aparencia.heroVideoUrl}
+              midiaUrlCelular={aparencia.heroMobileUrl}
             />
 
             {/* Montados pelo lojista em Configuracoes > Aparencia da loja.

@@ -27,7 +27,9 @@ const integrationRoutes = require("./routes/integrationRoutes");
 const systemRoutes = require("./routes/systemRoutes");
 const shippingRoutes = require("./routes/shippingRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
+const storageRoutes = require("./routes/storageRoutes");
 const { processPendingOrders } = require("./services/orderFlow");
+const { enderecoRemoto, iniciarWorker: iniciarFilaDeArquivos } = require("./lib/uploadQueue");
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production";
@@ -102,6 +104,31 @@ app.use(
 
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads"), { maxAge: "7d" }));
 
+/**
+ * Arquivo que ja nao esta mais aqui.
+ *
+ * Quando o envio ao servidor de arquivos falha, a imagem fica no disco da VPS
+ * e o endereco gravado no produto e o local. Se a fila conseguir enviar
+ * depois, o arquivo sai daqui - e e este encaminhamento que faz o endereco
+ * antigo continuar valendo, sem precisar reescrever nada no banco.
+ *
+ * 302 e nao 301: o endereco publico do servidor de arquivos pode mudar, e um
+ * 301 ficaria guardado para sempre no navegador do cliente.
+ */
+app.use("/uploads", async (req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+
+  try {
+    const destino = await enderecoRemoto(req.originalUrl.split("?")[0]);
+    if (!destino) return next();
+
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    return res.redirect(302, destino);
+  } catch {
+    return next();
+  }
+});
+
 app.get("/health", (req, res) => res.json({ status: "ok", service: "jd-interno" }));
 
 app.use("/auth", authRoutes);
@@ -122,6 +149,10 @@ app.use("/api/store-appearance", storeAppearanceRoutes);
 app.use("/api/seller", sellerRoutes);
 app.use("/api/taxes", taxRoutes);
 app.use("/api/integrations", integrationRoutes);
+
+// Controle dos arquivos a caminho do servidor de arquivos. Area do suporte,
+// checada dentro da rota.
+app.use("/api/storage", storageRoutes);
 
 // Atualizacao do sistema pelo Git. Area do suporte, checada dentro da rota.
 app.use("/api/system", systemRoutes);
@@ -163,4 +194,8 @@ app.listen(PORT, (error) => {
     setInterval(rodar, intervalo).unref();
     console.log(`Fila de pedidos da loja: a cada ${intervalo / 1000}s`);
   }
+
+  // Imagem que nao conseguiu subir para o servidor de arquivos fica no disco
+  // e e tentada de novo aqui, de tempo em tempo, ate conseguir.
+  console.log(`Fila do servidor de arquivos: a cada ${iniciarFilaDeArquivos()}s`);
 });

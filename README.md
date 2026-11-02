@@ -184,6 +184,24 @@ atualizar.
 As imagens em `back-end/uploads/` não estão no Git: faça backup delas antes de
 qualquer coisa.
 
+## Servidor de arquivos (SFTP)
+
+Ligado em **SUPORTE › Integrações**, toda imagem enviada no painel sobe para o
+servidor de arquivos e sai do disco da VPS; o endereço que fica guardado é o
+público de lá.
+
+Quando o envio falha, a imagem **não some**: fica em `back-end/uploads/`,
+continua sendo servida dali e entra numa fila que tenta de novo sozinha (1, 2,
+5, 15, 30 e depois 60 em 60 minutos, para sempre). Assim que o envio dá certo,
+a cópia local é apagada e o endereço antigo passa a redirecionar para o
+servidor de arquivos — nada precisa ser reescrito no banco.
+
+Para ver a fila: **Configurações › Arquivos no servidor**, visível só para o
+suporte. O intervalo do worker vem de `UPLOAD_QUEUE_SECONDS` (padrão 120s).
+
+O endereço público é publicado no banco da loja para o site liberá-lo na
+política de segurança de conteúdo. Credencial nenhuma sai do sistema interno.
+
 ## Senhas
 
 - **Esqueci minha senha**: `POST /auth/password/forgot` gera um link de 1 hora,
