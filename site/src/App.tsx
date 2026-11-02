@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, ProductVariant } from './types';
@@ -74,6 +74,22 @@ const itemTotal = (item: CartItem) =>
 const cartTotal = (items: CartItem[]) => items.reduce((soma, item) => soma + itemTotal(item), 0);
 
 // --- Shared Components ---
+
+/**
+ * Substitui o AnimatePresence onde o filho pode simplesmente deixar de
+ * existir.
+ *
+ * Nesta versao do motion o elemento que sai roda a animacao mas NAO e
+ * removido do DOM. Numa troca de telas isso prende a tela anterior: clicar
+ * em "Voltar para o Catalogo" trocava o endereco e nao trocava a pagina.
+ * Renderizacao condicional simples desmonta na hora - perde-se a animacao de
+ * saida, que e um preco barato por uma tela que responde.
+ *
+ * O mesmo ja foi feito no painel; ver o Presence de dashboard/src/App.tsx.
+ */
+function Presence({ children }: { children: React.ReactNode }) {
+  return <>{children}</>;
+}
 
 const Button = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'outline' | 'ghost' }>(
   ({ className, variant = 'primary', ...props }, ref) => {
@@ -187,6 +203,7 @@ const Navbar = ({
   cartCount,
   onOpenCart,
   onNavigate,
+  onIrParaInicio,
   currentPage,
   categories,
   onSelectCategory,
@@ -195,6 +212,7 @@ const Navbar = ({
   cartCount: number;
   onOpenCart: () => void;
   onNavigate: (page: string) => void;
+  onIrParaInicio: () => void;
   currentPage: string;
   categories: StoreCategory[];
   onSelectCategory: (slug: string) => void;
@@ -213,9 +231,13 @@ const Navbar = ({
       'fixed top-0 left-0 right-0 z-50 transition-all duration-500 py-4 px-6 md:px-12 flex items-center justify-between',
       scrolled ? 'bg-black/50 backdrop-blur-md border-b border-white/10 py-3' : 'bg-transparent'
     )}>
+      {/* A logo volta para o inicio de verdade. Antes ela so trocava a
+          pagina, sem limpar o produto aberto nem o endereco: de dentro de um
+          produto, clicar nela nao saia do lugar. */}
       <button
         type="button"
-        onClick={() => onNavigate('home')}
+        onClick={onIrParaInicio}
+        aria-label="Ir para a pagina inicial"
         className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
       >
         <img src={companyLogo} alt="JD Personalizacoes - pagina inicial" className="h-14 w-auto object-contain" />
@@ -274,86 +296,117 @@ const Navbar = ({
 
 // --- Hero ---
 
-const Hero = ({ onShopNow }: { onShopNow: () => void }) => (
-  <section className="relative min-h-screen flex items-center pt-20 overflow-hidden">
-    {/* Abstract Background */}
-    <div className="absolute inset-0 z-0">
-      <div className="absolute top-1/4 left-1/4 w-[500px] h-[500px] bg-brand-accent/10 blur-[120px] rounded-full" />
-      <div className="absolute bottom-1/4 right-1/4 w-[400px] h-[400px] bg-brand-accent/5 blur-[100px] rounded-full" />
-    </div>
+/**
+ * Topo do site.
+ *
+ * A coluna da direita trazia uma foto de banco de imagens vinda de fora, que
+ * nao carregava e ocupava metade da primeira tela. Saiu junto com a etiqueta
+ * flutuante que a acompanhava.
+ *
+ * No lugar entra, quando o lojista configura, um video de fundo atras do
+ * proprio titulo - os produtos em uso, por tras das palavras. Sem video
+ * configurado o topo fica so com o texto, centrado e inteiro.
+ */
+const Hero = ({ onShopNow, midiaUrl }: { onShopNow: () => void; midiaUrl?: string }) => {
+  const temMidia = Boolean(midiaUrl);
+  const ehVideo = /\.(mp4|webm)(\?|$)/i.test(midiaUrl || '');
 
-    <div className="container mx-auto px-6 relative z-10">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+  return (
+    <section className="relative flex min-h-screen items-center overflow-hidden pt-20">
+      {/* Fundo: ou o video do lojista, ou os circulos de luz de sempre */}
+      {temMidia ? (
+        <div className="absolute inset-0 z-0">
+          {ehVideo ? (
+            <video
+              src={assetUrl(midiaUrl)}
+              // Mudo, em repeticao, sem controles: e cenario, nao filme.
+              // `playsInline` impede o celular de abrir em tela cheia sozinho.
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="metadata"
+              aria-hidden="true"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <img
+              src={assetUrl(midiaUrl)}
+              alt=""
+              aria-hidden="true"
+              fetchPriority="high"
+              decoding="async"
+              className="h-full w-full object-cover"
+            />
+          )}
+
+          {/* O texto precisa ser legivel sobre qualquer imagem. Esta camada
+              e o que garante isso - sem ela, um video claro apaga o titulo. */}
+          <div className="absolute inset-0 bg-brand-bg/70" />
+          <div className="absolute inset-0 bg-gradient-to-t from-brand-bg via-brand-bg/40 to-brand-bg/70" />
+        </div>
+      ) : (
+        <div className="absolute inset-0 z-0">
+          <div className="absolute left-1/4 top-1/4 h-[500px] w-[500px] rounded-full bg-brand-accent/10 blur-[120px]" />
+          <div className="absolute bottom-1/4 right-1/4 h-[400px] w-[400px] rounded-full bg-brand-accent/5 blur-[100px]" />
+        </div>
+      )}
+
+      <div className="container relative z-10 mx-auto px-6">
         <motion.div
-           initial={{ opacity: 0, y: 24 }}
-           animate={{ opacity: 1, y: 0 }}
-           transition={{ duration: 0.8, ease: "easeOut" }}
+          initial={{ opacity: 0, y: 24 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.8, ease: 'easeOut' }}
+          className="max-w-3xl"
         >
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-brand-accent/30 bg-brand-accent/5 text-brand-accent text-xs font-bold uppercase tracking-widest mb-6">
+          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-brand-accent/30 bg-brand-accent/5 px-3 py-1 text-xs font-bold uppercase tracking-widest text-brand-accent">
             <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-brand-accent opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-brand-accent"></span>
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-accent opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-accent" />
             </span>
-            Nova Coleção 2024
+            Feito sob medida
           </div>
-          <h1 className="text-4xl sm:text-6xl md:text-8xl font-black mb-8 leading-[0.9] uppercase">
+
+          <h1 className="mb-8 text-4xl font-black uppercase leading-[0.9] sm:text-6xl md:text-8xl">
             Sua Essência <br />
             <span className="text-brand-accent">Personalizada</span>
           </h1>
-          <p className="text-gray-400 text-lg md:text-xl mb-10 max-w-xl leading-relaxed">
-            Produtos feitos sob medida para quem não abre mão da exclusividade. Grave seu nome, sua marca ou sua história em peças escolhidas uma a uma.
+
+          <p className="mb-10 max-w-xl text-lg leading-relaxed text-gray-300 md:text-xl">
+            Produtos feitos sob medida para quem não abre mão da exclusividade. Grave seu nome, sua marca ou sua
+            história em peças escolhidas uma a uma.
           </p>
-          <div className="flex flex-wrap gap-4">
-            <Button onClick={onShopNow}>
-              Explorar Catálogo <ArrowRight size={18} />
-            </Button>
-            <Button variant="outline">Ver Mockup Real</Button>
-          </div>
-        </motion.div>
 
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.8 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 1, ease: 'easeOut' }}
-          className="relative aspect-square"
-        >
-          <div className="absolute inset-0 bg-gradient-to-tr from-brand-accent/20 to-transparent rounded-full blur-3xl opacity-30" />
-          {/* Maior elemento da primeira tela, e por isso o que decide a
-              sensacao de lentidao. `fetchPriority` manda o navegador busca-la
-              antes do resto; largura e altura declaradas evitam o pulo do
-              layout quando ela chega.
-
-              Continua vindo do Unsplash, que e um servidor de fora: trocar
-              por uma foto propria, servida daqui, poupa uma conexao inteira
-              (DNS + TLS) antes da primeira pintura. */}
-          <img
-            src="https://images.unsplash.com/photo-1544991587-b842c27f8574?auto=format&fit=crop&q=80&w=800"
-            alt="Cuia de porungo personalizada, destaque da colecao"
-            width={800}
-            height={800}
-            fetchPriority="high"
-            decoding="async"
-            className="w-full h-full object-contain relative z-10 drop-shadow-[0_20px_50px_rgba(0,255,170,0.3)]"
-            referrerPolicy="no-referrer"
-          />
-          {/* Floating Price Tag */}
-          <motion.div 
-            animate={{ y: [0, -10, 0] }}
-            transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
-            className="absolute top-1/4 right-0 glass px-6 py-4 rounded-2xl z-20"
-          >
-            {/* Sem preco fixo aqui: valor anunciado vincula a oferta
-                (CDC art. 30), e esta etiqueta nao vem do catalogo */}
-            <div className="mb-1 text-xs font-bold uppercase tracking-widest text-gray-300">Feito para voce</div>
-            <div className="text-lg font-bold">Personalizacao inclusa</div>
-          </motion.div>
+          <Button onClick={onShopNow}>
+            Explorar Catálogo <ArrowRight size={18} />
+          </Button>
         </motion.div>
       </div>
-    </div>
-  </section>
-);
+    </section>
+  );
+};
 
 // --- Product Listing ---
+
+/**
+ * O que esta variacao aceita personalizar.
+ *
+ * O produto manda: desligado nele, nada e personalizavel. A variacao so
+ * restringe - pode recusar a personalizacao, ou aceitar um tipo mais
+ * estreito que o do produto. Modo vazio na variacao herda o do produto.
+ */
+const personalizacaoDe = (product: Product, variante?: ProductVariant | null) => {
+  if (!product.isPersonalizable) return { aceita: false, nome: false, logo: false };
+  if (variante && variante.isPersonalizable === false) return { aceita: false, nome: false, logo: false };
+
+  const modo = variante?.personalizationMode || product.personalizationMode || 'ambos';
+
+  return {
+    aceita: true,
+    nome: modo === 'nome' || modo === 'ambos',
+    logo: modo === 'logo' || modo === 'ambos',
+  };
+};
 
 const estoqueDisponivel = (product: Product) => {
   const variants = product.variants || [];
@@ -543,10 +596,12 @@ type BlocoVitrine =
 
 type Aparencia = {
   productCardSize: 'compacto' | 'medio' | 'grande';
+  /** Video ou imagem atras do titulo, no topo. Vazio deixa so o texto. */
+  heroVideoUrl: string;
   blocks: BlocoVitrine[];
 };
 
-const APARENCIA_PADRAO: Aparencia = { productCardSize: 'medio', blocks: [] };
+const APARENCIA_PADRAO: Aparencia = { productCardSize: 'medio', heroVideoUrl: '', blocks: [] };
 
 /** Quantas colunas a vitrine usa, conforme o escolhido no painel. */
 const gradeDaVitrine = (tamanho: Aparencia['productCardSize']) => {
@@ -666,6 +721,42 @@ const BlocosDaVitrine = ({
   );
 };
 
+/**
+ * Atalho flutuante do WhatsApp.
+ *
+ * So na pagina do produto: e ali que aparece a duvida que segura a compra
+ * ("cabe o meu logo?", "quanto tempo leva?"). Na vitrine ele seria mais um
+ * elemento flutuante competindo com o catalogo.
+ *
+ * Sem telefone cadastrado nao aparece nada - um botao que abre o WhatsApp
+ * sem numero e pior do que botao nenhum.
+ */
+const WhatsAppFlutuante = ({ company, produto }: { company: CompanyLegal; produto: Product }) => {
+  const numero = String(company.phone || '').replace(/\D/g, '');
+  if (!numero) return null;
+
+  const texto = `Ola! Tenho uma duvida sobre o produto ${produto.name}.`;
+  const destino = `https://wa.me/55${numero}?text=${encodeURIComponent(texto)}`;
+
+  return (
+    <a
+      href={destino}
+      target="_blank"
+      rel="noopener noreferrer"
+      // pb-safe nao existe por padrao: o respiro extra embaixo e para o
+      // atalho nao cair sob a barra do navegador no celular.
+      className="fixed bottom-6 right-6 z-40 flex items-center gap-3 rounded-full bg-[#25D366] px-5 py-4 font-black uppercase tracking-widest text-[#06301a] shadow-[0_10px_40px_rgba(37,211,102,0.45)] transition hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:bottom-8 sm:right-8"
+    >
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+        <path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.65.08-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.76-1.66-2.06-.17-.3-.02-.46.13-.61.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.38-.02-.53-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.38-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.2 5.08 4.49.71.3 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2-1.41.25-.69.25-1.29.18-1.41-.07-.12-.27-.2-.57-.35z" />
+        <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.46 1.33 4.97L2 22l5.25-1.38a9.87 9.87 0 0 0 4.79 1.22h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm0 18.13h-.01a8.2 8.2 0 0 1-4.18-1.15l-.3-.18-3.11.82.83-3.04-.2-.31a8.17 8.17 0 0 1-1.25-4.36c0-4.54 3.7-8.23 8.24-8.23a8.18 8.18 0 0 1 5.82 2.41 8.18 8.18 0 0 1 2.41 5.83c0 4.54-3.7 8.23-8.25 8.23z" />
+      </svg>
+      <span className="hidden text-xs sm:inline">Tirar uma duvida</span>
+      <span className="sr-only sm:hidden">Tirar uma duvida no WhatsApp</span>
+    </a>
+  );
+};
+
 const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAddToCart: (item: CartItem) => void; onBack: () => void }) => {
   const [text, setText] = useState('');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -679,10 +770,13 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
   const variants = product.variants || [];
   const [variantId, setVariantId] = useState(variants[0]?.id || '');
   const variantSelecionada = variants.find((option) => option.id === variantId) || null;
-  const [scale, setScale] = useState(1);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragOver, setIsDragOver] = useState(false);
+  // Serve a lista de artes e a miniatura do que foi enviado. Nao desenha mais
+  // nada sobre a foto do produto.
   const previewArtUrl = imageUrl || assetUrl(selectedPredefinedArt?.url);
+  // Recalculado a cada troca de variacao: o que vale e o cruzamento do
+  // produto com a variacao escolhida.
+  const permite = personalizacaoDe(product, variantSelecionada);
 
   // O catalogo publica todas as fotos do produto, mas a tela so mostrava a
   // primeira: as demais ficavam invisiveis para quem estava comprando.
@@ -736,12 +830,13 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
       variantId: variantSelecionada?.id,
       variantLabel: variantSelecionada ? variantLabel(variantSelecionada) : undefined,
       selectedColor: variantSelecionada?.color,
+      // So viaja o que esta variacao de fato aceita. Sem isto, trocar para
+      // uma variacao sem gravacao deixaria o texto antigo no pedido.
       personalization: {
-        text: product.isPersonalizable ? text : undefined,
-        imageUrl: product.isPersonalizable ? previewArtUrl || undefined : undefined,
-        artworkPath: product.isPersonalizable ? artePath || undefined : undefined,
-        predefinedArtName: product.isPersonalizable ? selectedPredefinedArt?.name : undefined,
-        imagePosition: { ...position, scale }
+        text: permite.nome ? text : undefined,
+        imageUrl: permite.logo ? previewArtUrl || undefined : undefined,
+        artworkPath: permite.logo ? artePath || undefined : undefined,
+        predefinedArtName: permite.logo ? selectedPredefinedArt?.name : undefined,
       }
     });
   };
@@ -771,41 +866,11 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                />
              )}
 
-             {/* Personalization Layer */}
-             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div 
-                  style={{ 
-                    transform: `translate(${position.x}px, ${position.y}px) scale(${scale}) rotate(-5deg)`,
-                    position: 'relative',
-                    width: '200px',
-                    height: '200px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    pointerEvents: 'auto'
-                  }}
-                  className="cursor-move"
-                >
-                  {product.isPersonalizable && previewArtUrl && (
-                    <img 
-                      src={previewArtUrl} 
-                      className="w-full h-full object-contain drop-shadow-lg opacity-40 mix-blend-overlay" 
-                      draggable={false}
-                      alt="Arte aplicada sobre o produto na previa"
-                    />
-                  )}
-                  {product.isPersonalizable && text && (
-                    <p className="engrave-preview text-2xl font-bold uppercase tracking-widest leading-none text-center select-none break-all">
-                      {text}
-                    </p>
-                  )}
-                </div>
-             </div>
-
-             <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex gap-4">
-                <div className="glass px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest text-white/65">Visualização Digital</div>
-             </div>
+             {/* A previa que desenhava a arte e o texto sobre a foto saiu
+                 daqui a pedido: a sobreposicao nao representava o resultado
+                 da gravacao e criava expectativa errada. Volta quando o
+                 metodo for refeito. O que o cliente escolhe continua indo
+                 inteiro no pedido - isto era so a ilustracao. */}
           </div>
 
           {/* Miniaturas: so aparecem quando o produto tem mais de uma foto */}
@@ -879,9 +944,9 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
               </fieldset>
             )}
 
-            {product.isPersonalizable && (
+            {permite.aceita && (
               <>
-                {predefinedArts.length > 0 && (
+                {permite.logo && predefinedArts.length > 0 && (
                   <div className="space-y-3">
                     <label className="text-[10px] uppercase font-bold text-white/65 block">Artes disponiveis</label>
                     <div className="grid grid-cols-3 gap-3">
@@ -907,6 +972,7 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                   </div>
                 )}
 
+            {permite.nome && (
             <div className="space-y-3">
               <label className="text-[10px] uppercase font-bold text-white/65 block">Texto para Gravação</label>
               <input 
@@ -918,7 +984,9 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                 maxLength={20}
               />
             </div>
+            )}
 
+            {permite.logo && (
             <div className="space-y-3">
               <label className="text-[10px] uppercase font-bold text-white/65 block">Upload de Logotipo</label>
               <div 
@@ -975,41 +1043,10 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
                 </div>
               )}
             </div>
+            )}
               </>
             )}
 
-            {product.isPersonalizable && (previewArtUrl || text) && (
-              <div className="space-y-4 pt-4 border-t border-white/10">
-                <label className="text-[10px] uppercase font-bold text-white/65 block">Ajuste da Arte</label>
-                <div className="flex items-center gap-4 text-[10px] font-bold text-white/65 uppercase">
-                  <span>Escala</span>
-                  <input 
-                    type="range" min="0.5" max="2" step="0.1" 
-                    value={scale} 
-                    onChange={(e) => setScale(parseFloat(e.target.value))}
-                    className="flex-1 accent-brand-accent"
-                  />
-                </div>
-                <div className="flex items-center gap-4 text-[10px] font-bold text-white/65 uppercase">
-                  <span>Posição X</span>
-                  <input 
-                    type="range" min="-150" max="150" step="1" 
-                    value={position.x} 
-                    onChange={(e) => setPosition({ ...position, x: parseInt(e.target.value) })}
-                    className="flex-1 accent-brand-accent"
-                  />
-                </div>
-                <div className="flex items-center gap-4 text-[10px] font-bold text-white/65 uppercase">
-                  <span>Posição Y</span>
-                  <input 
-                    type="range" min="-150" max="150" step="1" 
-                    value={position.y} 
-                    onChange={(e) => setPosition({ ...position, y: parseInt(e.target.value) })}
-                    className="flex-1 accent-brand-accent"
-                  />
-                </div>
-              </div>
-            )}
           </div>
 
           <div className="mt-auto space-y-4">
@@ -1136,6 +1173,12 @@ const CartItemRow: React.FC<{
 
   const artes = item.predefinedPersonalizationArts || item.personalizationArts || [];
   const personalizacao = item.personalization || {};
+  // A mesma regra da pagina do produto: o item no carrinho carrega a
+  // variacao escolhida, entao da para saber o que ele aceita.
+  const permiteNoCarrinho = personalizacaoDe(
+    item,
+    (item.variants || []).find((v) => v.id === item.variantId),
+  );
   const temPersonalizacao = Boolean(
     personalizacao.text || personalizacao.artworkPath || personalizacao.predefinedArtName,
   );
@@ -1225,7 +1268,7 @@ const CartItemRow: React.FC<{
         </div>
       </div>
 
-      {item.isPersonalizable && (
+      {permiteNoCarrinho.aceita && (
         <>
           <button
             type="button"
@@ -1240,6 +1283,7 @@ const CartItemRow: React.FC<{
 
           {aberto && (
             <div className="mt-3 space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              {permiteNoCarrinho.nome && (
               <label className="block space-y-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
                   Texto da gravação
@@ -1253,8 +1297,9 @@ const CartItemRow: React.FC<{
                   className="w-full rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm transition-colors focus:border-brand-accent focus:outline-none"
                 />
               </label>
+              )}
 
-              {artes.length > 0 && (
+              {permiteNoCarrinho.logo && artes.length > 0 && (
                 <div className="space-y-2">
                   <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
                     Artes prontas
@@ -1296,6 +1341,7 @@ const CartItemRow: React.FC<{
                 </div>
               )}
 
+              {permiteNoCarrinho.logo && (
               <div className="space-y-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
                   Enviar a sua arte
@@ -1338,6 +1384,7 @@ const CartItemRow: React.FC<{
 
                 {erro && <p className="text-[11px] font-bold text-red-300">{erro}</p>}
               </div>
+              )}
             </div>
           )}
         </>
@@ -2384,6 +2431,7 @@ export default function App() {
       .then((data: Partial<Aparencia>) =>
         setAparencia({
           productCardSize: data?.productCardSize || 'medio',
+          heroVideoUrl: data?.heroVideoUrl || '',
           blocks: Array.isArray(data?.blocks) ? data.blocks : [],
         }),
       )
@@ -2587,6 +2635,11 @@ export default function App() {
         cartCount={cart.length}
         onOpenCart={() => setCartOpen(true)}
         onNavigate={setCurrentPage}
+        onIrParaInicio={() => {
+          setActiveCategory('');
+          irParaVitrine();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
         currentPage={currentPage}
         categories={categories}
         activeCategory={activeCategory}
@@ -2605,10 +2658,13 @@ export default function App() {
         />
       )}
 
-      <AnimatePresence mode="wait">
+      <Presence>
         {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
           <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Hero onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })} />
+            <Hero
+              onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })}
+              midiaUrl={aparencia.heroVideoUrl}
+            />
 
             {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
                 Saem de cena junto com o catalogo quando as vendas param: sao
@@ -2695,6 +2751,7 @@ export default function App() {
               onBack={irParaVitrine}
               onAddToCart={addToCart}
             />
+            <WhatsAppFlutuante company={company} produto={selectedProduct} />
           </motion.div>
         )}
 
@@ -2737,10 +2794,10 @@ export default function App() {
             />
           </motion.div>
         )}
-      </AnimatePresence>
+      </Presence>
 
       {/* Cart Drawer */}
-      <AnimatePresence>
+      <Presence>
         {cartOpen && (
           <>
             <motion.div 
@@ -2767,7 +2824,7 @@ export default function App() {
             </motion.div>
           </>
         )}
-      </AnimatePresence>
+      </Presence>
     </div>
   );
 }

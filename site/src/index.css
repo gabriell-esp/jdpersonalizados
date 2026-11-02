@@ -150,11 +150,6 @@
     background: radial-gradient(circle at center, #002244 0%, #001529 100%);
   }
 
-  .engrave-preview {
-    font-family: var(--font-serif);
-    color: rgba(255, 255, 255, 0.4);
-    mix-blend-mode: overlay;
-  }
 }
 
 /* ---------------------------------------------------------------------------

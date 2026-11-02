@@ -26,6 +26,7 @@ export interface Product {
   mainImageUrl?: string | null;
   imageGallery?: ProductImage[];
   isPersonalizable?: boolean;
+  personalizationMode?: string;
   personalizationArts?: ProductPersonalizationArt[];
   predefinedPersonalizationArts?: ProductPersonalizationArt[];
   variants?: ProductVariant[];
@@ -69,6 +70,8 @@ export interface ProductVariant {
   priceDelta: number;
   imageUrl?: string | null;
   position?: number;
+  isPersonalizable?: boolean;
+  personalizationMode?: string;
 }
 
 /** Imposto configuravel pelo suporte. */

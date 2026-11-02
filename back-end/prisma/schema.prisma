@@ -110,6 +110,9 @@ model Product {
   tags                String[]                    @default([])
   mainImageUrl        String?
   isPersonalizable    Boolean                     @default(false)
+  // O que o cliente pode personalizar: nome | logo | ambos. Vale para o
+  // produto inteiro, e cada variacao pode restringir ainda mais.
+  personalizationMode String                      @default("ambos")
   ibptNationalTax     Decimal?                    @db.Decimal(10, 4)
   ibptImportedTax     Decimal?                    @db.Decimal(10, 4)
   ibptStateTax        Decimal?                    @db.Decimal(10, 4)
@@ -159,6 +162,15 @@ model ProductVariant {
   priceDelta    Decimal @default(0) @db.Decimal(10, 2)
   imageUrl      String?
   position      Int     @default(0)
+
+  // Personalizacao por variacao: a caneca pode aceitar gravacao na versao
+  // fosca e nao na brilhante. Comeca ligada para nao mudar o comportamento
+  // de quem ja tem variacao cadastrada - o produto continua mandando, e isto
+  // so restringe.
+  isPersonalizable    Boolean @default(true)
+  // Vazio significa "usa o modo do produto".
+  personalizationMode String  @default("")
+
   product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
@@ -428,6 +440,12 @@ model StoreAppearance {
   id              String @id @default(uuid())
   /** compacto | medio | grande - quantas colunas a vitrine usa. */
   productCardSize String @default("medio")
+  /**
+   * Video (ou imagem) que corre atras do titulo no topo do site. Vazio deixa
+   * o topo so com o texto, que e o padrao - melhor nada do que uma imagem
+   * quebrada ocupando a primeira tela.
+   */
+  heroVideoUrl    String @default("")
   blocks          Json   @default("[]")
 
   createdAt DateTime @default(now())

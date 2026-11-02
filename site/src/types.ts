@@ -15,6 +15,8 @@ export interface Product {
   images: string[];
   mainImageUrl?: string | null;
   isPersonalizable?: boolean;
+  /** O que pode ser personalizado: nome, logo ou ambos. */
+  personalizationMode?: PersonalizationMode;
   personalizationArts?: ProductPersonalizationArt[];
   predefinedPersonalizationArts?: ProductPersonalizationArt[];
   /** Variacoes publicadas pelo sistema interno (cor/tamanho com estoque proprio). */
@@ -26,12 +28,19 @@ export interface Product {
   status?: string;
 }
 
+/** nome = so texto, logo = so arte, ambos = os dois. */
+export type PersonalizationMode = 'nome' | 'logo' | 'ambos';
+
 export interface ProductVariant {
   id: string;
   color?: string;
   size?: string;
   stockQuantity?: number;
   priceDelta?: number;
+  /** Uma variacao pode recusar personalizacao mesmo num produto que aceita. */
+  isPersonalizable?: boolean;
+  /** Vazio herda o modo do produto. */
+  personalizationMode?: PersonalizationMode | '';
 }
 
 export interface ProductPriceTier {
@@ -60,7 +69,6 @@ export interface CartItem extends Product {
     /** Caminho do arquivo ja gravado no servidor, em /artes. */
     artworkPath?: string;
     predefinedArtName?: string;
-    imagePosition?: { x: number; y: number; scale: number };
   };
 }
 

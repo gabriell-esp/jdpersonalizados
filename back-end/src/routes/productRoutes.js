@@ -64,6 +64,13 @@ function validatePriceTiers(tiers, salePrice) {
 }
 
 // Grade de variacoes: cada linha e uma combinacao cor/tamanho com estoque proprio
+// O que o cliente pode personalizar. Qualquer outro valor vira "ambos" na
+// gravacao, para o site nunca receber um modo que nao sabe desenhar.
+const MODOS_DE_PERSONALIZACAO = ["nome", "logo", "ambos"];
+
+const modoDePersonalizacao = (valor, padrao = "ambos") =>
+  MODOS_DE_PERSONALIZACAO.includes(valor) ? valor : padrao;
+
 function parseVariants(rawVariants) {
   if (!Array.isArray(rawVariants)) return [];
 
@@ -75,6 +82,11 @@ function parseVariants(rawVariants) {
       stockQuantity: Math.trunc(Number(variant?.stockQuantity ?? 0)),
       priceDelta: Number(variant?.priceDelta ?? 0),
       imageUrl: String(variant?.imageUrl || "").trim() || null,
+      // Comeca ligada quando o campo nao vem: produto cadastrado antes
+      // disto existir continua se comportando como antes.
+      isPersonalizable: variant?.isPersonalizable === undefined ? true : Boolean(variant.isPersonalizable),
+      // Vazio e um valor legitimo aqui: significa "usa o modo do produto".
+      personalizationMode: modoDePersonalizacao(variant?.personalizationMode, ""),
     }))
     .filter((variant) => variant.color || variant.size)
     .map((variant, index) => ({ ...variant, position: index }));
@@ -434,6 +446,7 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         tags: parsed.tags,
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
+        personalizationMode: modoDePersonalizacao(body.personalizationMode),
         categoryId: category.id,
         images: {
           create: parsed.uniqueImages.map((url, index) => ({
@@ -531,6 +544,7 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         tags: parsed.tags,
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
+        personalizationMode: modoDePersonalizacao(body.personalizationMode),
         categoryId: category.id,
         images: {
           deleteMany: {},

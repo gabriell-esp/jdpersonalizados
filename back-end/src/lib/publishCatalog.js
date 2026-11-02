@@ -12,6 +12,10 @@ function toPublished(product) {
     stockQuantity: variant.stockQuantity,
     priceDelta: Number(variant.priceDelta),
     imageUrl: variant.imageUrl,
+    // A loja precisa saber, por variacao, se aceita personalizacao e de que
+    // tipo: uma caneca pode gravar so na versao fosca.
+    isPersonalizable: variant.isPersonalizable,
+    personalizationMode: variant.personalizationMode || "",
   }));
 
   const priceTiers = (product.priceTiers || []).map((tier) => ({
@@ -49,6 +53,7 @@ function toPublished(product) {
       url: art.url,
     })),
     isPersonalizable: product.isPersonalizable,
+    personalizationMode: product.personalizationMode || "ambos",
     weight: product.weight,
     publishedAt: new Date(),
   };
@@ -178,6 +183,7 @@ async function publishAppearance() {
 
     const value = {
       productCardSize: config?.productCardSize || "medio",
+      heroVideoUrl: config?.heroVideoUrl || "",
       blocks: Array.isArray(config?.blocks) ? config.blocks : [],
     };
 

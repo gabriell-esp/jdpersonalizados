@@ -341,6 +341,8 @@ type ProductFormState = {
   metaDescription: string;
   tags: string;
   isPersonalizable: boolean;
+  /** nome | logo | ambos - o que o cliente pode personalizar. */
+  personalizationMode: string;
 };
 
 type UploadedProductImage = {
@@ -358,6 +360,13 @@ type PriceTierRow = {
   unitPrice: string;
 };
 
+/** O que o cliente pode personalizar. Vazio na variacao herda o do produto. */
+const MODOS_DE_PERSONALIZACAO = [
+  { id: 'ambos', rotulo: 'Nome e logo' },
+  { id: 'nome', rotulo: 'So nome' },
+  { id: 'logo', rotulo: 'So logo' },
+] as const;
+
 type VariantRow = {
   color: string;
   size: string;
@@ -365,6 +374,10 @@ type VariantRow = {
   stockQuantity: string;
   priceDelta: string;
   imageUrl: string;
+  /** Uma variacao pode recusar personalizacao num produto que aceita. */
+  isPersonalizable: boolean;
+  /** Vazio = usa o modo do produto. */
+  personalizationMode: string;
 };
 
 type NcmSuggestion = {
@@ -618,10 +631,20 @@ const initialProductForm: ProductFormState = {
   metaDescription: '',
   tags: '',
   isPersonalizable: false,
+  personalizationMode: 'ambos',
 };
 
 const emptyPriceTierRow: PriceTierRow = { minQuantity: '', unitPrice: '' };
-const emptyVariantRow: VariantRow = { color: '', size: '', sku: '', stockQuantity: '0', priceDelta: '', imageUrl: '' };
+const emptyVariantRow: VariantRow = {
+  color: '',
+  size: '',
+  sku: '',
+  stockQuantity: '0',
+  priceDelta: '',
+  imageUrl: '',
+  isPersonalizable: true,
+  personalizationMode: '',
+};
 
 const units = ['UN', 'KG', 'G', 'LT', 'ML', 'CX', 'PC'];
 
@@ -4481,7 +4504,7 @@ function ProductManagement({
 
   const addVariantRow = () => setVariantRows((current) => [...current, { ...emptyVariantRow }]);
 
-  const updateVariantRow = (index: number, field: keyof VariantRow, value: string) => {
+  const updateVariantRow = (index: number, field: keyof VariantRow, value: string | boolean) => {
     setVariantRows((current) => current.map((row, position) => (position === index ? { ...row, [field]: value } : row)));
   };
 
@@ -4744,6 +4767,10 @@ function ProductManagement({
         stockQuantity: String(variant.stockQuantity ?? 0),
         priceDelta: variant.priceDelta ? String(variant.priceDelta) : '',
         imageUrl: variant.imageUrl || '',
+        // Produto cadastrado antes disto existir nao traz o campo: entra
+        // ligado, que e como ele se comportava.
+        isPersonalizable: variant.isPersonalizable !== false,
+        personalizationMode: variant.personalizationMode || '',
       })),
     );
     setForm({
@@ -4770,6 +4797,7 @@ function ProductManagement({
       metaDescription: product.metaDescription || '',
       tags: (product.tags || []).join(', '),
       isPersonalizable: Boolean(product.isPersonalizable),
+      personalizationMode: product.personalizationMode || 'ambos',
     });
     const productImages = (product.imageGallery && product.imageGallery.length > 0 ? product.imageGallery : product.images.map((url) => ({ alt: '', url }))).map(
       (image, index) => ({
@@ -4864,10 +4892,13 @@ function ProductManagement({
           stockQuantity: Number(row.stockQuantity || 0),
           priceDelta: row.priceDelta ? Number(row.priceDelta) : 0,
           imageUrl: row.imageUrl,
+          isPersonalizable: row.isPersonalizable,
+          personalizationMode: row.personalizationMode,
         })),
       categoryId: form.categoryId,
       mainImageUrl: mainImageUrl || uploadedImages[0]?.url || '',
       images: uploadedImages.map((image) => image.url),
+      personalizationMode: form.personalizationMode,
       personalizationArts: form.isPersonalizable
         ? personalizationArtImages.map((image, index) => ({
             name: image.originalName || `Arte ${index + 1}`,
@@ -5327,6 +5358,51 @@ function ProductManagement({
                           />
                         </label>
 
+                        {/* So faz sentido quando o produto aceita
+                            personalizacao: a variacao restringe, nunca
+                            concede o que o produto nao tem. */}
+                        {form.isPersonalizable && (
+                          <div className="space-y-2 md:col-span-full xl:col-span-full">
+                            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/5 bg-black/20 px-3 py-2">
+                              <label className="flex cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={row.isPersonalizable}
+                                  onChange={(event) =>
+                                    updateVariantRow(index, 'isPersonalizable', event.target.checked)
+                                  }
+                                  className="h-4 w-4 accent-brand-accent"
+                                />
+                                <span className="text-[10px] font-black uppercase tracking-widest text-white/55">
+                                  Esta variacao aceita gravacao
+                                </span>
+                              </label>
+
+                              {row.isPersonalizable && (
+                                <label className="flex items-center gap-2">
+                                  <span className="text-[10px] font-black uppercase tracking-widest text-white/35">
+                                    Tipo
+                                  </span>
+                                  <select
+                                    value={row.personalizationMode}
+                                    onChange={(event) =>
+                                      updateVariantRow(index, 'personalizationMode', event.target.value)
+                                    }
+                                    className="h-9 rounded-lg border border-white/10 bg-white/5 px-2 text-xs text-white/70 focus:border-brand-accent focus:outline-none"
+                                  >
+                                    <option value="">Igual ao produto</option>
+                                    {MODOS_DE_PERSONALIZACAO.map((modo) => (
+                                      <option key={modo.id} value={modo.id}>
+                                        {modo.rotulo}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => removeVariantRow(index)}
@@ -5550,6 +5626,31 @@ function ProductManagement({
             >
               {form.isPersonalizable ? (
                 <div className="space-y-4">
+                  <div>
+                    <span className={fieldLabelClass}>O que o cliente pode personalizar</span>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {MODOS_DE_PERSONALIZACAO.map((modo) => (
+                        <button
+                          key={modo.id}
+                          type="button"
+                          onClick={() => updateField('personalizationMode', modo.id)}
+                          aria-pressed={form.personalizationMode === modo.id}
+                          className={cn(
+                            'rounded-xl border px-4 py-2 text-[10px] font-black uppercase tracking-widest transition',
+                            form.personalizationMode === modo.id
+                              ? 'border-brand-accent bg-brand-accent/10 text-brand-accent'
+                              : 'border-white/10 text-white/50 hover:border-white/30',
+                          )}
+                        >
+                          {modo.rotulo}
+                        </button>
+                      ))}
+                    </div>
+                    <p className={cn(hintClass, 'mt-2')}>
+                      Vale para o produto inteiro. Cada variacao pode restringir ainda mais, na aba de variacoes.
+                    </p>
+                  </div>
+
                   <label className="flex min-h-24 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-brand-accent/30 bg-brand-accent/[0.04] px-4 py-5 text-center transition hover:border-brand-accent/70 hover:bg-brand-accent/[0.08]">
                     <ImageIcon className="mb-3 text-brand-accent" size={24} />
                     <span className="text-xs font-black uppercase tracking-widest text-white/60">
@@ -8604,6 +8705,8 @@ type BlocoVitrine =
 
 type AparenciaDaLoja = {
   productCardSize: 'compacto' | 'medio' | 'grande';
+  /** Video ou imagem que corre atras do titulo no topo do site. */
+  heroVideoUrl: string;
   blocks: BlocoVitrine[];
   message?: string;
 };
@@ -8726,6 +8829,7 @@ function CampoDeMidia({
  */
 function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
   const [tamanho, setTamanho] = useState<AparenciaDaLoja['productCardSize']>('medio');
+  const [videoDoTopo, setVideoDoTopo] = useState('');
   const [blocos, setBlocos] = useState<BlocoVitrine[]>([]);
   const [categorias, setCategorias] = useState<Category[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -8737,6 +8841,7 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
     apiCargos<AparenciaDaLoja>('/api/store-appearance')
       .then((dados) => {
         setTamanho(dados.productCardSize || 'medio');
+        setVideoDoTopo(dados.heroVideoUrl || '');
         setBlocos(Array.isArray(dados.blocks) ? dados.blocks : []);
       })
       .catch((e) => setErro(e instanceof Error ? e.message : 'Nao foi possivel carregar a aparencia.'))
@@ -8789,12 +8894,13 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
     try {
       const resposta = await apiCargos<AparenciaDaLoja>('/api/store-appearance', {
         method: 'PUT',
-        body: JSON.stringify({ productCardSize: tamanho, blocks: blocos }),
+        body: JSON.stringify({ productCardSize: tamanho, heroVideoUrl: videoDoTopo, blocks: blocos }),
       });
 
       // O servidor devolve o que de fato gravou: um item sem categoria, por
       // exemplo, nao volta. Melhor a tela mostrar a verdade do banco.
       setTamanho(resposta.productCardSize || 'medio');
+      setVideoDoTopo(resposta.heroVideoUrl || '');
       setBlocos(Array.isArray(resposta.blocks) ? resposta.blocks : []);
       setAviso(resposta.message || 'Aparencia salva.');
     } catch (e) {
@@ -8845,6 +8951,26 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
                 </button>
               ))}
             </div>
+          </div>
+
+          <div className="mt-10 rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+            <span className={fieldLabelClass}>Topo do site</span>
+            <p className="mt-1 mb-4 max-w-2xl text-[11px] font-medium leading-relaxed text-white/40">
+              Video (ou imagem) que corre atras do titulo na primeira tela, mostrando os produtos em uso. Sem
+              nada aqui, o topo fica so com o texto - que e melhor do que uma imagem que nao carrega.
+            </p>
+
+            <CampoDeMidia
+              rotulo="Video ou imagem do topo"
+              valor={videoDoTopo}
+              aceitaVideo
+              onChange={setVideoDoTopo}
+            />
+
+            <p className={cn(hintClass, 'mt-3')}>
+              O video roda mudo e em repeticao. Prefira um corte curto e leve: ele e a primeira coisa que o
+              celular baixa. Com o servidor de arquivos (SFTP) ligado em Integracoes, ele sai da VPS assim que sobe.
+            </p>
           </div>
 
           <div className="mt-10">

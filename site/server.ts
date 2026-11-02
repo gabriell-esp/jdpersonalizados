@@ -71,7 +71,11 @@ async function startServer() {
               defaultSrc: ["'self'"],
               scriptSrc: ["'self'", 'https://connect.facebook.net'],
               connectSrc: ["'self'", 'https://connect.facebook.net', 'https://www.facebook.com'],
-              imgSrc: ["'self'", 'data:', 'https://images.unsplash.com', 'https://www.facebook.com'],
+              // O site nao busca mais imagem de fora: a do topo saiu e o
+              // resto vem do proprio servidor. Menos origem liberada, menos
+              // lugar de onde algo inesperado poderia ser carregado.
+              imgSrc: ["'self'", 'data:', 'https://www.facebook.com'],
+              mediaSrc: ["'self'"],
               styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
               fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
               frameSrc: ["'none'"],
