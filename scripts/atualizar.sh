@@ -301,6 +301,35 @@ if [ -n "$FORA" ]; then
   falhou "a atualizacao foi aplicada, mas nem todo servico voltou"
 fi
 
+# Porta respondendo nao prova que o servico voltou. Um processo da versao
+# anterior que nao morreu continua segurando a porta: a conferencia acima
+# passa, o PM2 fica tentando subir o novo e falhando com "address already in
+# use", e a atualizacao termina dizendo "pronto" com o servico fora. Ja
+# aconteceu - por isso agora tambem se pergunta ao PM2 o que ele acha.
+PARADOS="$(pm2 jlist 2>/dev/null | node -e "
+let entrada = '';
+process.stdin.on('data', (pedaco) => { entrada += pedaco; });
+process.stdin.on('end', () => {
+  try {
+    const fora = JSON.parse(entrada)
+      .filter((proc) => proc.pm2_env && proc.pm2_env.status !== 'online')
+      .map((proc) => proc.name + ' (' + proc.pm2_env.status + ')');
+    if (fora.length) console.log(fora.join(', '));
+  } catch (erro) {
+    /* sem PM2 ou saida inesperada: a conferencia de portas ja passou */
+  }
+});
+" 2>/dev/null)"
+
+if [ -n "$PARADOS" ]; then
+  echo ""
+  echo "O PM2 nao conseguiu manter de pe: $PARADOS"
+  echo "Se o motivo for 'address already in use', sobrou um processo da versao"
+  echo "anterior segurando a porta. Veja quem e e encerre:"
+  echo "  ss -ltnp | grep -E ':(3000|3001|3333|3334)'"
+  falhou "a atualizacao foi aplicada, mas o PM2 tem servico fora do ar"
+fi
+
 concluiu "Atualizado de ${ANTES:0:8} para ${DEPOIS:0:8}"
 
 echo ""
