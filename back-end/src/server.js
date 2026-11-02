@@ -170,7 +170,10 @@ app.use((error, req, res, next) => {
 
 const PORT = process.env.PORT || 3333;
 
-app.listen(PORT, (error) => {
+// Mesma fila de conexoes dos demais. Aqui tambem passam as imagens enquanto
+// elas nao migraram para o servidor de arquivos, e uma vitrine cheia pede
+// varias de uma vez.
+app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096), (error) => {
   if (error) {
     console.error(`Erro ao iniciar servidor na porta ${PORT}:`, error.message);
     process.exit(1);

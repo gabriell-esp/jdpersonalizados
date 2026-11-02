@@ -80,7 +80,12 @@ app.use((error, req, res, next) => {
 
 const PORT = Number(process.env.PORT || 3334);
 
-app.listen(PORT, () => {
+// Fila de conexoes esperando para serem aceitas. O padrao do Node sao 511, e
+// num pico de gente abrindo a loja junto ela estoura - o visitante leva uma
+// conexao recusada, que nem chega a virar pedido nem aparece em log.
+const FILA_DE_CONEXOES = Number(process.env.BACKLOG || 4096);
+
+app.listen(PORT, "0.0.0.0", FILA_DE_CONEXOES, () => {
   console.log(`store-api rodando na porta ${PORT}`);
   console.log(`Banco da loja: ${String(process.env.STORE_DATABASE_URL || "").replace(/:[^:@]*@/, ":****@")}`);
 });

@@ -74,7 +74,9 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // Mesma fila de conexoes da loja: o painel e menos movimentado, mas o
+  // custo de uma fila maior e zero e o de uma pequena e conexao recusada.
+  app.listen(PORT, '0.0.0.0', Number(process.env.BACKLOG || 4096), () => {
     console.log(`Server running at http://localhost:${PORT}`);
     console.log(`Proxying API requests to ${BACKEND_URL}`);
   });

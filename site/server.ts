@@ -298,7 +298,18 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  /**
+   * Fila de conexoes esperando para serem aceitas.
+   *
+   * O padrao do Node sao 511. Quando muita gente abre a loja no mesmo
+   * instante - um disparo de e-mail, um post que viralizou -, cada navegador
+   * abre varias conexoes de uma vez e essa fila estoura. O visitante nao ve
+   * "servidor ocupado": ve a conexao recusada, que e pior, porque nem chega
+   * a virar um pedido e nao aparece em log nenhum.
+   */
+  const FILA_DE_CONEXOES = Number(process.env.BACKLOG || 4096);
+
+  app.listen(PORT, '0.0.0.0', FILA_DE_CONEXOES, () => {
     console.log(`Server running at http://localhost:${PORT}`);
     console.log(`Loja (store-api): ${STORE_API_URL}`);
     console.log(`Imagens: ${UPLOADS_URL}`);
