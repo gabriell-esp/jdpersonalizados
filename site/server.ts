@@ -170,7 +170,20 @@ function proxyTo(baseUrl: string, stripApiPrefix = false) {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT || 3000);
+
+  // A porta vem de uma variavel so deste servico, nunca do PORT generico.
+  // PORT e lido por todo mundo - back-end, loja, painel -, e basta um deles
+  // repassar o proprio ambiente adiante para dois servicos tentarem a mesma
+  // porta: um reinicia para sempre e o outro devolve 502. A loja nao tem .env
+  // proprio para disputar essa variavel, entao nao disputa.
+  const PORT = Number(process.env.SITE_PORT || 3000);
+
+  if (process.env.PORT && Number(process.env.PORT) !== PORT) {
+    console.warn(
+      `[aviso] PORT=${process.env.PORT} veio no ambiente e foi ignorado: a loja usa ${PORT}. ` +
+        'Para mudar, defina SITE_PORT.',
+    );
+  }
   const producao = process.env.NODE_ENV === 'production';
 
   app.disable('x-powered-by');

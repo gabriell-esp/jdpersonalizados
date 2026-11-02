@@ -137,7 +137,24 @@ async function proxyToBackend(req: express.Request, res: express.Response) {
 
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT || 3001);
+
+  // A porta vem de uma variavel so deste servico, nunca do PORT generico.
+  //
+  // PORT e lido por todo mundo: back-end, loja, painel. Basta um deles
+  // repassar o proprio ambiente adiante - e foi o que a atualizacao fazia -
+  // para dois servicos tentarem a mesma porta. O que acontece entao e um
+  // deles reiniciando para sempre, e a tela do outro devolvendo 502.
+  //
+  // O painel nao tem .env proprio para disputar essa variavel, entao a saida
+  // e nao disputar: aqui so vale PAINEL_PORT.
+  const PORT = Number(process.env.PAINEL_PORT || 3001);
+
+  if (process.env.PORT && Number(process.env.PORT) !== PORT) {
+    console.warn(
+      `[aviso] PORT=${process.env.PORT} veio no ambiente e foi ignorado: o painel usa ${PORT}. ` +
+        'Para mudar, defina PAINEL_PORT.',
+    );
+  }
 
   // Atras do Nginx em producao, para o IP real do operador chegar aos limites
   // de taxa do back-end. Fora de producao nao: aqui nao ha Nginx na frente, e
