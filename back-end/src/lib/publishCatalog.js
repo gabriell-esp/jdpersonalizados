@@ -89,11 +89,17 @@ async function publishProduct(productId) {
 
     if (!product || !shouldBeVisible(product)) {
       await store.publishedProduct.deleteMany({ where: { id: productId } });
+      await publishCategories();
+
       return { published: false, removed: true };
     }
 
     const data = toPublished(product);
     await store.publishedProduct.upsert({ where: { id: product.id }, update: data, create: data });
+
+    // O menu da loja so mostra categoria que leva a produto: salvar o ultimo
+    // produto de uma categoria, ou esgotar o estoque dele, muda o menu.
+    await publishCategories();
 
     return { published: true };
   } catch (error) {
@@ -108,10 +114,102 @@ async function unpublishProduct(productId) {
 
   try {
     await store.publishedProduct.deleteMany({ where: { id: productId } });
+    await publishCategories();
+
     return { removed: true };
   } catch (error) {
     console.error(`Falha ao remover o produto ${productId} da loja.`, error.message);
     return { removed: false, error: error.message };
+  }
+}
+
+/**
+ * Publica o menu de categorias da loja.
+ *
+ * A loja montava o menu a partir dos produtos publicados e, por isso, so
+ * enxergava a categoria final de cada um: as subcategorias ocupavam o lugar
+ * das categorias, todas no mesmo nivel. A arvore de verdade esta aqui, no
+ * sistema interno, com pai e filho.
+ *
+ * So entram as categorias que levam a algum produto a venda, direto ou por
+ * uma subcategoria: um caminho que nao leva a nada e pior do que um menu
+ * curto. O menu tem dois niveis, entao uma neta e pendurada na categoria de
+ * cima - e melhor aparecer um nivel acima do que sumir.
+ */
+async function publishCategories() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const [categorias, contagem] = await Promise.all([
+      prisma.category.findMany({
+        select: { id: true, name: true, slug: true, parentId: true },
+        orderBy: { name: "asc" },
+      }),
+      prisma.product.groupBy({
+        by: ["categoryId"],
+        where: { status: "active", stockQuantity: { gt: 0 } },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const porId = new Map(categorias.map((categoria) => [categoria.id, categoria]));
+    const produtosEm = new Map(contagem.map((linha) => [linha.categoryId, linha._count._all]));
+
+    /** Sobe pelos pais ate a categoria de cima. O visto evita ciclo. */
+    const raizDe = (categoria) => {
+      let atual = categoria;
+      const vistos = new Set();
+
+      while (atual.parentId && porId.has(atual.parentId) && !vistos.has(atual.id)) {
+        vistos.add(atual.id);
+        atual = porId.get(atual.parentId);
+      }
+
+      return atual;
+    };
+
+    const raizes = new Map();
+
+    for (const categoria of categorias) {
+      const raiz = raizDe(categoria);
+      if (!raiz.slug) continue;
+
+      if (!raizes.has(raiz.id)) {
+        raizes.set(raiz.id, {
+          name: raiz.name,
+          slug: raiz.slug,
+          proprios: produtosEm.get(raiz.id) || 0,
+          children: [],
+        });
+      }
+
+      if (categoria.id === raiz.id || !categoria.slug) continue;
+
+      const produtos = produtosEm.get(categoria.id) || 0;
+      if (produtos > 0) {
+        raizes.get(raiz.id).children.push({ name: categoria.name, slug: categoria.slug, produtos });
+      }
+    }
+
+    const categories = Array.from(raizes.values())
+      .filter((raiz) => raiz.proprios + raiz.children.reduce((soma, filho) => soma + filho.produtos, 0) > 0)
+      .map((raiz) => ({
+        name: raiz.name,
+        slug: raiz.slug,
+        children: raiz.children.map((filho) => ({ name: filho.name, slug: filho.slug })),
+      }));
+
+    await store.storeSetting.upsert({
+      where: { key: "categories" },
+      update: { value: { categories } },
+      create: { key: "categories", value: { categories } },
+    });
+
+    return { published: true, total: categories.length };
+  } catch (error) {
+    console.error("Falha ao publicar as categorias da loja.", error.message);
+    return { published: false };
   }
 }
 
@@ -252,6 +350,7 @@ async function publishAll() {
   await publishSettings();
   await publishAppearance();
   await publishStorage();
+  await publishCategories();
 
   return { published: visible.length, removed: removed.count, total: products.length };
 }
@@ -323,6 +422,7 @@ async function publishStoreStatus() {
 module.exports = {
   isStoreConfigured,
   publishAll,
+  publishCategories,
   publishPaymentMethods,
   publishProduct,
   publishSettings,

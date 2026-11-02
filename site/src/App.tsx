@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil, Menu } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, ProductVariant } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
@@ -20,7 +20,14 @@ type MarketingConfig = {
   pixelEnabled?: boolean;
 };
 
-type StoreCategory = { name: string; slug: string; parent?: string };
+/**
+ * Categoria do menu, com as subcategorias dentro dela.
+ *
+ * A loja publica a arvore pronta, em dois niveis. Antes o menu era montado a
+ * partir dos produtos, e por isso so via a categoria final de cada um: as
+ * subcategorias ocupavam a fila de cima e as categorias nao apareciam.
+ */
+type StoreCategory = { name: string; slug: string; children?: StoreCategory[] };
 
 // O endereco de um produto e o dominio mais o slug dele, sem prefixo. Entao
 // qualquer palavra solta na raiz pode ser um produto - menos estas, que o
@@ -219,6 +226,7 @@ const Navbar = ({
   activeCategory: string;
 }) => {
   const [scrolled, setScrolled] = useState(false);
+  const [menuAberto, setMenuAberto] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -226,10 +234,20 @@ const Navbar = ({
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  /** Escolher no celular filtra e fecha: o painel cobre a vitrine. */
+  const escolher = (slug: string) => {
+    onSelectCategory(slug);
+    setMenuAberto(false);
+  };
+
+  const estaAtiva = (categoria: StoreCategory) =>
+    activeCategory === categoria.slug ||
+    (categoria.children || []).some((filha) => filha.slug === activeCategory);
+
   return (
     <nav className={cn(
       'fixed top-0 left-0 right-0 z-50 transition-all duration-500 py-4 px-6 md:px-12 flex items-center justify-between',
-      scrolled ? 'bg-black/50 backdrop-blur-md border-b border-white/10 py-3' : 'bg-transparent'
+      scrolled || menuAberto ? 'bg-black/50 backdrop-blur-md border-b border-white/10 py-3' : 'bg-transparent'
     )}>
       {/* A logo volta para o inicio de verdade. Antes ela so trocava a
           pagina, sem limpar o produto aberto nem o endereco: de dentro de um
@@ -244,7 +262,8 @@ const Navbar = ({
       </button>
 
       {/* Categorias vindas do catalogo publicado: antes eram nomes fixos com
-          href="#", que levavam a lugar nenhum */}
+          href="#", que levavam a lugar nenhum. As subcategorias ficam dentro
+          da categoria delas - o lugar de cima e das categorias. */}
       {categories.length > 0 && (
         <div className="hidden items-center gap-8 text-sm font-medium md:flex">
           <button
@@ -258,24 +277,69 @@ const Navbar = ({
           >
             Todos
           </button>
-          {categories.map((item) => (
-            <button
-              key={item.slug}
-              type="button"
-              onClick={() => onSelectCategory(item.slug)}
-              aria-current={activeCategory === item.slug ? 'true' : undefined}
-              className={cn(
-                'rounded text-[10px] font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
-                activeCategory === item.slug ? 'text-brand-accent' : 'text-white/70'
-              )}
-            >
-              {item.name}
-            </button>
-          ))}
+          {categories.map((item) => {
+            const filhas = item.children || [];
+
+            return (
+              <div key={item.slug} className="group relative">
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory(item.slug)}
+                  aria-current={estaAtiva(item) ? 'true' : undefined}
+                  aria-haspopup={filhas.length > 0 ? 'true' : undefined}
+                  className={cn(
+                    'flex items-center gap-1 rounded text-[10px] font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                    estaAtiva(item) ? 'text-brand-accent' : 'text-white/70'
+                  )}
+                >
+                  {item.name}
+                  {filhas.length > 0 && <ChevronDown size={12} aria-hidden="true" />}
+                </button>
+
+                {filhas.length > 0 && (
+                  // O `pt-3` e ponte: sem ele, descer o mouse do nome ate a
+                  // lista passa por um vao sem hover e a lista fecha na cara
+                  // de quem ia clicar.
+                  <div className="invisible absolute left-1/2 top-full z-50 -translate-x-1/2 pt-3 opacity-0 transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
+                    <div className="flex min-w-[13rem] flex-col gap-1 rounded-2xl border border-white/10 bg-black/90 p-2 backdrop-blur-md">
+                      {filhas.map((filha) => (
+                        <button
+                          key={filha.slug}
+                          type="button"
+                          onClick={() => onSelectCategory(filha.slug)}
+                          aria-current={activeCategory === filha.slug ? 'true' : undefined}
+                          className={cn(
+                            'rounded-xl px-3 py-2 text-left text-[10px] font-bold uppercase tracking-widest transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                            activeCategory === filha.slug ? 'text-brand-accent' : 'text-white/70'
+                          )}
+                        >
+                          {filha.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
       <div className="flex items-center gap-4">
+        {/* No celular o menu nao cabia na barra e simplesmente nao existia:
+            quem entrava pelo telefone nao tinha como navegar por categoria. */}
+        {categories.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMenuAberto((aberto) => !aberto)}
+            aria-expanded={menuAberto}
+            aria-label={menuAberto ? 'Fechar o menu de categorias' : 'Abrir o menu de categorias'}
+            className="rounded-full p-2 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent md:hidden"
+          >
+            {menuAberto ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onOpenCart}
@@ -290,6 +354,55 @@ const Navbar = ({
           )}
         </button>
       </div>
+
+      {menuAberto && categories.length > 0 && (
+        <div className="absolute left-0 right-0 top-full max-h-[70vh] overflow-y-auto border-b border-white/10 bg-black/95 px-6 py-5 backdrop-blur-md md:hidden">
+          <button
+            type="button"
+            onClick={() => escolher('')}
+            aria-current={activeCategory === '' ? 'true' : undefined}
+            className={cn(
+              'block w-full rounded-xl py-3 text-left text-xs font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+              activeCategory === '' ? 'text-brand-accent' : 'text-white/70'
+            )}
+          >
+            Todos
+          </button>
+
+          {categories.map((item) => (
+            <div key={item.slug} className="border-t border-white/5 py-1">
+              <button
+                type="button"
+                onClick={() => escolher(item.slug)}
+                aria-current={estaAtiva(item) ? 'true' : undefined}
+                className={cn(
+                  'block w-full rounded-xl py-3 text-left text-xs font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                  estaAtiva(item) ? 'text-brand-accent' : 'text-white/70'
+                )}
+              >
+                {item.name}
+              </button>
+
+              {/* Subcategoria recuada: o desenho do menu e que diz de quem
+                  ela e filha, sem precisar repetir o nome da categoria. */}
+              {(item.children || []).map((filha) => (
+                <button
+                  key={filha.slug}
+                  type="button"
+                  onClick={() => escolher(filha.slug)}
+                  aria-current={activeCategory === filha.slug ? 'true' : undefined}
+                  className={cn(
+                    'block w-full rounded-xl py-2 pl-5 text-left text-[11px] font-medium tracking-wide transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                    activeCategory === filha.slug ? 'text-brand-accent' : 'text-white/45'
+                  )}
+                >
+                  {filha.name}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </nav>
   );
 };
@@ -2422,9 +2535,26 @@ export default function App() {
   const [erroPedido, setErroPedido] = useState('');
   const [pedidoConfirmado, setPedidoConfirmado] = useState<{ reference: string; total: number } | null>(null);
 
-  const categoriaAtual = categories.find((item) => item.slug === activeCategory) || null;
-  const produtosVisiveis = activeCategory
-    ? products.filter((p) => p.categorySlug === activeCategory)
+  /** A escolhida, seja ela uma categoria de cima ou uma subcategoria. */
+  const categoriaAtual =
+    categories.find((item) => item.slug === activeCategory) ||
+    categories.flatMap((item) => item.children || []).find((filha) => filha.slug === activeCategory) ||
+    null;
+
+  // Escolher uma categoria traz tambem o que esta nas subcategorias dela: o
+  // produto mora na subcategoria, e a categoria de cima quase nunca tem
+  // produto direto - filtrar so pelo slug dela mostraria uma vitrine vazia.
+  const slugsVisiveis = (() => {
+    if (!activeCategory) return null;
+
+    const raiz = categories.find((item) => item.slug === activeCategory);
+    if (!raiz) return [activeCategory];
+
+    return [activeCategory, ...(raiz.children || []).map((filha) => filha.slug)];
+  })();
+
+  const produtosVisiveis = slugsVisiveis
+    ? products.filter((p) => p.categorySlug && slugsVisiveis.includes(p.categorySlug))
     : products;
 
   // O titulo da aba sai de um lugar so, a partir do que esta na tela: antes

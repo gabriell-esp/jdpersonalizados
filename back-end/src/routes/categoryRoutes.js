@@ -3,6 +3,7 @@ const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const { slugify } = require("../lib/slug");
+const { publishAll, publishCategories } = require("../lib/publishCatalog");
 
 const router = express.Router();
 
@@ -188,6 +189,15 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
       },
       include: categoryInclude,
     });
+
+    // Renomear troca o slug, e o slug e o que a loja usa para filtrar: sem
+    // republicar, os produtos ficariam apontando para uma categoria que nao
+    // existe mais no menu. Trocar de pai muda a arvore, mas nao os produtos.
+    if (category.slug !== current.slug) {
+      await publishAll();
+    } else {
+      await publishCategories();
+    }
 
     return res.json(mapCategory(category));
   } catch (error) {

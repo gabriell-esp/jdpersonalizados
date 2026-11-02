@@ -22,7 +22,14 @@ router.get("/products", async (req, res) => {
 
   const where = {};
   const categorySlug = String(req.query.category || "").trim();
-  if (categorySlug) where.categorySlug = categorySlug;
+
+  if (categorySlug) {
+    // Pedir uma categoria traz tambem o que esta nas subcategorias dela.
+    // Uma categoria de cima quase nunca tem produto direto: filtrar so pelo
+    // slug dela devolveria uma vitrine vazia.
+    const ramo = await ramoDaCategoria(categorySlug);
+    where.categorySlug = ramo.length > 1 ? { in: ramo } : categorySlug;
+  }
 
   const products = await prisma.publishedProduct.findMany({
     where,
@@ -42,12 +49,21 @@ router.get("/products/:slug", async (req, res) => {
   return res.json(mapProduct(product));
 });
 
-router.get("/categories", async (req, res) => {
-  const status = await storeStatus();
-  if (!status.salesEnabled) return res.json([]);
+/**
+ * Menu de categorias publicado pelo sistema interno, em dois niveis.
+ *
+ * Quando ainda nao foi publicado - sistema antigo, primeira subida -, cai no
+ * jeito velho: a lista achatada tirada dos produtos. Menu sem hierarquia e
+ * pior, mas e melhor do que loja sem menu nenhum.
+ */
+async function arvoreDeCategorias() {
+  const publicado = await prisma.storeSetting.findUnique({ where: { key: "categories" } });
+  const lista = publicado?.value?.categories;
+
+  if (Array.isArray(lista)) return lista;
 
   const products = await prisma.publishedProduct.findMany({
-    select: { categoryName: true, categorySlug: true, parentCategory: true },
+    select: { categoryName: true, categorySlug: true },
   });
 
   const categories = new Map();
@@ -56,12 +72,29 @@ router.get("/categories", async (req, res) => {
       categories.set(product.categorySlug, {
         name: product.categoryName,
         slug: product.categorySlug,
-        parent: product.parentCategory,
+        children: [],
       });
     }
   }
 
-  return res.json(Array.from(categories.values()));
+  return Array.from(categories.values());
+}
+
+/** A categoria pedida mais as subcategorias dela. */
+async function ramoDaCategoria(slug) {
+  const arvore = await arvoreDeCategorias();
+  const raiz = arvore.find((categoria) => categoria.slug === slug);
+
+  if (!raiz) return [slug];
+
+  return [slug, ...(raiz.children || []).map((filho) => filho.slug)];
+}
+
+router.get("/categories", async (req, res) => {
+  const status = await storeStatus();
+  if (!status.salesEnabled) return res.json([]);
+
+  return res.json(await arvoreDeCategorias());
 });
 
 // Configuracoes publicas publicadas pelo sistema interno (ex.: pixel)
