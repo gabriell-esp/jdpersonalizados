@@ -353,11 +353,42 @@ const PROVIDERS = {
       try {
         // Escrever e o que importa: conseguir entrar e nao poder gravar daria
         // um "conectado" enganoso, e a falha so apareceria no primeiro upload.
-        if (!(await sftp.exists(pasta))) await sftp.mkdir(pasta, true);
+        if (!(await sftp.exists(pasta))) {
+          try {
+            await sftp.mkdir(pasta, true);
+          } catch (erro) {
+            // Entrou mas nao pode criar a pasta. As duas causas de sempre:
+            // a pasta nao existe e o usuario nao manda na raiz, ou ele esta
+            // preso em outra pasta e nunca vera este caminho. "Permission
+            // denied" sozinho nao separa as duas - e sem separar nao da para
+            // saber se o conserto e no storage ou no .env.
+            let onde = "";
+
+            try {
+              onde = await sftp.cwd();
+            } catch {
+              /* nem isso o servidor respondeu */
+            }
+
+            throw new Error(
+              `Conectou como ${conexao.username}@${conexao.host}, mas nao pode criar ${pasta}` +
+                (onde ? ` (o usuario entra em "${onde}")` : "") +
+                ". Crie a pasta no servidor de arquivos e de a posse ao usuario, ou aponte em " +
+                "STORAGE_SFTP_DIR um caminho onde ele ja possa gravar.",
+            );
+          }
+        }
 
         const teste = `${pasta}/.teste-jd-${Date.now()}`;
-        await sftp.put(Buffer.from("ok"), teste);
-        await sftp.delete(teste);
+
+        try {
+          await sftp.put(Buffer.from("ok"), teste);
+          await sftp.delete(teste);
+        } catch (erro) {
+          throw new Error(
+            `A pasta ${pasta} existe, mas ${conexao.username} nao consegue gravar nela: ${erro.message}`,
+          );
+        }
 
         return `Conectado como ${conexao.username}@${conexao.host} e gravando em ${pasta}.`;
       } finally {
