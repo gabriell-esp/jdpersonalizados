@@ -1,5 +1,6 @@
 const { storeDb } = require("../lib/storeDb");
-const { createCharge, emitInvoice } = require("../lib/asaas");
+const { createCharge } = require("../lib/asaas");
+const { emitirNota } = require("../lib/notaFiscal");
 const { confirmationEmail, invoiceEmail, paymentEmail, sendEmail } = require("../lib/mailer");
 
 // Fluxo do pedido da loja, em tres marcos:
@@ -92,7 +93,7 @@ async function issueInvoice(order) {
 
   if (!order.invoiceId) {
     try {
-      const nota = await emitInvoice(order);
+      const nota = await emitirNota(order);
       atualizado = await store.storeOrder.update({
         where: { id: order.id },
         data: { invoiceId: nota.invoiceId, invoiceUrl: nota.invoiceUrl, invoiceStatus: nota.status || "issued" },

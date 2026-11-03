@@ -104,32 +104,167 @@ const PROVIDERS = {
     },
   },
 
-  asaas_invoices: {
-    label: "Asaas - Notas Fiscais",
-    description: "Emissao de nota fiscal de servico pela mesma conta Asaas.",
-    secretLabel: "Chave de API (deixe vazio para usar a de Pagamentos)",
-    docsUrl: "https://docs.asaas.com",
-    inheritsFrom: "asaas_payments",
+  // A nota fiscal do Asaas saiu daqui: a conta nao tem esse recurso, e uma
+  // integracao que nunca poderia funcionar so atrapalha quem configura. Quem
+  // emite agora e a Spedy, logo abaixo.
+
+  mercado_pago: {
+    label: "Mercado Pago - Pagamentos",
+    description: "Cobranca por PIX, boleto e cartao pelo Checkout Pro.",
+    secretLabel: "Access Token (comeca com APP_USR- ou TEST-)",
+    docsUrl: "https://www.mercadopago.com.br/developers/pt/reference",
     fields: [
-      { key: "municipalServiceCode", label: "Codigo do servico municipal", type: "text" },
-      { key: "municipalServiceName", label: "Descricao do servico", type: "text" },
+      {
+        key: "publicKey",
+        label: "Public Key (usada no navegador do cliente)",
+        type: "text",
+      },
+      {
+        key: "notificationUrl",
+        label: "URL de notificacao (webhook)",
+        type: "text",
+      },
     ],
-    baseUrl: (environment) =>
-      environment === "production" ? "https://api.asaas.com/v3" : "https://api-sandbox.asaas.com/v3",
+    // A mesma base nos dois ambientes: o que separa producao de teste no
+    // Mercado Pago e o token, nao o endereco.
+    baseUrl: () => "https://api.mercadopago.com",
     check: async ({ secret, baseUrl }) => {
-      const response = await fetch(`${baseUrl}/invoices?limit=1`, {
-        headers: { access_token: secret, accept: "application/json" },
+      // Consulta de leitura, sem efeito nenhum na conta: so serve para saber
+      // se o token e aceito. Criar uma preferencia para testar deixaria lixo
+      // na conta do lojista a cada clique em "Testar conexao".
+      const response = await fetch(`${baseUrl}/v1/payment_methods`, {
+        headers: { authorization: `Bearer ${secret}`, accept: "application/json" },
         signal: AbortSignal.timeout(15000),
       });
 
       const body = await response.json().catch(() => ({}));
 
-      if (!response.ok) {
-        const detail = body?.errors?.[0]?.description || `HTTP ${response.status}`;
-        throw new Error(detail);
+      // Token errado no Mercado Pago volta como 400 com "invalid_token", e
+      // nao como 401: sem tratar isso, a tela mostraria "invalid_token" seco
+      // e quem esta configurando nao saberia se o problema e a chave ou a
+      // conta.
+      const recusou =
+        response.status === 401 ||
+        response.status === 403 ||
+        /invalid[ _-]?token|unauthorized/i.test(String(body?.message || body?.error || ""));
+
+      if (recusou) {
+        throw new Error("O Mercado Pago recusou o Access Token. Confira se e o da aplicacao, e nao a Public Key.");
       }
 
-      return "Conectado ao servico de notas fiscais.";
+      if (!response.ok) {
+        throw new Error(body?.message || `HTTP ${response.status}`);
+      }
+
+      const quantos = Array.isArray(body) ? body.length : 0;
+      const teste = String(secret).startsWith("TEST-");
+
+      return `Conectado${teste ? " em modo de teste" : ""}. ${quantos} meio(s) de pagamento liberado(s) na conta.`;
+    },
+  },
+
+  infinitepay: {
+    label: "InfinitePay - Pagamentos",
+    description: "Cobranca por link de checkout, com PIX, boleto e cartao.",
+    secretLabel: "Chave de API (comeca com inchk_)",
+    docsUrl: "https://www.infinitepay.io/checkout-documentacao",
+    fields: [
+      {
+        key: "handle",
+        label: "InfiniteTag da conta, sem o cifrao (ex.: minhaloja)",
+        type: "text",
+      },
+      { key: "webhookUrl", label: "URL de notificacao (webhook)", type: "text" },
+    ],
+    baseUrl: () => "https://api.checkout.infinitepay.io",
+    check: async ({ secret, baseUrl, settings }) => {
+      const handle = String(settings?.handle || "").trim().replace(/^\$/, "");
+      if (!handle) throw new Error("Informe a InfiniteTag da conta.");
+
+      // Consulta de um pagamento que nao existe. E a unica chamada de leitura
+      // que a API oferece, e serve bem: ela confere a chave E se a InfiniteTag
+      // pertence a essa chave. Criar um link para testar deixaria uma cobranca
+      // de verdade para tras.
+      const response = await fetch(`${baseUrl}/payment_check`, {
+        method: "POST",
+        headers: {
+          "x-api-key": secret,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({
+          handle,
+          order_nsu: `teste-jd-${Date.now()}`,
+          transaction_nsu: "",
+          slug: "",
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (response.status === 401) throw new Error("A InfinitePay recusou a chave de API.");
+      if (response.status === 403) {
+        throw new Error(`A InfiniteTag "${handle}" nao pertence a conta desta chave de API.`);
+      }
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => "");
+        throw new Error(body.slice(0, 200) || `HTTP ${response.status}`);
+      }
+
+      // Responder que o pagamento inventado nao existe e o resultado certo:
+      // prova que a chave e a InfiniteTag conversam.
+      return `Conectado a conta ${handle}.`;
+    },
+  },
+
+  spedy_invoices: {
+    label: "Spedy - Notas Fiscais",
+    description: "Emissao de NF-e, NFC-e e NFS-e.",
+    secretLabel: "Chave de API da empresa (X-Api-Key)",
+    docsUrl: "https://docs.spedy.com.br/reference/introducao",
+    fields: [
+      {
+        key: "companyId",
+        label: "ID da empresa emitente na Spedy (vazio usa a primeira da conta)",
+        type: "text",
+      },
+    ],
+    baseUrl: (environment) =>
+      environment === "production" ? "https://api.spedy.com.br" : "https://sandbox-api.spedy.com.br",
+    check: async ({ baseUrl, secret, settings }) => {
+      // Cada ambiente tem a propria chave na Spedy: a de homologacao nao
+      // funciona em producao e vice-versa. Listar as empresas e leitura pura
+      // e confirma de uma vez a chave e o ambiente.
+      const response = await fetch(`${baseUrl}/v1/companies`, {
+        headers: { "x-api-key": secret, accept: "application/json" },
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        throw new Error("A Spedy recusou a chave de API. Confira se ela e a do ambiente selecionado.");
+      }
+
+      const body = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(body?.message || body?.title || `HTTP ${response.status}`);
+      }
+
+      const empresas = Array.isArray(body?.items) ? body.items : [];
+      if (empresas.length === 0) {
+        throw new Error("A chave funciona, mas nao ha empresa cadastrada na Spedy para emitir.");
+      }
+
+      const escolhida = String(settings?.companyId || "").trim();
+
+      if (escolhida && !empresas.some((empresa) => empresa.id === escolhida)) {
+        throw new Error(`A conta nao tem a empresa ${escolhida}. Deixe o campo vazio para usar a primeira.`);
+      }
+
+      const emitente = empresas.find((empresa) => empresa.id === escolhida) || empresas[0];
+      const nome = emitente?.legalName || emitente?.name || emitente?.id || "";
+
+      return `Conectado${nome ? ` a empresa ${nome}` : ""}. ${empresas.length} empresa(s) na conta.`;
     },
   },
 

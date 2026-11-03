@@ -110,28 +110,8 @@ async function getCharge(paymentId) {
   return data;
 }
 
-/** Emite a nota fiscal de servico do pedido. */
-async function emitInvoice(order) {
-  // Os dados do servico municipal vem da tela de integracoes e precisam estar
-  // em maos antes de montar o corpo da requisicao.
-  const config = await loadProvider("asaas_invoices");
-  if (!config.ready) throw Object.assign(new Error(config.reason), { notConfigured: true });
+// A emissao de nota saiu daqui: a conta Asaas nao tem esse recurso, entao a
+// integracao nunca poderia funcionar. Quem emite agora e a Spedy, em
+// lib/notaFiscal.js.
 
-  const { data } = await asaasRequest("asaas_invoices", "/invoices", {
-    method: "POST",
-    body: {
-      payment: order.paymentId,
-      serviceDescription: `Pedido ${order.reference} - produtos personalizados`,
-      observations: order.notes || undefined,
-      value: Number(order.total),
-      deductions: 0,
-      effectiveDate: new Date().toISOString().slice(0, 10),
-      municipalServiceCode: config.settings.municipalServiceCode || undefined,
-      municipalServiceName: config.settings.municipalServiceName || undefined,
-    },
-  });
-
-  return { invoiceId: data.id, invoiceUrl: data.pdfUrl || data.xmlUrl || "", status: data.status };
-}
-
-module.exports = { createCharge, emitInvoice, getCharge };
+module.exports = { createCharge, getCharge };
