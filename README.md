@@ -245,6 +245,29 @@ O endereço público é publicado no banco da loja para o site liberá-lo na
 política de segurança de conteúdo. Credencial nenhuma sai do sistema interno —
 e o endereço interno do servidor de arquivos também não.
 
+## Frete (Melhor Envio)
+
+A loja cota o frete sozinha assim que o cliente completa o CEP no checkout.
+
+O pedido de cotação vai do site para o **sistema interno** (`/frete/cotar`), não
+para a store-api: é no sistema interno que mora o token do Melhor Envio, e ele
+não atravessa para o lado exposto. Do navegador sai apenas o CEP e **produto +
+quantidade** — medida, peso e preço são lidos do cadastro, deste lado. Aceitar
+medidas do navegador seria deixar qualquer um pedir frete de geladeira pagando
+preço de caneta.
+
+A rota é pública e tem limite próprio (`FRETE_LIMITE_POR_MINUTO`, padrão 30 por
+minuto por visitante), mais apertado que o teto geral: cada cotação é uma
+chamada paga a um terceiro.
+
+**Produto sem medida não é cotado.** O comprimento, a largura, a altura e o peso
+precisam estar no cadastro; faltando qualquer um, o produto não entra na
+cotação e o motivo fica no log, com o nome do produto.
+
+O frete escolhido é gravado no pedido e entra no total. O que vem do navegador
+diz **qual** opção foi escolhida; o preço vai junto só para o registro do que
+foi mostrado ao cliente.
+
 ## Teste de carga
 
 O script fica em `scripts/carga/vitrine.js` e roda com o

@@ -31,6 +31,7 @@ const sellerRoutes = require("./routes/sellerRoutes");
 const integrationRoutes = require("./routes/integrationRoutes");
 const systemRoutes = require("./routes/systemRoutes");
 const shippingRoutes = require("./routes/shippingRoutes");
+const freteRoutes = require("./routes/freteRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
 const storageRoutes = require("./routes/storageRoutes");
 const { processPendingOrders } = require("./services/orderFlow");
@@ -177,6 +178,11 @@ app.use("/api/system", systemRoutes);
 
 // Frete e etiquetas. O callback do OAuth mora aqui e e publico de proposito.
 app.use("/api/shipping", shippingRoutes);
+
+// Cotacao de frete da loja. Publica de proposito: o token do Melhor Envio
+// mora aqui e nao atravessa para o lado exposto. Tem limite proprio, mais
+// apertado, porque cada cotacao e uma chamada paga a um terceiro.
+app.use("/frete", freteRoutes);
 app.use("/webhooks", webhookRoutes);
 app.use("/email-config", emailConfigRoutes);
 

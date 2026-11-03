@@ -71,7 +71,10 @@ const UPLOADS_URL = process.env.UPLOADS_URL || 'http://127.0.0.1:3333';
 
 // Rotas do backend expostas atraves deste servidor (API e imagens de produtos).
 const STORE_ROUTES = ['/api'];
-const UPLOAD_ROUTES = ['/uploads'];
+// As imagens e a cotacao de frete vem do sistema interno, nao da loja: e la
+// que mora o token do Melhor Envio, e ele nao atravessa para este lado. O que
+// passa por aqui e so o CEP e o que esta no carrinho.
+const UPLOAD_ROUTES = ['/uploads', '/frete'];
 
 /**
  * Dominio do servidor de arquivos, quando o suporte liga o SFTP no painel.

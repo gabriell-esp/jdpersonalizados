@@ -26,6 +26,44 @@ function onlyDigits(value) {
 }
 
 /**
+ * Frete escolhido no checkout, no formato em que e gravado.
+ *
+ * O que vem do navegador diz QUAL opcao foi escolhida; o preco vai junto so
+ * para o registro do que foi mostrado ao cliente. Quem confirma quanto custa
+ * e o sistema interno, que cota de novo antes de cobrar - esta API nao fala
+ * com a transportadora e nao teria como conferir.
+ *
+ * Por isso o preco e limitado: sem teto, um pedido forjado com frete de um
+ * milhao viraria um total de um milhao no registro.
+ */
+const TETO_DO_FRETE = 9999;
+
+function freteEscolhido(bruto) {
+  const vazio = {
+    shippingServiceId: null,
+    shippingCompany: "",
+    shippingService: "",
+    shippingPrice: 0,
+    shippingDeadline: null,
+  };
+
+  if (!bruto || typeof bruto !== "object") return vazio;
+
+  const preco = Number(bruto.price);
+  const servico = Number(bruto.serviceId);
+
+  if (!Number.isFinite(preco) || preco < 0 || preco > TETO_DO_FRETE) return vazio;
+
+  return {
+    shippingServiceId: Number.isFinite(servico) ? Math.trunc(servico) : null,
+    shippingCompany: String(bruto.company || "").trim().slice(0, 60),
+    shippingService: String(bruto.service || "").trim().slice(0, 60),
+    shippingPrice: Number(preco.toFixed(2)),
+    shippingDeadline: Number.isFinite(Number(bruto.deadline)) ? Math.trunc(Number(bruto.deadline)) : null,
+  };
+}
+
+/**
  * Grava o pedido com um codigo que ninguem mais tem.
  *
  * O codigo junta o instante com um sorteio curto, e o campo e unico no banco.
@@ -185,6 +223,7 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
     }
 
     const { items, subtotal } = await buildItems(body.items);
+    const frete = freteEscolhido(body.shipping);
 
     const order = await criarComReferenciaUnica({
       customerName,
@@ -197,8 +236,9 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
       marketingOptIn: body.marketingOptIn === true,
       items,
       subtotal,
-      total: subtotal,
+      total: subtotal + frete.shippingPrice,
       notes: String(body.notes || "").trim().slice(0, 500),
+      ...frete,
     });
 
     // Devolve o minimo: o cliente so precisa da referencia e do total

@@ -1736,6 +1736,104 @@ type CheckoutFormData = {
   zip: string;
   acceptedTerms: boolean;
   marketingOptIn: boolean;
+  /** Frete escolhido. O preco vai junto so para o resumo; quem manda e o servidor. */
+  frete?: OpcaoDeFrete | null;
+};
+
+/** Uma opcao de entrega devolvida pela cotacao. */
+type OpcaoDeFrete = {
+  id: number;
+  nome: string;
+  empresa: string;
+  preco: number;
+  prazoEmDias: number | null;
+};
+
+const prazoEmTexto = (dias: number | null) => {
+  if (!dias || dias < 1) return '';
+  return dias === 1 ? 'em 1 dia util' : `em ate ${dias} dias uteis`;
+};
+
+/**
+ * Cotacao do frete para o CEP digitado.
+ *
+ * Pergunta ao sistema interno, nao a loja: e la que mora a credencial do
+ * Melhor Envio. Daqui sai apenas o CEP e o que esta no carrinho - medida,
+ * peso e preco do produto sao lidos do cadastro, do outro lado.
+ *
+ * Espera o CEP parar de mudar antes de perguntar: cada cotacao e uma chamada
+ * paga a um terceiro, e digitar oito digitos dispararia oito.
+ */
+const useCotacaoDeFrete = (cep: string, items: CartItem[]) => {
+  const [opcoes, setOpcoes] = useState<OpcaoDeFrete[]>([]);
+  const [cotando, setCotando] = useState(false);
+  const [erro, setErro] = useState('');
+
+  // O carrinho vira texto para o efeito nao disparar a cada redesenho: o que
+  // importa para o frete e produto e quantidade, nada mais.
+  const carrinho = items
+    .map((item) => `${item.id}:${item.quantity}`)
+    .sort()
+    .join(',');
+
+  const limpo = cep.replace(/\D/g, '');
+
+  useEffect(() => {
+    if (limpo.length !== 8 || !carrinho) {
+      setOpcoes([]);
+      setErro('');
+      return;
+    }
+
+    let valendo = true;
+    setCotando(true);
+    setErro('');
+
+    const relogio = window.setTimeout(async () => {
+      try {
+        const itens = carrinho.split(',').map((parte) => {
+          const [produtoId, quantidade] = parte.split(':');
+          return { produtoId, quantidade: Number(quantidade) || 1 };
+        });
+
+        const resposta = await fetch('/frete/cotar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cep: limpo, itens }),
+        });
+
+        const dados = (await resposta.json().catch(() => ({}))) as {
+          opcoes?: OpcaoDeFrete[];
+          message?: string;
+        };
+
+        if (!valendo) return;
+
+        if (!resposta.ok) {
+          setOpcoes([]);
+          setErro(dados.message || 'Nao foi possivel calcular o frete agora.');
+          return;
+        }
+
+        setOpcoes(Array.isArray(dados.opcoes) ? dados.opcoes : []);
+        setErro(dados.opcoes?.length === 0 ? dados.message || 'Nenhuma transportadora atende este CEP.' : '');
+      } catch {
+        if (valendo) {
+          setOpcoes([]);
+          setErro('Nao foi possivel falar com a transportadora. Tente de novo em instantes.');
+        }
+      } finally {
+        if (valendo) setCotando(false);
+      }
+    }, 700);
+
+    return () => {
+      valendo = false;
+      window.clearTimeout(relogio);
+    };
+  }, [limpo, carrinho]);
+
+  return { opcoes, cotando, erro };
 };
 
 const checkoutFieldClass =
@@ -1796,8 +1894,23 @@ const Checkout = ({
     zip: '',
     acceptedTerms: false,
     marketingOptIn: false,
+    frete: null,
   });
-  const total = cartTotal(items);
+
+  const { opcoes: opcoesDeFrete, cotando: cotandoFrete, erro: erroDoFrete } = useCotacaoDeFrete(formData.zip, items);
+
+  // Trocar de CEP invalida a escolha anterior: o preco era daquele destino.
+  useEffect(() => {
+    setFormData((atual) => {
+      if (!atual.frete) return atual;
+      if (opcoesDeFrete.some((opcao) => opcao.id === atual.frete?.id)) return atual;
+
+      return { ...atual, frete: null };
+    });
+  }, [opcoesDeFrete]);
+
+  const subtotal = cartTotal(items);
+  const total = subtotal + (formData.frete?.preco || 0);
   const isCnpj = formData.documentType === 'cnpj';
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -1951,6 +2064,57 @@ const Checkout = ({
                 />
               </CheckoutField>
             </div>
+
+            {/* A cotacao aparece sozinha quando o CEP fica completo. Pedir um
+                clique em "calcular" so adiciona um passo: o CEP ja esta ali. */}
+            {formData.zip.replace(/\D/g, '').length === 8 && (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5" aria-live="polite">
+                <h3 className="mb-3 text-sm font-bold uppercase tracking-widest text-gray-200">Entrega</h3>
+
+                {cotandoFrete && <p className="text-sm text-gray-400">Calculando o frete para este CEP...</p>}
+
+                {!cotandoFrete && erroDoFrete && <p className="text-sm text-amber-200">{erroDoFrete}</p>}
+
+                {!cotandoFrete && opcoesDeFrete.length > 0 && (
+                  <div className="space-y-2">
+                    {opcoesDeFrete.map((opcao) => {
+                      const escolhida = formData.frete?.id === opcao.id;
+
+                      return (
+                        <label
+                          key={opcao.id}
+                          className={cn(
+                            'flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 transition-colors',
+                            escolhida
+                              ? 'border-brand-accent/60 bg-brand-accent/10'
+                              : 'border-white/10 hover:border-white/25',
+                          )}
+                        >
+                          <input
+                            type="radio"
+                            name="frete"
+                            value={opcao.id}
+                            checked={escolhida}
+                            onChange={() => set('frete', opcao)}
+                            className="h-4 w-4 accent-brand-accent"
+                          />
+
+                          <span className="flex-1 text-sm">
+                            <span className="font-bold">{opcao.empresa}</span>{' '}
+                            <span className="text-gray-300">{opcao.nome}</span>
+                            {opcao.prazoEmDias ? (
+                              <span className="block text-xs text-gray-400">{prazoEmTexto(opcao.prazoEmDias)}</span>
+                            ) : null}
+                          </span>
+
+                          <span className="font-bold text-brand-accent">R$ {opcao.preco.toFixed(2)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </fieldset>
 
           <fieldset className="space-y-4">
@@ -2082,9 +2246,24 @@ const Checkout = ({
             </ul>
             <div className="space-y-2 border-t border-white/10 pt-6">
               <div className="flex justify-between text-sm text-gray-300">
-                <span>Frete</span>
-                <span className="font-bold text-brand-accent">A combinar</span>
+                <span>Produtos</span>
+                <span className="font-bold">R$ {subtotal.toFixed(2)}</span>
               </div>
+              <div className="flex justify-between text-sm text-gray-300">
+                <span>Frete</span>
+                <span className="font-bold text-brand-accent">
+                  {formData.frete
+                    ? `R$ ${formData.frete.preco.toFixed(2)}`
+                    : cotandoFrete
+                      ? 'Calculando...'
+                      : 'Informe o CEP'}
+                </span>
+              </div>
+              {formData.frete && (
+                <p className="text-xs text-gray-400">
+                  {formData.frete.empresa} {formData.frete.nome} {prazoEmTexto(formData.frete.prazoEmDias)}
+                </p>
+              )}
               <div className="flex justify-between pt-2 text-2xl font-bold">
                 <span>Total</span>
                 <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
@@ -2864,6 +3043,18 @@ export default function App() {
       })),
       acceptedTerms: checkoutData.acceptedTerms,
       marketingOptIn: checkoutData.marketingOptIn,
+      // So qual opcao foi escolhida. O preco vai junto para o registro, mas
+      // quem decide quanto custa e o servidor - o que vem do navegador nunca
+      // define valor a cobrar.
+      shipping: checkoutData.frete
+        ? {
+            serviceId: checkoutData.frete.id,
+            company: checkoutData.frete.empresa,
+            service: checkoutData.frete.nome,
+            price: checkoutData.frete.preco,
+            deadline: checkoutData.frete.prazoEmDias,
+          }
+        : null,
     };
 
     try {
