@@ -1,5 +1,7 @@
+const prisma = require("../lib/prisma");
 const { storeDb } = require("../lib/storeDb");
 const { createCharge } = require("../lib/asaas");
+const melhorEnvio = require("../lib/melhorEnvio");
 const { emitirNota } = require("../lib/notaFiscal");
 const { confirmationEmail, invoiceEmail, paymentEmail, sendEmail } = require("../lib/mailer");
 
@@ -19,18 +21,103 @@ function jaEnviou(order, chave) {
   return Boolean((order.emailsSent || {})[chave]);
 }
 
+/**
+ * Confere o frete antes de cobrar.
+ *
+ * O preco mostrado no checkout foi cotado no navegador do cliente e pode ter
+ * envelhecido - tabela reajustada, promocao da transportadora encerrada. Como
+ * a cobranca e feita aqui, aqui e o ultimo lugar onde ainda da para acertar o
+ * valor: depois dela o cliente ja viu o boleto.
+ *
+ * Diferenca pequena nao mexe em nada. Abaixo do limite, remexer no total de um
+ * pedido por alguns centavos causa mais confusao do que resolve - e a loja ja
+ * avisa que o frete e confirmado junto com o link de pagamento.
+ *
+ * Falha na cotacao nao segura o pedido: vale o que foi cotado no checkout. Um
+ * pedido parado porque a transportadora esta fora do ar e pior do que um frete
+ * alguns centavos defasado.
+ */
+const DIFERENCA_QUE_IMPORTA = 0.5;
+
+async function reconferirFrete(order) {
+  const store = storeDb();
+
+  if (!order.shippingServiceId || !order.postalCode) return order;
+
+  try {
+    const opcoes = await melhorEnvio.cotar({
+      cepDestino: order.postalCode,
+      itens: await itensParaCotacao(order),
+    });
+
+    const escolhida = opcoes.find((opcao) => opcao.id === order.shippingServiceId);
+
+    if (!escolhida) {
+      console.error(
+        `[pedido ${order.reference}] a opcao de frete escolhida nao esta mais disponivel; ` +
+          "mantido o valor do checkout.",
+      );
+      return order;
+    }
+
+    const antes = Number(order.shippingPrice) || 0;
+    if (Math.abs(escolhida.preco - antes) < DIFERENCA_QUE_IMPORTA) return order;
+
+    const subtotal = Number(order.subtotal) || 0;
+
+    console.log(
+      `[pedido ${order.reference}] frete reconferido: ${antes.toFixed(2)} -> ${escolhida.preco.toFixed(2)}`,
+    );
+
+    return store.storeOrder.update({
+      where: { id: order.id },
+      data: {
+        shippingPrice: escolhida.preco,
+        // Arredondado aqui, nao no banco: somar dinheiro em ponto flutuante
+        // da 227.10000000000002, e contar com a coluna para limpar isso e
+        // deixar o certo depender de um detalhe de outra camada.
+        total: Number((subtotal + escolhida.preco).toFixed(2)),
+      },
+    });
+  } catch (error) {
+    console.error(`[pedido ${order.reference}] nao foi possivel reconferir o frete:`, error.message);
+    return order;
+  }
+}
+
+/** Produtos do pedido com as medidas do cadastro, para cotar de novo. */
+async function itensParaCotacao(order) {
+  const itens = Array.isArray(order.items) ? order.items : [];
+  const quantidadePorProduto = new Map();
+
+  for (const item of itens) {
+    const id = String(item?.productId || "");
+    const quantidade = Math.floor(Number(item?.quantity) || 0);
+
+    if (!id || quantidade < 1) continue;
+    quantidadePorProduto.set(id, (quantidadePorProduto.get(id) || 0) + quantidade);
+  }
+
+  const produtos = await prisma.product.findMany({
+    where: { id: { in: [...quantidadePorProduto.keys()] } },
+    select: { id: true, name: true, length: true, width: true, height: true, weight: true, salePrice: true },
+  });
+
+  return produtos.map((produto) => ({ produto, quantidade: quantidadePorProduto.get(produto.id) }));
+}
+
 /** Marco 1: cobranca + e-mail de pagamento. */
 async function preparePayment(order) {
   const store = storeDb();
   if (!store) return { ok: false, reason: "Loja nao configurada." };
 
-  let atualizado = order;
+  let atualizado = await reconferirFrete(order);
 
-  if (!order.paymentId) {
+  if (!atualizado.paymentId) {
     try {
-      const cobranca = await createCharge(order);
+      const cobranca = await createCharge(atualizado);
       atualizado = await store.storeOrder.update({
-        where: { id: order.id },
+        where: { id: atualizado.id },
         data: {
           paymentId: cobranca.paymentId,
           paymentUrl: cobranca.paymentUrl,

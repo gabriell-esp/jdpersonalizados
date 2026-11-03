@@ -16,6 +16,7 @@ import {
   EyeOff,
   FileText,
   HardDrive,
+  Truck,
   Image as ImageIcon,
   Inbox,
   KeyRound,
@@ -3179,9 +3180,25 @@ function OrderManagement({
                       </div>
                     )}
 
-                    {(order.address || order.notes || Number(order.discount) > 0) && (
+                    {(order.address || order.notes || order.frete || Number(order.discount) > 0) && (
                       <div className="grid gap-2 text-xs font-medium leading-relaxed text-white/45">
                         {order.address && <div>Entrega: {order.address}</div>}
+                        {/* Quem prepara o pacote precisa saber por qual
+                            transportadora ele sai e o prazo prometido. */}
+                        {order.frete && (
+                          <div className="flex flex-wrap items-center gap-x-2 text-brand-accent/80">
+                            <Truck size={13} aria-hidden="true" />
+                            <span className="font-bold">
+                              {order.frete.empresa} {order.frete.servico}
+                            </span>
+                            <span>{currency.format(order.frete.preco)}</span>
+                            {order.frete.prazoEmDias ? (
+                              <span className="text-white/35">
+                                · {order.frete.prazoEmDias} dia(s) util(eis)
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
                         {Number(order.discount) > 0 && <div>Desconto: {currency.format(Number(order.discount))}</div>}
                         {order.notes && <div>Observacoes: {order.notes}</div>}
                       </div>

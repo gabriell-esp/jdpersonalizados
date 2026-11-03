@@ -264,9 +264,17 @@ chamada paga a um terceiro.
 precisam estar no cadastro; faltando qualquer um, o produto não entra na
 cotação e o motivo fica no log, com o nome do produto.
 
-O frete escolhido é gravado no pedido e entra no total. O que vem do navegador
-diz **qual** opção foi escolhida; o preço vai junto só para o registro do que
-foi mostrado ao cliente.
+O frete escolhido é gravado no pedido e **reconferido antes de cobrar**: o preço
+visto no checkout pode ter envelhecido, e a cobrança é o último lugar onde ainda
+dá para acertar. Diferença abaixo de R$ 0,50 não mexe em nada, e falha na
+cotação mantém o valor do checkout — pedido parado porque a transportadora está
+fora do ar é pior que frete alguns centavos defasado.
+
+O que vem do navegador diz **qual** opção foi escolhida; o preço vai junto só
+para o registro do que foi mostrado ao cliente.
+
+No painel, cada pedido da loja mostra a transportadora, o serviço, o valor e o
+prazo — quem prepara o pacote precisa saber por onde ele sai.
 
 ## Teste de carga
 

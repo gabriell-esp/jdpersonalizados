@@ -227,6 +227,13 @@ export interface Order {
   notes?: string;
   customerType?: 'cpf' | 'cnpj';
   customerDocument?: string;
+  /** Entrega escolhida no checkout da loja. Nulo em venda de balcao. */
+  frete?: {
+    empresa: string;
+    servico: string;
+    preco: number;
+    prazoEmDias: number | null;
+  } | null;
 }
 
 export interface Invoice {

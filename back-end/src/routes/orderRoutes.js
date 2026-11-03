@@ -240,6 +240,16 @@ function mapStoreOrder(order) {
     sellerId: null,
     commissionPercent: 0,
     commissionValue: 0,
+    // Entrega escolhida no checkout. Quem prepara o pacote precisa saber por
+    // qual transportadora ele sai e em quanto tempo foi prometido.
+    frete: order.shippingServiceId
+      ? {
+          empresa: order.shippingCompany || "",
+          servico: order.shippingService || "",
+          preco: Number(order.shippingPrice) || 0,
+          prazoEmDias: order.shippingDeadline ?? null,
+        }
+      : null,
   };
 }
 

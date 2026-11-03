@@ -259,6 +259,29 @@ function pecaParaCotacao(produto, quantidade) {
   };
 }
 
+/**
+ * Logo da transportadora, so se vier de onde deve vir.
+ *
+ * O endereco vem de fora, e vai parar num <img> na loja. A politica de
+ * seguranca de conteudo do site libera imagem de poucos lugares; deixar
+ * passar um endereco qualquer daria logo quebrada no checkout, ou - pior -
+ * um pedido a um servidor que ninguem escolheu. Vazio quando nao serve: a
+ * tela mostra o nome da transportadora, que e o que importa.
+ */
+function logoDaTransportadora(endereco) {
+  const texto = String(endereco || "").trim();
+  if (!texto) return "";
+
+  try {
+    const url = new URL(texto);
+    const daCasa = url.hostname === "melhorenvio.com.br" || url.hostname.endsWith(".melhorenvio.com.br");
+
+    return url.protocol === "https:" && daCasa ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Faltou medida no cadastro? Sem isso nao ha cotacao honesta. */
 function medidasQueFaltam(produto) {
   return [
@@ -328,6 +351,7 @@ async function cotar({ cepDestino, itens }) {
         id: Number(opcao.id),
         nome: String(opcao.name || ""),
         empresa: String(opcao.company?.name || ""),
+        logo: logoDaTransportadora(opcao.company?.picture),
         preco: Number.isFinite(preco) ? Number(preco.toFixed(2)) : null,
         prazoEmDias: Number.isFinite(prazo) ? prazo : null,
       };

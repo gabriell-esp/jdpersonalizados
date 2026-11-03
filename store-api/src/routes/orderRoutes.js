@@ -232,11 +232,18 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
       document: onlyDigits(documento.document).slice(0, 14),
       documentType,
       address: String(body.address || "").trim().slice(0, 300),
+      // O CEP em campo proprio: e com ele que o sistema interno reconfere o
+      // frete antes de cobrar. O endereco acima continua existindo inteiro.
+      postalCode: onlyDigits(body.postalCode).slice(0, 8),
+      city: String(body.city || "").trim().slice(0, 80),
       termsAcceptedAt: new Date(),
       marketingOptIn: body.marketingOptIn === true,
       items,
       subtotal,
-      total: subtotal + frete.shippingPrice,
+      // Arredondado aqui: somar dinheiro em ponto flutuante da centavos
+      // fantasma, e contar com a coluna para limpar deixa o certo dependendo
+      // de um detalhe de outra camada.
+      total: Number((subtotal + frete.shippingPrice).toFixed(2)),
       notes: String(body.notes || "").trim().slice(0, 500),
       ...frete,
     });

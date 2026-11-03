@@ -1745,8 +1745,43 @@ type OpcaoDeFrete = {
   id: number;
   nome: string;
   empresa: string;
+  /** Logo da transportadora. Vazia quando o Melhor Envio nao mandou uma. */
+  logo?: string;
   preco: number;
   prazoEmDias: number | null;
+};
+
+/**
+ * Logo da transportadora, com o nome como reserva.
+ *
+ * Imagem de terceiro falha: o endereco muda, a rede engasga. Quando falha, o
+ * espaco vira a inicial da transportadora em vez de um icone quebrado - quem
+ * esta comprando precisa reconhecer quem entrega, e o nome ao lado ja diz.
+ */
+const LogoDaTransportadora = ({ opcao }: { opcao: OpcaoDeFrete }) => {
+  const [falhou, setFalhou] = useState(false);
+
+  if (!opcao.logo || falhou) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-xs font-black text-white/60"
+      >
+        {opcao.empresa.slice(0, 1).toUpperCase() || '?'}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={opcao.logo}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      onError={() => setFalhou(true)}
+      className="h-8 w-8 shrink-0 rounded-lg bg-white object-contain p-1"
+    />
+  );
 };
 
 const prazoEmTexto = (dias: number | null) => {
@@ -2098,6 +2133,8 @@ const Checkout = ({
                             onChange={() => set('frete', opcao)}
                             className="h-4 w-4 accent-brand-accent"
                           />
+
+                          <LogoDaTransportadora opcao={opcao} />
 
                           <span className="flex-1 text-sm">
                             <span className="font-bold">{opcao.empresa}</span>{' '}
@@ -3027,6 +3064,10 @@ export default function App() {
       documentType: checkoutData.documentType,
       document: checkoutData.document,
       address: `${checkoutData.address}, ${checkoutData.city} - CEP ${checkoutData.zip}`,
+      // O CEP tambem vai separado: e com ele que o sistema interno reconfere o
+      // frete antes de cobrar, e nao da para garimpar isso do texto acima.
+      postalCode: checkoutData.zip,
+      city: checkoutData.city,
       items: cart.map((item) => ({
         productId: item.id,
         quantity: item.quantity,

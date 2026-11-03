@@ -218,7 +218,12 @@ async function startServer() {
           defaultSrc: ["'self'"],
           scriptSrc: ["'self'", 'https://connect.facebook.net'],
           connectSrc: ["'self'", 'https://connect.facebook.net', 'https://www.facebook.com'],
-          imgSrc: [...midia, 'data:', 'https://www.facebook.com'],
+          // As logos das transportadoras vem do Melhor Envio e aparecem no
+          // checkout, ao lado de cada opcao de entrega. Sem este endereco na
+          // lista, o navegador do cliente bloquearia todas elas - e o back-end
+          // so devolve logo que venha deste dominio, justamente para a lista
+          // poder ser curta.
+          imgSrc: [...midia, 'data:', 'https://www.facebook.com', 'https://melhorenvio.com.br'],
           mediaSrc: midia,
           styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
           fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
