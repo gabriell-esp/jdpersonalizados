@@ -1784,6 +1784,27 @@ const LogoDaTransportadora = ({ opcao }: { opcao: OpcaoDeFrete }) => {
   );
 };
 
+/**
+ * CEP sempre no mesmo formato, venha de onde vier.
+ *
+ * O campo e preenchido de tres jeitos: digitado, colado e pelo
+ * autopreenchimento do navegador - e cada um entrega de um jeito. O
+ * autopreenchimento ja mandou "89.669-000", com ponto de milhar; o campo
+ * tinha limite de nove caracteres e o ponto empurrou o ultimo digito para
+ * fora, sobrando "89.669-00". Sete digitos nao sao um CEP, entao a cotacao
+ * nunca aparecia - e sem erro nenhum na tela, porque do ponto de vista do
+ * sistema o cliente simplesmente nao tinha terminado de digitar.
+ *
+ * Guardar so os digitos e remontar resolve os tres casos de uma vez. O limite
+ * agora e daqui, dos oito digitos, e nao do tamanho do texto - assim nenhum
+ * formato de entrada consegue cortar um numero.
+ */
+const formatarCep = (valor: string) => {
+  const digitos = valor.replace(/\D/g, '').slice(0, 8);
+
+  return digitos.length > 5 ? `${digitos.slice(0, 5)}-${digitos.slice(5)}` : digitos;
+};
+
 const prazoEmTexto = (dias: number | null) => {
   if (!dias || dias < 1) return '';
   return dias === 1 ? 'em 1 dia util' : `em ate ${dias} dias uteis`;
@@ -2091,11 +2112,10 @@ const Checkout = ({
                   required
                   inputMode="numeric"
                   autoComplete="postal-code"
-                  maxLength={9}
                   placeholder="00000-000"
                   className={checkoutFieldClass}
                   value={formData.zip}
-                  onChange={(e) => set('zip', e.target.value)}
+                  onChange={(e) => set('zip', formatarCep(e.target.value))}
                 />
               </CheckoutField>
             </div>
