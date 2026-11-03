@@ -6345,8 +6345,6 @@ function SystemUpdates() {
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
 
-  const fimDoRegistro = useRef<HTMLDivElement | null>(null);
-
   const lerVersao = async () => {
     try {
       const dados = await apiCargos<VersaoInstalada>('/api/system/version');
@@ -6448,21 +6446,24 @@ function SystemUpdates() {
         try {
           const disco = await lerAndamentoDoDisco();
 
-          if (disco.atualizando) {
-            setAndamento((anterior) =>
-              anterior
-                ? {
-                    ...anterior,
-                    passo: disco.passo || anterior.passo,
-                    total: disco.total || anterior.total,
-                    nome: disco.nome || anterior.nome,
-                    percentual: disco.percentual || anterior.percentual,
-                  }
-                : anterior,
-            );
-          } else {
-            await encerrar();
-          }
+          // O andamento e atualizado SEMPRE, inclusive na leitura que descobre
+          // que acabou. Sem isso a barra parava no ultimo passo que a API
+          // chegou a contar - e como a API reinicia justamente no fim, ela
+          // ficava nos 89% para sempre, mesmo com a atualizacao concluida.
+          setAndamento((anterior) =>
+            anterior
+              ? {
+                  ...anterior,
+                  passo: disco.passo || anterior.passo,
+                  total: disco.total || anterior.total,
+                  nome: disco.nome || anterior.nome,
+                  situacao: disco.situacao || anterior.situacao,
+                  percentual: disco.percentual || anterior.percentual,
+                }
+              : anterior,
+          );
+
+          if (!disco.atualizando) await encerrar();
         } catch {
           // Nem o painel respondeu: ele tambem reinicia por alguns segundos.
         }
@@ -6474,9 +6475,9 @@ function SystemUpdates() {
     return () => clearInterval(timer);
   }, [atualizando]);
 
-  useEffect(() => {
-    fimDoRegistro.current?.scrollIntoView({ block: 'end' });
-  }, [registro]);
+  // A atualizacao so deu errado quando alguem diz que deu: o arquivo de
+  // estado, cruzado pelo servidor com "ainda ha quem trabalhe".
+  const deuErrado = andamento?.situacao === 'falhou' || andamento?.situacao === 'interrompido';
 
   const procurar = async () => {
     setProcurando(true);
@@ -6618,20 +6619,20 @@ function SystemUpdates() {
 
       {andamento && <BarraDeProgresso andamento={andamento} semResposta={semResposta} />}
 
-      {registro.length > 0 && (
-        <section className="rounded-3xl border border-white/10 bg-black/40 p-6">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[10px] font-black uppercase tracking-widest text-white/40">Registro</h2>
-            {atualizando && (
-              <span className="text-[10px] font-black uppercase tracking-widest text-brand-accent">Em andamento</span>
-            )}
-          </div>
+      {/* O registro tecnico saiu da tela: a lista de passos ja conta a
+          historia, e o texto cru crescendo empurrava a pagina para baixo a
+          cada leitura. Ele volta so quando a atualizacao falha, fechado - e
+          ai e exatamente o que se quer ler. */}
+      {registro.length > 0 && deuErrado && (
+        <details className="rounded-3xl border border-red-400/20 bg-black/40 p-6">
+          <summary className="cursor-pointer text-[10px] font-black uppercase tracking-widest text-white/40 transition-colors hover:text-white/70">
+            Ver o registro tecnico
+          </summary>
 
-          <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-white/60">
+          <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-relaxed text-white/60">
             {registro.join('\n')}
-            <div ref={fimDoRegistro} />
           </pre>
-        </section>
+        </details>
       )}
     </div>
   );

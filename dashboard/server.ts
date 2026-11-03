@@ -36,47 +36,56 @@ const PARADO: EstadoDaAtualizacao = {
   percentual: 0,
 };
 
+/**
+ * Em que pe a atualizacao esta, lido do disco.
+ *
+ * O arquivo de estado e lido SEMPRE, e a trava decide apenas se ainda ha
+ * alguem trabalhando. A ordem importa: a trava e apagada no instante em que o
+ * script termina, e ler a trava primeiro fazia o estado final - o "concluido"
+ * com os 100% - nunca chegar a ser lido. A barra parava no penultimo passo e
+ * ficava la, porque o ultimo que ela conseguiu ver foi esse.
+ */
 async function lerAtualizacaoDoDisco(): Promise<EstadoDaAtualizacao> {
+  let situacao = '';
+  let passo = 0;
+  let total = 0;
+  let nome = '';
+  let sinal = 0;
+
   try {
-    const trava = await fsp.stat(TRAVA_DE_ATUALIZACAO);
-    let sinal = trava.mtimeMs;
+    const estado = JSON.parse(await fsp.readFile(ESTADO_DA_ATUALIZACAO, 'utf8'));
 
-    let situacao = '';
-    let passo = 0;
-    let total = 0;
-    let nome = '';
+    situacao = String(estado.situacao || '');
+    passo = Number(estado.passo) || 0;
+    total = Number(estado.total) || 0;
+    nome = String(estado.nome || '');
 
-    try {
-      const estado = JSON.parse(await fsp.readFile(ESTADO_DA_ATUALIZACAO, 'utf8'));
-
-      situacao = String(estado.situacao || '');
-      passo = Number(estado.passo) || 0;
-      total = Number(estado.total) || 0;
-      nome = String(estado.nome || '');
-
-      const marca = Date.parse(String(estado.atualizadoEm || ''));
-      if (!Number.isNaN(marca)) sinal = Math.max(sinal, marca);
-    } catch {
-      // Sem arquivo de estado: vale o que a trava diz.
-    }
-
-    if (SITUACOES_ENCERRADAS.includes(situacao)) return PARADO;
-
-    // O painel nunca fica preso no aviso: passado o tempo sem sinal, volta
-    // sozinho, mesmo que a trava tenha ficado para tras.
-    if (Date.now() - sinal >= SEM_SINAL_MS) return PARADO;
-
-    return {
-      atualizando: true,
-      situacao: situacao || 'rodando',
-      passo,
-      total,
-      nome,
-      percentual: total > 0 ? Math.min(100, Math.round((passo / total) * 100)) : 0,
-    };
+    const marca = Date.parse(String(estado.atualizadoEm || ''));
+    if (!Number.isNaN(marca)) sinal = marca;
   } catch {
+    // Nunca houve atualizacao por aqui.
     return PARADO;
   }
+
+  // A trava diz se alguem ainda esta trabalhando. Some quando o script acaba.
+  const trava = await fsp.stat(TRAVA_DE_ATUALIZACAO).catch(() => null);
+  if (trava) sinal = Math.max(sinal, trava.mtimeMs);
+
+  // Terminou, de um jeito ou de outro: nao esta mais atualizando, mas o
+  // resultado continua valendo para a tela mostrar.
+  const terminou = !trava || SITUACOES_ENCERRADAS.includes(situacao);
+
+  // Nunca fica preso: passado o tempo sem sinal, a tela volta sozinha.
+  const semSinal = sinal > 0 && Date.now() - sinal >= SEM_SINAL_MS;
+
+  return {
+    atualizando: !terminou && !semSinal,
+    situacao: situacao || 'rodando',
+    passo,
+    total,
+    nome,
+    percentual: situacao === 'concluido' ? 100 : total > 0 ? Math.min(100, Math.round((passo / total) * 100)) : 0,
+  };
 }
 
 let ultimaLeitura = { em: 0, valor: PARADO };
