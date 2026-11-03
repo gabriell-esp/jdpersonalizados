@@ -122,10 +122,29 @@ async function proxyToBackend(req: express.Request, res: express.Response) {
       method: req.method,
       headers,
       body: hasBody ? req.body : undefined,
+      // 'manual' para o redirecionamento chegar ao navegador em vez de ser
+      // seguido aqui. Dois casos dependem disso:
+      //
+      // - a volta do OAuth (Melhor Envio) termina num 302 para a tela de
+      //   integracoes. Seguido aqui, o navegador recebia a pagina do painel
+      //   com status 200 e sem o resultado na URL: a autorizacao acontecia e
+      //   parecia nao ter acontecido.
+      // - uma imagem que ja migrou para o servidor de arquivos responde 302
+      //   apontando para la. Seguir aqui faria o arquivo passar pela VPS de
+      //   novo, que e exatamente o que a migracao evita.
+      redirect: 'manual',
     });
 
     const contentType = response.headers.get('content-type');
     if (contentType) res.setHeader('content-type', contentType);
+
+    // Sem repassar estes, o redirecionamento vira uma resposta vazia e a
+    // imagem e rebaixada a cada visita: o proxy copiava so o content-type e
+    // jogava fora o resto.
+    for (const cabecalho of ['location', 'cache-control', 'etag', 'last-modified', 'content-disposition']) {
+      const valor = response.headers.get(cabecalho);
+      if (valor) res.setHeader(cabecalho, valor);
+    }
 
     const payload = Buffer.from(await response.arrayBuffer());
     res.status(response.status).send(payload);
