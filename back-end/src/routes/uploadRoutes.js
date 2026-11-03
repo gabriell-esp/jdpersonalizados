@@ -162,7 +162,11 @@ router.post(
       fileName: req.file.filename,
       url: await guardarArquivo({
         caminhoLocal: req.file.path,
-        nomeRemoto: `vitrine/${req.file.filename}`,
+        // "banners" porque e assim que o servidor de arquivos publica: so
+        // produtos, categorias e banners sao servidos pelo CDN, e qualquer
+        // outra pasta responde 404. O nome local segue "vitrine", que e como
+        // o lojista chama a tela.
+        nomeRemoto: `banners/${req.file.filename}`,
         urlLocal: `/uploads/vitrine/${req.file.filename}`,
         tamanho: req.file.size,
         mimeType: req.file.mimetype,
@@ -181,16 +185,19 @@ router.post(
   async (req, res) => {
     if (!req.file) return res.status(400).json({ message: "Nenhum arquivo recebido." });
 
+    // A arte do cliente NAO vai para o CDN, e isto e de proposito.
+    //
+    // O servidor de arquivos publica tres pastas, e tudo o que esta nelas e
+    // aberto na internet para quem souber o endereco. Arte de cliente e
+    // material dele: nome, logo, as vezes documento. Fica no disco da VPS, de
+    // onde o painel a entrega so para quem esta autenticado.
+    //
+    // Se um dia precisar sair daqui, o caminho e uma pasta privada no
+    // servidor de arquivos - nao uma das publicas.
     return res.status(201).json({
       originalName: req.file.originalname,
       fileName: req.file.filename,
-      url: await guardarArquivo({
-        caminhoLocal: req.file.path,
-        nomeRemoto: `artes/${req.file.filename}`,
-        urlLocal: `/uploads/artes/${req.file.filename}`,
-        tamanho: req.file.size,
-        mimeType: req.file.mimetype,
-      }),
+      url: `/uploads/artes/${req.file.filename}`,
       size: req.file.size,
       mimeType: req.file.mimetype,
     });

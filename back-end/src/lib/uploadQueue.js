@@ -340,11 +340,22 @@ async function processarFila({ agora = false } = {}) {
 
 // --- O que ja estava na VPS antes do CDN existir ---------------------------
 
-/** Pasta no disco da VPS, nome dela no servidor de arquivos e no endereco. */
+/**
+ * Pasta no disco da VPS e o nome dela no servidor de arquivos.
+ *
+ * So entram as que o CDN publica. O servidor de arquivos serve produtos,
+ * categorias e banners; qualquer outro caminho responde 404, entao mandar
+ * para la o que nao e publicado seria tirar do disco da VPS um arquivo que
+ * ninguem mais conseguiria abrir.
+ *
+ * "artes" fica de fora por outro motivo, mais serio: e material do cliente -
+ * nome, logo, as vezes documento - e tudo o que esta nas pastas publicas e
+ * aberto na internet para quem souber o endereco. Arte continua no disco da
+ * VPS, entregue pelo painel so a quem esta autenticado.
+ */
 const PASTAS = [
   { disco: "products", remoto: "produtos" },
-  { disco: "vitrine", remoto: "vitrine" },
-  { disco: "artes", remoto: "artes" },
+  { disco: "vitrine", remoto: "banners" },
 ];
 
 const TIPOS = {

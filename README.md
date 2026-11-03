@@ -213,8 +213,14 @@ Com a chave já instalada na VPS, ligar o CDN é colar o endereço público, sal
 e usar. O botão **Testar conexão** grava um arquivo de teste e o apaga — e diz
 o que falta quando não dá, inclusive quando o que falta é o `.env`.
 
-As imagens vão para subpastas dentro de `STORAGE_SFTP_DIR`: `produtos/`,
-`vitrine/` (banners e topo do site) e `artes/` (arte enviada pelo cliente).
+As imagens vão para subpastas dentro de `STORAGE_SFTP_DIR`: `produtos/` e
+`banners/` (topo do site e blocos da vitrine) — os mesmos nomes que o CDN
+publica.
+
+**A arte enviada pelo cliente não vai para o CDN**, de propósito: tudo o que
+está nas pastas publicadas é aberto na internet para quem souber o endereço, e
+arte é material do cliente. Ela fica no disco da VPS, entregue pelo painel só a
+quem está autenticado.
 
 Quando o envio falha, a imagem **não some**: fica em `back-end/uploads/`,
 continua sendo servida dali e entra numa fila que tenta de novo sozinha (1, 2,
