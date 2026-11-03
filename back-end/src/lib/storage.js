@@ -40,7 +40,26 @@ async function lerChave() {
   const informada = String(process.env.STORAGE_SFTP_KEY || "").trim();
 
   if (informada) {
-    return { caminho: informada, conteudo: await fs.readFile(informada) };
+    try {
+      return { caminho: informada, conteudo: await fs.readFile(informada) };
+    } catch (erro) {
+      // Caminho apontado a mao e que nao existe: nao vale cair nas chaves
+      // usuais em silencio - quem escreveu o caminho quis aquela chave, e
+      // usar outra sem avisar daria um erro de permissao la na frente, bem
+      // mais longe da causa.
+      if (erro.code === "ENOENT") {
+        throw new Error(
+          `nao existe o arquivo ${informada}. Veja quais chaves existem com "ls -la ~/.ssh/" e ` +
+            "aponte uma delas em STORAGE_SFTP_KEY, ou deixe a linha vazia para procurar as usuais.",
+        );
+      }
+
+      if (erro.code === "EACCES") {
+        throw new Error(`sem permissao de leitura em ${informada}. Confira o dono e as permissoes do arquivo.`);
+      }
+
+      throw erro;
+    }
   }
 
   for (const nome of CHAVES_PADRAO) {
@@ -80,7 +99,14 @@ async function conexaoDoServidor() {
   }
 
   if (!chave) {
-    return { erro: "Nenhuma chave SSH encontrada. Aponte o caminho dela em STORAGE_SFTP_KEY no .env da VPS." };
+    const procurados = CHAVES_PADRAO.map((nome) => path.join(os.homedir(), ".ssh", nome)).join(", ");
+
+    return {
+      erro:
+        `Nenhuma chave SSH encontrada. Procurei em ${procurados}. ` +
+        "Aponte a sua em STORAGE_SFTP_KEY no .env da VPS - lembrando que quem roda o sistema e o " +
+        `usuario ${os.userInfo().username}, entao e a chave DELE que vale.`,
+    };
   }
 
   const passphrase = String(process.env.STORAGE_SFTP_PASSPHRASE || "");
