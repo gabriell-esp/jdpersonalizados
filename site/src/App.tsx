@@ -748,16 +748,22 @@ const ProductCard: React.FC<{
   return (
     <motion.article
       whileHover={{ y: -10 }}
-      className={cn('group relative glass overflow-hidden', estilo.raio)}
+      className={cn('group relative glass flex h-full flex-col overflow-hidden', estilo.raio)}
     >
-      {/* Um botao de verdade: funciona com Enter, Espaco e leitor de tela */}
+      {/* Um botao de verdade: funciona com Enter, Espaco e leitor de tela.
+          Ele preenche o cartao inteiro, e nao so a altura do proprio conteudo.
+          A vitrine estica cada cartao ate a altura do mais alto da linha; sem
+          isto, a sobra ficava entre o fim do botao e a borda do cartao - uma
+          faixa de vidro vazia no pe, que era o que parecia cartao esticado. */}
       <button
         type="button"
         onClick={() => onSelect(product)}
-        className="w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+        className="flex h-full w-full flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
         aria-label={`${product.isPersonalizable ? 'Personalizar' : 'Ver'} ${product.name}`}
       >
-        <div className="relative aspect-[4/5] overflow-hidden bg-white/5">
+        {/* shrink-0: a foto tem proporcao fixa e nao participa da esticada.
+            Quem cresce e o bloco de texto, logo abaixo. */}
+        <div className="relative aspect-[4/5] shrink-0 overflow-hidden bg-white/5">
           {foto ? (
             <img
               src={foto}
@@ -817,21 +823,26 @@ const ProductCard: React.FC<{
             {/* O nome quebra em duas linhas no maximo: no compacto ele e
                 largo demais para uma so, e deixa-lo crescer empurraria o
                 preco para fora do cartao.
-                As duas linhas tambem sao RESERVADAS, com min-h. A vitrine
-                estica todos os cartoes ate a altura do mais alto; sem reservar,
-                um nome de uma linha so deixava o cartao com uma faixa vazia no
-                pe, ao lado de outro preenchido - era isso que parecia cartao
-                "esticado". A reserva e em linhas do proprio texto, nao em
-                pixels: o tamanho da fonte muda por variante e por largura de
-                tela, e numero fixo ficaria errado na metade dos casos. */}
-            <h3 className={cn('line-clamp-2 min-h-[2lh] font-bold', estilo.nome)}>{product.name}</h3>
+                As duas linhas tambem sao FIXAS, com h-[2lh], e nao apenas
+                um maximo. O recorte de duas linhas esconde o texto que sobra,
+                mas em Safari a caixa continua guardando a altura do texto
+                INTEIRO - e nome de produto aqui tem oito, dez palavras. Como a
+                vitrine estica cada cartao ate a altura do mais alto da linha,
+                um cartao inchado assim arrastava os vizinhos junto e deixava
+                todos com uma faixa de vidro vazia no pe. Altura fixa faz a
+                caixa medir o mesmo nos dois navegadores.
+
+                A medida e em linhas do proprio texto, nao em pixels: o tamanho
+                da fonte muda por variante de cartao e por largura de tela, e
+                numero fixo ficaria errado na metade dos casos. */}
+            <h3 className={cn('line-clamp-2 h-[2lh] font-bold', estilo.nome)}>{product.name}</h3>
             <span className={cn('shrink-0 font-bold text-brand-accent', estilo.preco)}>
               R$ {unitPrice(product).toFixed(2)}
             </span>
           </div>
           {/* Sempre renderizado, mesmo sem resumo: o espaco reservado e o que
               mantem todos os cartoes terminando na mesma altura. */}
-          <p className={cn('line-clamp-2 min-h-[2lh] text-gray-300', estilo.resumo)}>{resumo}</p>
+          <p className={cn('line-clamp-2 h-[2lh] text-gray-300', estilo.resumo)}>{resumo}</p>
         </div>
       </button>
     </motion.article>
