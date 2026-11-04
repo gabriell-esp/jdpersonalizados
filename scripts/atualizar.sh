@@ -183,6 +183,11 @@ echo "Ramo: $RAMO"
 echo "Versao atual: ${ANTES:0:8}"
 
 registra "Buscando novidades"
+# Com tempo limite: um ssh que trava deixa o fetch pendurado para sempre, e
+# com ele a atualizacao inteira - barra parada na tela sem nada acontecendo.
+# Melhor falhar em quinze segundos e dizer o que houve.
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o ConnectTimeout=15}"
+
 if ! git fetch --prune origin; then
   # "nao foi possivel falar com o Git" sozinho manda procurar no escuro. O
   # que resolve e saber por qual endereco ele tentou e com qual chave - e a
