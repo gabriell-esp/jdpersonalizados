@@ -183,7 +183,22 @@ echo "Ramo: $RAMO"
 echo "Versao atual: ${ANTES:0:8}"
 
 registra "Buscando novidades"
-git fetch --prune origin || falhou "nao foi possivel falar com o Git"
+if ! git fetch --prune origin; then
+  # "nao foi possivel falar com o Git" sozinho manda procurar no escuro. O
+  # que resolve e saber por qual endereco ele tentou e com qual chave - e a
+  # causa mais comum aqui e o ssh oferecer varias chaves antes da certa, ate
+  # o GitHub cansar e recusar. Dai funcionar numa vez e falhar na seguinte.
+  echo ""
+  echo "Endereco configurado: $(git remote get-url origin 2>/dev/null || echo '(nenhum)')"
+  echo ""
+  echo "Para ver o que o ssh esta fazendo:"
+  echo "  ssh -T $(git remote get-url origin 2>/dev/null | sed 's/:.*//')"
+  echo ""
+  echo "Se falhar oferecendo chave errada, acrescente ao bloco em ~/.ssh/config:"
+  echo "  IdentitiesOnly yes"
+
+  falhou "nao foi possivel falar com o Git"
+fi
 
 PENDENTES="$(git rev-list --count "HEAD..origin/$RAMO")"
 
