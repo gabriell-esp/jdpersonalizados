@@ -816,13 +816,22 @@ const ProductCard: React.FC<{
           >
             {/* O nome quebra em duas linhas no maximo: no compacto ele e
                 largo demais para uma so, e deixa-lo crescer empurraria o
-                preco para fora do cartao. */}
-            <h3 className={cn('line-clamp-2 font-bold', estilo.nome)}>{product.name}</h3>
+                preco para fora do cartao.
+                As duas linhas tambem sao RESERVADAS, com min-h. A vitrine
+                estica todos os cartoes ate a altura do mais alto; sem reservar,
+                um nome de uma linha so deixava o cartao com uma faixa vazia no
+                pe, ao lado de outro preenchido - era isso que parecia cartao
+                "esticado". A reserva e em linhas do proprio texto, nao em
+                pixels: o tamanho da fonte muda por variante e por largura de
+                tela, e numero fixo ficaria errado na metade dos casos. */}
+            <h3 className={cn('line-clamp-2 min-h-[2lh] font-bold', estilo.nome)}>{product.name}</h3>
             <span className={cn('shrink-0 font-bold text-brand-accent', estilo.preco)}>
               R$ {unitPrice(product).toFixed(2)}
             </span>
           </div>
-          {resumo && <p className={cn('line-clamp-2 text-gray-300', estilo.resumo)}>{resumo}</p>}
+          {/* Sempre renderizado, mesmo sem resumo: o espaco reservado e o que
+              mantem todos os cartoes terminando na mesma altura. */}
+          <p className={cn('line-clamp-2 min-h-[2lh] text-gray-300', estilo.resumo)}>{resumo}</p>
         </div>
       </button>
     </motion.article>
