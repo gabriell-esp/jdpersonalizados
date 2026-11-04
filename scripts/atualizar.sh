@@ -216,8 +216,14 @@ fi
 
 # ------------------------------------------------------------------- aplicando
 registra "Baixando a nova versao"
-# --ff-only: se o historico divergiu, para em vez de criar um merge no servidor
-git pull --ff-only origin "$RAMO" || falhou "o historico local divergiu do Git"
+# Merge local, e nao "git pull": o fetch do passo anterior ja trouxe tudo, e o
+# pull faria a mesma viagem a rede de novo. Essa segunda ida ja falhou num
+# servidor onde o remoto usa um apelido do ~/.ssh/config - o fetch foi pelo
+# apelido e o pull tentou o endereco direto, sem a chave certa. Aqui nao ha
+# rede: o que vale e o que o fetch ja deixou em origin/<ramo>.
+#
+# --ff-only: se o historico divergiu, para em vez de criar um merge no servidor.
+git merge --ff-only "origin/$RAMO" || falhou "o historico local divergiu do Git"
 
 DEPOIS="$(git rev-parse HEAD)"
 echo "Nova versao: ${DEPOIS:0:8}"
