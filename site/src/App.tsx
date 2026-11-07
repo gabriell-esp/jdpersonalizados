@@ -897,6 +897,70 @@ const gradeDaVitrine = (tamanho: Aparencia['productCardSize']) => {
 };
 
 /**
+ * Esqueleto da vitrine, enquanto o catalogo nao chegou.
+ *
+ * Antes a loja mostrava "o catalogo esta sendo atualizado" durante o
+ * carregamento - que e o mesmo texto de quando nao ha produto nenhum. Quem
+ * chegava lia que a loja estava vazia e ia embora, no segundo em que o
+ * catalogo estava a caminho.
+ *
+ * O esqueleto tem a forma exata do cartao, entao a pagina nao pula quando os
+ * produtos chegam: o que estava cinza vira produto no mesmo lugar.
+ */
+/**
+ * Catalogo guardado no navegador, para a volta ser instantanea.
+ *
+ * Vale por poucos minutos e e so um adiantamento: a loja mostra o que estava
+ * guardado e, em paralelo, confere com o servidor e troca. Preco velho na
+ * tela por um instante e aceitavel; o que nao e aceitavel e tela cinza a cada
+ * visita.
+ *
+ * sessionStorage, e nao localStorage: dura a aba, nao o aparelho. Um cliente
+ * que volta amanha merece o catalogo de amanha.
+ */
+const CATALOGO_GUARDADO = 'jd_catalogo';
+const VALIDADE_DO_CATALOGO_MS = 5 * 60 * 1000;
+
+const lerCatalogoGuardado = (): { produtos: Product[]; categorias: StoreCategory[] } | null => {
+  try {
+    const bruto = sessionStorage.getItem(CATALOGO_GUARDADO);
+    if (!bruto) return null;
+
+    const dados = JSON.parse(bruto);
+    if (Date.now() - dados.em > VALIDADE_DO_CATALOGO_MS) return null;
+    if (!Array.isArray(dados.produtos) || dados.produtos.length === 0) return null;
+
+    return { produtos: dados.produtos, categorias: Array.isArray(dados.categorias) ? dados.categorias : [] };
+  } catch {
+    // Aba anonima, armazenamento bloqueado, conteudo estragado: segue sem.
+    return null;
+  }
+};
+
+const guardarCatalogo = (produtos: Product[], categorias: StoreCategory[]) => {
+  try {
+    sessionStorage.setItem(CATALOGO_GUARDADO, JSON.stringify({ em: Date.now(), produtos, categorias }));
+  } catch {
+    // Sem espaco ou sem permissao: o catalogo continua vindo da rede.
+  }
+};
+
+const EsqueletoDaVitrine = ({ tamanho }: { tamanho: Aparencia['productCardSize'] }) => (
+  <div className={gradeDaVitrine(tamanho)} aria-hidden="true">
+    {Array.from({ length: 10 }).map((_, i) => (
+      <div key={i} className="glass animate-pulse overflow-hidden rounded-2xl">
+        <div className="aspect-[4/5] bg-white/[0.07]" />
+        <div className="space-y-2 p-3 sm:p-4">
+          <div className="h-3 w-5/6 rounded bg-white/10" />
+          <div className="h-3 w-2/3 rounded bg-white/10" />
+          <div className="h-4 w-1/3 rounded bg-brand-accent/20" />
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+/**
  * Blocos montados pelo lojista, acima do catalogo.
  *
  * O conteudo vem do painel ja conferido pelo servidor; aqui so e desenhado.
@@ -2843,6 +2907,9 @@ export default function App() {
   });
   const [cartOpen, setCartOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
+  // Separado de "products vazio": sem isto nao da para distinguir a loja
+  // carregando da loja sem produto, e as duas mostravam a mesma frase.
+  const [carregandoCatalogo, setCarregandoCatalogo] = useState(true);
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const salvo = localStorage.getItem('lux_cart');
@@ -2989,15 +3056,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetch('/api/catalog/products')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((lista) => setProducts(Array.isArray(lista) ? lista : []))
-      .catch(() => setProducts([]));
+    // Mostra na hora o que ja veio numa visita anterior, e so entao confere
+    // com o servidor. Quem volta a loja ve a vitrine imediatamente em vez de
+    // esperar a rede de novo; quem chega pela primeira vez ve o esqueleto.
+    const guardado = lerCatalogoGuardado();
 
-    fetch('/api/catalog/categories')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((lista) => setCategories(Array.isArray(lista) ? lista : []))
-      .catch(() => setCategories([]));
+    if (guardado) {
+      setProducts(guardado.produtos);
+      setCategories(guardado.categorias);
+      setCarregandoCatalogo(false);
+    }
+
+    Promise.all([
+      fetch('/api/catalog/products').then((res) => (res.ok ? res.json() : null)),
+      fetch('/api/catalog/categories').then((res) => (res.ok ? res.json() : null)),
+    ])
+      .then(([lista, menu]) => {
+        const produtos = Array.isArray(lista) ? lista : [];
+        const categorias = Array.isArray(menu) ? menu : [];
+
+        setProducts(produtos);
+        setCategories(categorias);
+        guardarCatalogo(produtos, categorias);
+      })
+      .catch(() => {
+        // Sem rede: fica o que ja estava guardado, se houver. Apagar a
+        // vitrine por causa de uma falha de rede seria trocar uma loja
+        // levemente desatualizada por uma loja vazia.
+        if (!guardado) setProducts([]);
+      })
+      .finally(() => setCarregandoCatalogo(false));
   }, []);
 
   // Quem chegou por um link de produto precisa ver o produto, nao a vitrine.
@@ -3282,7 +3370,12 @@ export default function App() {
                     }
                   />
 
-                  {produtosVisiveis.length === 0 ? (
+                  {/* Carregando e catalogo vazio sao coisas diferentes, e
+                      antes diziam a mesma frase: quem chegava lia que a loja
+                      estava sem produtos justamente enquanto eles vinham. */}
+                  {carregandoCatalogo && products.length === 0 ? (
+                    <EsqueletoDaVitrine tamanho={aparencia.productCardSize} />
+                  ) : produtosVisiveis.length === 0 ? (
                     <p className="text-center text-gray-300">
                       {products.length === 0
                         ? 'Nosso catalogo esta sendo atualizado. Volte em instantes.'
