@@ -34,6 +34,7 @@ const shippingRoutes = require("./routes/shippingRoutes");
 const freteRoutes = require("./routes/freteRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
 const storageRoutes = require("./routes/storageRoutes");
+const whatsappRoutes = require("./routes/whatsappRoutes");
 const { processPendingOrders } = require("./services/orderFlow");
 const { enderecoRemoto, iniciarWorker: iniciarFilaDeArquivos } = require("./lib/uploadQueue");
 
@@ -178,6 +179,10 @@ app.use("/api/system", systemRoutes);
 
 // Frete e etiquetas. O callback do OAuth mora aqui e e publico de proposito.
 app.use("/api/shipping", shippingRoutes);
+
+// Conexao do WhatsApp (QR code) e envio de mensagem. Area do administrador:
+// o celular pareado e o da loja, e o pareamento se refaz com frequencia.
+app.use("/api/whatsapp", whatsappRoutes);
 
 // Cotacao de frete da loja. Publica de proposito: o token do Melhor Envio
 // mora aqui e nao atravessa para o lado exposto. Tem limite proprio, mais

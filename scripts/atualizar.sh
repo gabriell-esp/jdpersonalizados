@@ -59,7 +59,7 @@ INICIO="$(date -Iseconds)"
 PASSO=0
 # Comeca no maximo e so diminui: assim a barra nunca anda para tras quando
 # descobrimos que havia menos trabalho do que o previsto.
-TOTAL=13
+TOTAL=15
 NOME_ATUAL="Comecando"
 FEITOS=""
 PASSO_INICIADO_EM=$(date +%s)
@@ -280,6 +280,14 @@ instala_se_preciso store-api
 instala_se_preciso dashboard
 instala_se_preciso site
 
+# A ponte do WhatsApp e opcional: quem nao preencheu o .env dela nao tem o
+# servico, e nao ha por que baixar um Chromium inteiro para deixar parado.
+if [ -s "$RAIZ/whatsapp/.env" ]; then
+  instala_se_preciso whatsapp
+else
+  dispensa_passo "Dependencias de whatsapp" "whatsapp/.env nao existe neste servidor"
+fi
+
 registra "Banco do sistema interno"
 (cd "$RAIZ/back-end" \
   && node_modules/.bin/prisma migrate deploy \
@@ -316,6 +324,28 @@ registra "Reiniciando os servicos"
 # pegar configuracao nova. O que o --update-env acrescentava era so o
 # vazamento.
 pm2 restart all || falhou "reinicio pelo PM2"
+
+# ------------------------------------------------------- ponte do WhatsApp
+# Servico opcional e novo: pode ainda nao existir no PM2 deste servidor. Em
+# vez de obrigar a entrar na maquina para registrar a mao, registra aqui - e
+# so quando ha .env, porque sem o token ele sai na partida e o PM2 ficaria
+# tentando subir para sempre.
+#
+# O `env -u` nao e firula: o pm2 start copia o ambiente de quem o chamou para
+# dentro do app, e quem chama este script e a API interna. Sem isto, a ponte
+# nasceria com o PORT, o DATABASE_URL e as chaves do back-end - exatamente o
+# vazamento que ja derrubou servico neste projeto.
+registra "Ponte do WhatsApp"
+
+if [ ! -s "$RAIZ/whatsapp/.env" ]; then
+  dispensa_passo "Ponte do WhatsApp" "whatsapp/.env nao existe neste servidor"
+elif pm2 describe jd-whatsapp > /dev/null 2>&1; then
+  echo "    ja registrada no PM2 (reiniciada junto com as demais)"
+else
+  echo "    registrando jd-whatsapp no PM2"
+  (cd "$RAIZ/whatsapp" && env -u PORT -u DATABASE_URL -u STORE_DATABASE_URL -u JWT_SECRET       -u INTEGRATIONS_SECRET -u PAINEL_PORT -u SITE_PORT       pm2 start src/server.js --name jd-whatsapp)     || echo "    NAO SUBIU: veja com 'pm2 logs jd-whatsapp'"
+  pm2 save > /dev/null 2>&1 || true
+fi
 
 # --------------------------------------------------------------- conferindo
 # Reiniciar nao e o mesmo que voltar. Sem esta conferencia, uma atualizacao
@@ -361,20 +391,40 @@ fi
 # passa, o PM2 fica tentando subir o novo e falhando com "address already in
 # use", e a atualizacao termina dizendo "pronto" com o servico fora. Ja
 # aconteceu - por isso agora tambem se pergunta ao PM2 o que ele acha.
-PARADOS="$(pm2 jlist 2>/dev/null | node -e "
+# A ponte do WhatsApp sai desta conta de proposito: ela e opcional e carrega
+# um Chromium, que e o que mais falha num servidor apertado. Mensagem parada
+# e um aborrecimento; derrubar a atualizacao inteira da loja por causa dela
+# seria pior. Vira aviso, logo abaixo.
+LISTA_PM2="$(pm2 jlist 2>/dev/null)"
+
+fora_do_ar_no_pm2() {
+  printf '%s' "$LISTA_PM2" | node -e "
+const opcional = process.argv[1] === 'opcional';
 let entrada = '';
 process.stdin.on('data', (pedaco) => { entrada += pedaco; });
 process.stdin.on('end', () => {
   try {
     const fora = JSON.parse(entrada)
       .filter((proc) => proc.pm2_env && proc.pm2_env.status !== 'online')
+      .filter((proc) => (proc.name === 'jd-whatsapp') === opcional)
       .map((proc) => proc.name + ' (' + proc.pm2_env.status + ')');
     if (fora.length) console.log(fora.join(', '));
   } catch (erro) {
     /* sem PM2 ou saida inesperada: a conferencia de portas ja passou */
   }
 });
-" 2>/dev/null)"
+" "$1" 2>/dev/null
+}
+
+AVISO_WHATSAPP="$(fora_do_ar_no_pm2 opcional)"
+PARADOS="$(fora_do_ar_no_pm2 essencial)"
+
+if [ -n "$AVISO_WHATSAPP" ]; then
+  echo ""
+  echo "Aviso: a ponte do WhatsApp nao esta de pe ($AVISO_WHATSAPP)."
+  echo "O resto do sistema nao depende dela. Veja o motivo com:"
+  echo "  pm2 logs jd-whatsapp --lines 50"
+fi
 
 if [ -n "$PARADOS" ]; then
   echo ""

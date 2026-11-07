@@ -1,0 +1,17 @@
+{
+  "name": "jd-whatsapp",
+  "version": "1.0.0",
+  "description": "Ponte entre o sistema e o WhatsApp, usando o WPPConnect.",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "dev": "node src/server.js",
+    "start": "node src/server.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@wppconnect-team/wppconnect": "^2.3.6",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1"
+  }
+}

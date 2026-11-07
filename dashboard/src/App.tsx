@@ -9913,6 +9913,242 @@ function ArquivosDoServidor({ onVoltar }: { onVoltar: () => void }) {
   );
 }
 
+/** O que a ponte do WhatsApp responde sobre a sessao. */
+interface EstadoDoWhatsApp {
+  configurado: boolean;
+  situacao: 'nao_configurado' | 'fora_do_ar' | 'desligado' | 'abrindo' | 'qrcode' | 'conectado' | 'erro';
+  qr: string;
+  numero: string;
+  apelido?: string;
+  erro?: string;
+  leiturasDoQr?: number;
+  temSessaoGravada?: boolean;
+  atualizadoEm?: string;
+}
+
+const situacoesDoWhatsApp: Record<EstadoDoWhatsApp['situacao'], { rotulo: string; cor: string }> = {
+  nao_configurado: { rotulo: 'Nao configurado', cor: 'border-white/15 bg-white/5 text-white/40' },
+  fora_do_ar: { rotulo: 'Servico fora do ar', cor: 'border-red-400/30 bg-red-500/10 text-red-200' },
+  desligado: { rotulo: 'Desconectado', cor: 'border-white/15 bg-white/5 text-white/40' },
+  abrindo: { rotulo: 'Abrindo a sessao', cor: 'border-amber-300/30 bg-amber-400/10 text-amber-200' },
+  qrcode: { rotulo: 'Esperando a leitura', cor: 'border-brand-accent/40 bg-brand-accent/10 text-brand-accent' },
+  conectado: { rotulo: 'Conectado', cor: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' },
+  erro: { rotulo: 'Com problema', cor: 'border-red-400/30 bg-red-500/10 text-red-200' },
+};
+
+/**
+ * Conexao do WhatsApp pelo QR code.
+ *
+ * O aparelho da loja e pareado aqui, do mesmo jeito que no WhatsApp Web: o
+ * codigo aparece na tela e o celular le. Quem faz isso e o administrador, nao
+ * o suporte - o numero e dele, e o pareamento cai de tempos em tempos.
+ *
+ * A tela pergunta o estado de dois em dois segundos enquanto a sessao esta
+ * subindo, porque abrir o navegador do outro lado leva dezenas de segundos e
+ * o QR code so existe depois disso. Conectado, a pergunta fica rara: nao ha
+ * motivo para bater no servidor o tempo todo.
+ */
+function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
+  const [estado, setEstado] = useState<EstadoDoWhatsApp | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+  const [telefoneDeTeste, setTelefoneDeTeste] = useState('');
+
+  const perguntar = async () => {
+    try {
+      const resposta = await apiCargos<EstadoDoWhatsApp>('/api/whatsapp/status');
+      setEstado(resposta);
+      setErro('');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel falar com o servidor.');
+    } finally {
+      setCarregando(false);
+    }
+  };
+
+  const situacao = estado?.situacao || 'desligado';
+  const emMovimento = situacao === 'abrindo' || situacao === 'qrcode';
+
+  useEffect(() => {
+    void perguntar();
+  }, []);
+
+  useEffect(() => {
+    const intervalo = window.setInterval(() => void perguntar(), emMovimento ? 2500 : 20000);
+
+    return () => window.clearInterval(intervalo);
+  }, [emMovimento]);
+
+  const agir = async (rota: string, mensagem: string) => {
+    setOcupado(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<EstadoDoWhatsApp>(`/api/whatsapp/${rota}`, { method: 'POST' });
+      setEstado(resposta);
+      setAviso(mensagem);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel concluir.');
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const enviarTeste = async () => {
+    setOcupado(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<{ message?: string }>('/api/whatsapp/teste', {
+        method: 'POST',
+        body: JSON.stringify({ telefone: telefoneDeTeste }),
+      });
+      setAviso(resposta.message || 'Mensagem enviada.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel enviar.');
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const marca = situacoesDoWhatsApp[situacao] || situacoesDoWhatsApp.desligado;
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+            <MessageSquare size={16} /> Mensagens
+          </div>
+          <h2 className="text-3xl font-black uppercase tracking-tight">WhatsApp</h2>
+        </div>
+        <div className="max-w-xl text-sm leading-relaxed text-white/50">
+          O sistema fala com o cliente pelo numero da loja, igual ao WhatsApp Web: o celular le o codigo uma vez e
+          continua pareado. Mantenha o aparelho ligado e com internet.
+        </div>
+      </div>
+
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <span className={cn('rounded-full border px-4 py-1.5 text-[10px] font-black uppercase tracking-widest', marca.cor)}>
+          {carregando ? 'Consultando' : marca.rotulo}
+        </span>
+        {estado?.numero && (
+          <span className="text-xs font-bold text-white/50">
+            {estado.apelido ? `${estado.apelido} · ` : ''}
+            {estado.numero}
+          </span>
+        )}
+      </div>
+
+      {estado?.erro && (
+        <p className="mt-4 rounded-2xl border border-red-400/20 bg-red-500/[0.07] px-4 py-3 text-xs font-bold leading-relaxed text-red-200">
+          {estado.erro}
+        </p>
+      )}
+
+      {aviso && (
+        <p className="mt-4 rounded-2xl border border-emerald-400/20 bg-emerald-500/[0.07] px-4 py-3 text-xs font-bold text-emerald-200">
+          {aviso}
+        </p>
+      )}
+
+      {erro && (
+        <p className="mt-4 rounded-2xl border border-red-400/20 bg-red-500/[0.07] px-4 py-3 text-xs font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {situacao === 'nao_configurado' && (
+        <div className="mt-6 rounded-2xl border border-white/5 bg-white/[0.03] p-5 text-xs leading-relaxed text-white/45">
+          Falta ligar o servico no servidor: preencha <strong className="text-white/70">WHATSAPP_TOKEN</strong> no .env
+          da API e o mesmo valor no .env da pasta <strong className="text-white/70">whatsapp/</strong>, e suba o
+          processo com <strong className="text-white/70">pm2 start</strong>. Enquanto isso, nada aqui funciona - e nada
+          mais do sistema deixa de funcionar por causa disso.
+        </div>
+      )}
+
+      {/* O codigo. Aparece grande e em fundo branco: e para ser lido pela
+          camera de um celular, nao para combinar com o painel escuro. */}
+      {situacao === 'qrcode' && estado?.qr && (
+        <div className="mt-6 flex flex-col items-center gap-4 rounded-2xl border border-brand-accent/20 bg-brand-accent/[0.04] p-6">
+          <img src={estado.qr} alt="QR code para conectar o WhatsApp" className="h-64 w-64 rounded-xl bg-white p-3" />
+          <ol className="max-w-sm space-y-1 text-xs leading-relaxed text-white/50">
+            <li>1. Abra o WhatsApp no celular da loja.</li>
+            <li>2. Toque em Configuracoes, depois em Aparelhos conectados.</li>
+            <li>3. Toque em Conectar um aparelho e aponte para este codigo.</li>
+          </ol>
+          {Number(estado.leiturasDoQr) > 1 && (
+            <p className="text-[10px] font-black uppercase tracking-widest text-white/30">
+              Codigo gerado {estado.leiturasDoQr} vezes: o anterior expirou antes da leitura
+            </p>
+          )}
+        </div>
+      )}
+
+      {situacao === 'abrindo' && (
+        <div className="mt-6 flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-5 text-xs font-bold text-white/45">
+          <RefreshCw size={16} className="animate-spin" />
+          Abrindo a sessao no servidor. Isso leva ate um minuto na primeira vez.
+        </div>
+      )}
+
+      <div className="mt-6 flex flex-wrap gap-3">
+        {situacao !== 'conectado' && (
+          <AdminButton type="button" disabled={ocupado || emMovimento} onClick={() => agir('conectar', 'Conexao iniciada. O codigo aparece em instantes.')}>
+            <MessageSquare size={16} />
+            {emMovimento ? 'Conectando' : 'Conectar o WhatsApp'}
+          </AdminButton>
+        )}
+
+        {(situacao === 'conectado' || emMovimento || estado?.temSessaoGravada) && (
+          <AdminButton
+            type="button"
+            variant="outline"
+            disabled={ocupado}
+            onClick={() => agir('desconectar', 'Sessao encerrada. O aparelho saiu da lista de conectados.')}
+          >
+            <Unplug size={16} /> Desconectar
+          </AdminButton>
+        )}
+
+        <AdminButton type="button" variant="ghost" disabled={ocupado} onClick={() => void perguntar()}>
+          <RefreshCw size={16} /> Atualizar
+        </AdminButton>
+      </div>
+
+      {/* Mensagem de teste: a unica forma honesta de dizer que funciona. */}
+      {situacao === 'conectado' && (
+        <div className="mt-8 rounded-2xl border border-white/5 bg-white/[0.03] p-5">
+          <div className="text-[10px] font-black uppercase tracking-widest text-white/40">Mandar uma mensagem de teste</div>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+            <input
+              value={telefoneDeTeste}
+              onChange={(e) => setTelefoneDeTeste(e.target.value)}
+              placeholder="DDD + numero"
+              className="h-12 flex-1 rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition focus:border-brand-accent"
+            />
+            <AdminButton type="button" variant="outline" disabled={ocupado || !telefoneDeTeste.trim()} onClick={enviarTeste}>
+              <Send size={16} /> Enviar
+            </AdminButton>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) {
   const [activeModule, setActiveModule] = useState<string | null>(null);
   const [marketingForm, setMarketingForm] = useState<MarketingSettingsFormState>(initialMarketingSettingsForm);
@@ -9955,6 +10191,13 @@ function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) 
       title: 'Formas de pagamento',
       description: 'O que aparece no site, no PDV e para o vendedor externo.',
       icon: CreditCard,
+      enabled: true,
+    },
+    {
+      id: 'whatsapp',
+      title: 'WhatsApp',
+      description: 'Conectar o numero da loja pelo QR code e mandar mensagem pelo sistema.',
+      icon: MessageSquare,
       enabled: true,
     },
     {
@@ -10378,6 +10621,8 @@ function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) 
         {activeModule === 'payments' && <PaymentMethodSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'appearance' && <StoreAppearanceSettings onVoltar={() => setActiveModule(null)} />}
+
+        {activeModule === 'whatsapp' && <ConexaoDoWhatsApp onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'arquivos' && <ArquivosDoServidor onVoltar={() => setActiveModule(null)} />}
 

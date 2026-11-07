@@ -21,6 +21,7 @@ propósito: o site nunca recebe credencial do sistema interno.
 | API da loja | `store-api/` | 3334 | **apenas** `loja_db` |
 | Painel admin | `dashboard/` | 3001 | API interna |
 | Loja | `site/` | 3000 | API da loja (+ imagens da API interna) |
+| Ponte do WhatsApp | `whatsapp/` | 3335 (só local) | ninguém: só a API interna fala com ela |
 
 **Por que separado:** se a loja for comprometida, o atacante alcança só o
 catálogo público e os pedidos dela. Preço de custo, NCM/CEST, impostos,
@@ -275,6 +276,52 @@ para o registro do que foi mostrado ao cliente.
 
 No painel, cada pedido da loja mostra a transportadora, o serviço, o valor e o
 prazo — quem prepara o pacote precisa saber por onde ele sai.
+
+## WhatsApp (WPPConnect)
+
+O sistema fala com o cliente pelo número da loja, igual ao WhatsApp Web: o
+celular lê um QR code uma vez e continua pareado.
+
+Isso roda num **processo próprio** (`whatsapp/`, PM2 `jd-whatsapp`), e não
+dentro da API. O WPPConnect sobe um Chromium inteiro — ele come memória, trava
+e cai sozinho de vez em quando. Dentro da API, cada queda dessas levaria junto
+o painel, o PDV e a loja. Separado, o pior que acontece é a mensagem não sair.
+
+| | |
+|---|---|
+| Pasta | `whatsapp/` |
+| Porta | 3335, **só em 127.0.0.1** |
+| Fala com ele | a API interna, pelo `WHATSAPP_URL` |
+| Sessão gravada | `whatsapp/dados/` (fora do Git: é a credencial do número) |
+
+### Ligando
+
+```bash
+cd whatsapp
+npm install
+cp .env.example .env
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Ponha o valor gerado em `WHATSAPP_TOKEN` **nos dois** `.env`: o da pasta
+`whatsapp/` e o do `back-end/`. Sem esse token o serviço nem sobe, e o painel
+mostra o recurso como não configurado — nada mais do sistema é afetado.
+
+Em produção, a atualização pelo painel registra o `jd-whatsapp` no PM2 sozinha
+na primeira vez que encontra `whatsapp/.env` preenchido.
+
+### Conectando o aparelho
+
+Painel → **Configurações** → **WhatsApp** → *Conectar o WhatsApp*. O código
+aparece na tela em alguns segundos; no celular, **Configurações → Aparelhos
+conectados → Conectar um aparelho**.
+
+Quem faz isso é o **administrador**, não o suporte: o número é da loja e o
+pareamento cai de tempos em tempos. Depois de um reinício do servidor o serviço
+reconecta sozinho, sem pedir o código de novo.
+
+Se o Chromium não existir no servidor, aponte um no `WHATSAPP_CHROME` do `.env`
+da pasta; vazio, usa o que o `npm install` baixou junto.
 
 ## Teste de carga
 

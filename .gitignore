@@ -12,6 +12,9 @@ node_modules/
 back-end/uploads/
 # Artes que os clientes enviam pela loja, antes de irem para o armazenamento
 store-api/uploads/
+# Tokens da sessao do WhatsApp. Sao a credencial do numero da loja: quem tem
+# esta pasta manda mensagem como ela.
+whatsapp/dados/
 *.log
 
 # Trava e registro da atualizacao pelo painel. Precisam ficar fora do Git:
