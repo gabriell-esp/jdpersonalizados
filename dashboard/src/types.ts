@@ -206,7 +206,7 @@ export interface OrderItem {
   personalizationTotal?: number;
 }
 
-export type OrderStatus = 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';
+export type OrderStatus = 'em_analise' | 'pending' | 'paid' | 'shipped' | 'delivered' | 'cancelled';
 
 export interface Order {
   id: string;

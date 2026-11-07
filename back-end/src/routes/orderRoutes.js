@@ -10,7 +10,30 @@ const { storeDb } = require("../lib/storeDb");
 
 const router = express.Router();
 
-const ORDER_STATUSES = ["pending", "paid", "shipped", "delivered", "cancelled"];
+const ORDER_STATUSES = ["em_analise", "pending", "paid", "shipped", "delivered", "cancelled"];
+
+/**
+ * Venda que precisa do aval de um administrador antes de seguir.
+ *
+ * Boleto vendido na rua e promessa de pagamento: o vendedor externo entrega a
+ * mercadoria e o dinheiro so aparece dias depois, se aparecer. Quem assume
+ * esse risco e a loja, entao quem decide e a loja - nao quem vendeu.
+ *
+ * So vale para o vendedor externo. Venda de balcao feita por administrador ja
+ * e a propria loja decidindo.
+ */
+const PAGAMENTOS_QUE_EXIGEM_AVAL = ["boleto"];
+
+function precisaDeAval(usuario, paymentMethod) {
+  const ehVendedorExterno = (usuario?.permissions || []).includes("seller.module");
+  if (!ehVendedorExterno) return false;
+
+  const forma = String(paymentMethod || "")
+    .trim()
+    .toLowerCase();
+
+  return PAGAMENTOS_QUE_EXIGEM_AVAL.some((termo) => forma.includes(termo));
+}
 // Status a partir dos quais o estoque ja foi baixado e precisa voltar se cancelar
 const STOCK_COMMITTED_STATUSES = ["pending", "paid", "shipped", "delivered"];
 
@@ -351,7 +374,15 @@ router.post("/sales", authMiddleware, permissionMiddleware("sales.create"), vend
     }
 
     const total = Number((subtotal - discount).toFixed(2));
-    const status = ORDER_STATUSES.includes(body.status) ? body.status : "pending";
+    const paymentMethod = String(body.paymentMethod || "").trim();
+
+    // O aval ganha de qualquer status pedido no formulario: quem vende no
+    // boleto nao escolhe se a propria venda precisa de aprovacao.
+    const status = precisaDeAval(req.user, paymentMethod)
+      ? "em_analise"
+      : ORDER_STATUSES.includes(body.status)
+        ? body.status
+        : "pending";
 
     // Quem vendeu sai do token, nunca do formulario: senao qualquer um poderia
     // lancar venda no nome de outro vendedor e levar a comissao dele.
@@ -376,7 +407,7 @@ router.post("/sales", authMiddleware, permissionMiddleware("sales.create"), vend
           discount,
           status,
           channel: "direct",
-          paymentMethod: String(body.paymentMethod || "").trim(),
+          paymentMethod,
           sellerId,
           sellerName,
           commissionPercent,
@@ -425,6 +456,16 @@ router.patch("/:id/status", authMiddleware, roleMiddleware(["admin", "seller"]),
 
     const existing = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!existing) return res.status(404).json({ message: "Pedido nao encontrado." });
+
+    // Quem vendeu no boleto nao aprova a propria venda. A analise existe para
+    // alguem da loja olhar antes de o pedido seguir, e esse alguem nao pode
+    // ser quem tem interesse na comissao.
+    if (existing.status === "em_analise" && req.user.role !== "admin") {
+      return res.status(403).json({
+        message: "Venda em analise: apenas um administrador pode liberar ou recusar.",
+      });
+    }
+
     if (existing.status === status) return res.json(mapOrder(existing));
 
     const items = Array.isArray(existing.items) ? existing.items : [];

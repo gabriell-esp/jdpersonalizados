@@ -77,6 +77,7 @@ const currency = new Intl.NumberFormat('pt-BR', {
 });
 
 const statusLabels: Record<Order['status'], string> = {
+  em_analise: 'Em analise',
   pending: 'Pendente',
   paid: 'Pago',
   shipped: 'Enviado',
@@ -2858,9 +2859,11 @@ const dateToInput = (value?: string | null) => (value ? String(value).slice(0, 1
 
 // Area tecnica do suporte: a lista de impostos e livre, para acompanhar as
 // mudancas da legislacao sem precisar de alteracao no sistema.
-const orderStatusFlow: Order['status'][] = ['pending', 'paid', 'shipped', 'delivered', 'cancelled'];
+const orderStatusFlow: Order['status'][] = ['em_analise', 'pending', 'paid', 'shipped', 'delivered', 'cancelled'];
 
 const orderStatusStyles: Record<Order['status'], string> = {
+  // Roxo: nao e erro nem sucesso, e espera por decisao de alguem.
+  em_analise: 'border-violet-400/40 bg-violet-500/15 text-violet-200',
   pending: 'border-amber-400/30 bg-amber-500/10 text-amber-200',
   paid: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200',
   shipped: 'border-sky-400/30 bg-sky-500/10 text-sky-200',
@@ -3206,10 +3209,25 @@ function OrderManagement({
 
                     <div className="flex flex-wrap gap-2 border-t border-white/5 pt-4">
                       <span className="mr-1 self-center text-[10px] font-black uppercase tracking-widest text-white/35">
-                        Mudar para:
+                        {order.status === 'em_analise' ? 'Liberar venda:' : 'Mudar para:'}
                       </span>
-                      {orderStatusFlow
+
+                      {/* Venda no boleto do vendedor externo espera aval. Quem
+                          vendeu nao aprova a propria venda - o servidor tambem
+                          recusa, e aqui o botao nem aparece, para ninguem
+                          tentar e levar um erro na cara. */}
+                      {order.status === 'em_analise' && currentUser?.role !== 'admin' && (
+                        <span className="self-center text-[10px] font-bold uppercase tracking-wider text-violet-200/70">
+                          Aguardando um administrador
+                        </span>
+                      )}
+
+                      {(order.status !== 'em_analise' || currentUser?.role === 'admin') &&
+                        orderStatusFlow
                         .filter((status) => status !== order.status)
+                        // "Em analise" e so de entrada: quem sai dela vai para
+                        // pago ou cancelado, e quem entra e a regra do boleto.
+                        .filter((status) => status !== 'em_analise')
                         .filter((status) => status !== 'cancelled' || canCancel)
                         .map((status) => (
                           <button
