@@ -71,10 +71,13 @@ const UPLOADS_URL = process.env.UPLOADS_URL || 'http://127.0.0.1:3333';
 
 // Rotas do backend expostas atraves deste servidor (API e imagens de produtos).
 const STORE_ROUTES = ['/api'];
-// As imagens e a cotacao de frete vem do sistema interno, nao da loja: e la
-// que mora o token do Melhor Envio, e ele nao atravessa para este lado. O que
-// passa por aqui e so o CEP e o que esta no carrinho.
-const UPLOAD_ROUTES = ['/uploads', '/frete'];
+// As imagens, a cotacao de frete e a conta do cliente vem do sistema interno,
+// nao da loja. O frete porque e la que mora o token do Melhor Envio, e ele nao
+// atravessa para este lado; a conta porque o cadastro do cliente e o mesmo que
+// o balcao usa - duas fichas fariam quem compra na loja fisica nao encontrar a
+// compra na propria conta. O que passa por aqui continua sendo so o que o
+// visitante digitou.
+const UPLOAD_ROUTES = ['/uploads', '/frete', '/conta'];
 
 /**
  * Dominio do servidor de arquivos, quando o suporte liga o SFTP no painel.
@@ -118,6 +121,9 @@ function proxyTo(baseUrl: string, stripApiPrefix = false) {
       const headers: Record<string, string> = {};
       if (req.headers['content-type']) headers['content-type'] = String(req.headers['content-type']);
       if (req.headers.accept) headers.accept = String(req.headers.accept);
+      // Sem isto a conta do cliente nunca entraria: o token fica neste
+      // cabecalho, e o proxy jogava fora tudo o que nao estivesse na lista.
+      if (req.headers.authorization) headers.authorization = String(req.headers.authorization);
 
       // Quem pediu precisa chegar do outro lado. Sem isto, a store-api ve
       // todos os visitantes com o IP deste servidor e o limite de taxa dela
@@ -305,7 +311,7 @@ async function startServer() {
      * entao perguntamos a ela - guardando a resposta por alguns minutos, para
      * nao transformar cada visita em duas viagens.
      */
-    const CAMINHOS_RESERVADOS = new Set(['checkout', 'pedido-confirmado', 'assets']);
+    const CAMINHOS_RESERVADOS = new Set(['checkout', 'pedido-confirmado', 'minha-conta', 'assets']);
     const VALIDADE_MS = 5 * 60 * 1000;
     // Teto de slugs lembrados: o slug vem da URL, e sem limite quem varre a
     // loja chutando enderecos iria enchendo a memoria deste servidor.

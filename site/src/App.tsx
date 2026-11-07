@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil, Menu } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, ProductVariant } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
@@ -14,6 +14,7 @@ import {
   legalPageTitles,
 } from './legal';
 import { ConsentChoice, readConsent, saveConsent } from './consent';
+import { ContaDoCliente, PaginaDaConta, useConta } from './conta';
 
 type MarketingConfig = {
   facebookPixelId?: string;
@@ -32,7 +33,7 @@ type StoreCategory = { name: string; slug: string; children?: StoreCategory[] };
 // O endereco de um produto e o dominio mais o slug dele, sem prefixo. Entao
 // qualquer palavra solta na raiz pode ser um produto - menos estas, que o
 // site ja usa para outra coisa.
-const CAMINHOS_RESERVADOS = new Set(['checkout', 'pedido-confirmado', 'api', 'uploads', 'artes', 'assets']);
+const CAMINHOS_RESERVADOS = new Set(['checkout', 'pedido-confirmado', 'minha-conta', 'conta', 'api', 'uploads', 'artes', 'assets']);
 
 /** Slug do produto no endereco atual, ou vazio quando nao e pagina de produto. */
 const slugDaUrl = () => {
@@ -287,6 +288,8 @@ const TelaDeAtualizacao = () => (
 
 const Navbar = ({
   cartCount,
+  nomeDoCliente,
+  onAbrirConta,
   onOpenCart,
   onNavigate,
   onIrParaInicio,
@@ -296,6 +299,8 @@ const Navbar = ({
   activeCategory,
 }: {
   cartCount: number;
+  nomeDoCliente: string;
+  onAbrirConta: () => void;
   onOpenCart: () => void;
   onNavigate: (page: string) => void;
   onIrParaInicio: () => void;
@@ -418,6 +423,18 @@ const Navbar = ({
             {menuAberto ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
           </button>
         )}
+
+        {/* Entrar ou minha conta. Quem ja entrou ve o proprio nome: e o sinal
+            mais curto de que a loja o reconheceu. No celular so o icone cabe. */}
+        <button
+          type="button"
+          onClick={onAbrirConta}
+          aria-label={nomeDoCliente ? `Minha conta, ${nomeDoCliente}` : 'Entrar na minha conta'}
+          className="flex items-center gap-2 rounded-full px-2 py-2 text-[10px] font-bold uppercase tracking-widest text-white/70 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent sm:px-3"
+        >
+          <User size={20} aria-hidden="true" />
+          <span className="hidden sm:inline">{nomeDoCliente ? nomeDoCliente.split(' ')[0] : 'Entrar'}</span>
+        </button>
 
         <button
           type="button"
@@ -2012,6 +2029,7 @@ const Checkout = ({
   submitting,
   error,
   formasDePagamento,
+  cliente,
 }: {
   items: CartItem[];
   onComplete: (formData: CheckoutFormData) => void;
@@ -2022,20 +2040,28 @@ const Checkout = ({
   error: string;
   /** Formas liberadas para o site, configuradas no painel. */
   formasDePagamento: string[];
+  /** Cliente logado, quando ha um. O checkout nao exige conta. */
+  cliente: ContaDoCliente | null;
 }) => {
-  const [formData, setFormData] = useState<CheckoutFormData>({
-    name: '',
-    email: '',
-    phone: '',
-    documentType: 'cpf',
-    document: '',
-    address: '',
-    city: '',
-    zip: '',
+  // Com conta, os campos ja vem preenchidos: foi exatamente para isso que a
+  // pessoa deixou os dados cadastrados. Preenchido, nao travado - o endereco
+  // de entrega desta compra pode ser outro, e ela pode corrigir qualquer
+  // coisa aqui sem passar pela tela da conta.
+  const [formData, setFormData] = useState<CheckoutFormData>(() => ({
+    name: cliente?.name || '',
+    email: cliente?.email || '',
+    phone: cliente?.phone || '',
+    documentType: (cliente?.type as 'cpf' | 'cnpj') || 'cpf',
+    document: cliente?.document || '',
+    address: cliente
+      ? [cliente.address, cliente.number, cliente.complement, cliente.district].filter(Boolean).join(', ')
+      : '',
+    city: cliente?.city || '',
+    zip: cliente?.cep || '',
     acceptedTerms: false,
-    marketingOptIn: false,
+    marketingOptIn: Boolean(cliente?.marketingOptIn),
     frete: null,
-  });
+  }));
 
   const { opcoes: opcoesDeFrete, cotando: cotandoFrete, erro: erroDoFrete } = useCotacaoDeFrete(formData.zip, items);
 
@@ -2888,6 +2914,7 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState(() => {
     try {
       if (window.location.pathname === '/') return 'home';
+      if (window.location.pathname.startsWith('/minha-conta')) return 'minha-conta';
       // Com slug no endereco a pagina so se decide depois da busca: ate la
       // nao da para saber se o produto existe.
       return slugDaUrl() ? 'home' : 'nao-encontrada';
@@ -2905,6 +2932,9 @@ export default function App() {
       return false;
     }
   });
+  // Quem esta comprando, quando tem conta. A loja funciona igual sem ela: a
+  // conta poupa digitacao e mostra o historico, nunca e obrigatoria.
+  const conta = useConta();
   const [cartOpen, setCartOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   // Separado de "products vazio": sem isto nao da para distinguir a loja
@@ -2976,7 +3006,9 @@ export default function App() {
             ? `Checkout | ${marca}`
             : currentPage === 'pedido-confirmado'
               ? `Pedido registrado | ${marca}`
-              : marca;
+              : currentPage === 'minha-conta'
+                ? `Minha conta | ${marca}`
+                : marca;
 
     document.title = titulo;
   }, [currentPage, legalPage, selectedProduct, company.tradeName]);
@@ -2999,6 +3031,17 @@ export default function App() {
     setSelectedProduct(null);
     setLegalPage(null);
     setCurrentPage('home');
+  };
+
+  /** Vai para a conta e poe o endereco dela na barra, como qualquer pagina. */
+  const abrirConta = () => {
+    if (window.location.pathname !== '/minha-conta') window.history.pushState(null, '', '/minha-conta');
+
+    setSelectedProduct(null);
+    setLegalPage(null);
+    setCartOpen(false);
+    setCurrentPage('minha-conta');
+    window.scrollTo({ top: 0 });
   };
 
   const abrirLegal = (page: LegalPageKey) => {
@@ -3283,6 +3326,8 @@ export default function App() {
 
       <Navbar
         cartCount={cart.length}
+        nomeDoCliente={conta.cliente?.name || ''}
+        onAbrirConta={abrirConta}
         onOpenCart={() => setCartOpen(true)}
         onNavigate={setCurrentPage}
         onIrParaInicio={() => {
@@ -3436,6 +3481,12 @@ export default function App() {
           </motion.div>
         )}
 
+        {currentPage === 'minha-conta' && !legalPage && (
+          <motion.div key="minha-conta" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <PaginaDaConta conta={conta} aoVoltar={irParaVitrine} aoComprarDeNovo={irParaVitrine} />
+          </motion.div>
+        )}
+
         {currentPage === 'checkout' && (
           <motion.div key="checkout" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Checkout
@@ -3447,6 +3498,7 @@ export default function App() {
               submitting={enviandoPedido}
               error={erroPedido}
               formasDePagamento={formasDePagamento}
+              cliente={conta.cliente}
             />
           </motion.div>
         )}

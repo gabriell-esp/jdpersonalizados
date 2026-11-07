@@ -171,7 +171,7 @@ model ProductVariant {
   // do produto".
   personalizationMode String  @default("")
 
-  product       Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -395,11 +395,43 @@ model Customer {
   /// De onde vieram os dados: digitado a mao ou trazido da consulta de CNPJ
   source String @default("manual")
 
+  /// Conta do cliente na loja. Vazio: o cadastro existe (foi feito no PDV,
+  /// por exemplo) mas ninguem criou senha - a pessoa ainda nao entra no site.
+  /// E a mesma ficha nos dois lados de proposito: quem comprou no balcao e
+  /// depois se cadastra no site encontra o proprio historico.
+  passwordHash String    @default("")
+  lastLoginAt  DateTime?
+
+  /// LGPD: quando aceitou os termos e se autorizou contato de marketing.
+  termsAcceptedAt DateTime?
+  marketingOptIn  Boolean   @default(false)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  resets CustomerPasswordReset[]
+
   @@index([name])
   @@index([phone])
+}
+
+/// Recuperacao de senha do cliente da loja.
+///
+/// Separada da do painel por decisao de seguranca: um token de cliente nunca
+/// pode virar acesso de operador, e vice-versa. Guarda so o hash do token -
+/// quem ler esta tabela nao consegue usar nenhum link.
+model CustomerPasswordReset {
+  id         String    @id @default(uuid())
+  customerId String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+
+  createdAt DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
 }
 
 model PaymentMethod {
@@ -431,14 +463,15 @@ model StoreConfig {
 
 /**
  * Aparencia da vitrine: o que o lojista monta sem mexer em codigo.
- *
  * Os blocos sao uma lista de tamanho variavel (faixas de categoria, banners),
  * entao moram em Json. O que entra aqui e conferido na rota antes de gravar -
  * isto vai parar numa pagina publica.
  */
 model StoreAppearance {
   id              String @id @default(uuid())
-  /** compacto | medio | grande - quantas colunas a vitrine usa. */
+  /**
+   * compacto | medio | grande - quantas colunas a vitrine usa.
+   */
   productCardSize String @default("medio")
   /**
    * Video (ou imagem) que corre atras do titulo no topo do site. Vazio deixa
@@ -460,34 +493,44 @@ model StoreAppearance {
 
 /**
  * Arquivo a caminho do servidor de arquivos (SFTP).
- *
  * Quando o SFTP esta ligado, o arquivo sobe e a copia local e apagada - o
  * endereco que vale e o publico do servidor de arquivos. Se o envio falhar,
  * o arquivo fica no disco da VPS, sendo servido normalmente, e esta linha
  * guarda o que falta fazer: tentar de novo, mais tarde, quantas vezes
  * precisar.
- *
  * Nada aqui e segredo - nome de arquivo e endereco publico. As credenciais
  * do SFTP continuam so em Integration.
  */
 model StoredUpload {
   id String @id @default(uuid())
 
-  /** Caminho no disco da VPS. Vazio depois que o arquivo sai daqui. */
+  /**
+   * Caminho no disco da VPS. Vazio depois que o arquivo sai daqui.
+   */
   localPath  String
-  /** Nome no servidor de arquivos, com a subpasta: "vitrine/123-foto.png". */
+  /**
+   * Nome no servidor de arquivos, com a subpasta: "vitrine/123-foto.png".
+   */
   remoteName String @unique
-  /** Endereco servido pela VPS enquanto o arquivo ainda esta aqui. */
+  /**
+   * Endereco servido pela VPS enquanto o arquivo ainda esta aqui.
+   */
   localUrl   String
-  /** Endereco publico no servidor de arquivos. Vazio enquanto nao subiu. */
+  /**
+   * Endereco publico no servidor de arquivos. Vazio enquanto nao subiu.
+   */
   remoteUrl  String @default("")
 
-  /** pendente | enviado */
+  /**
+   * pendente | enviado
+   */
   status    String @default("pendente")
   attempts  Int    @default(0)
   lastError String @default("")
 
-  /** Quando a proxima tentativa pode acontecer. O intervalo cresce a cada falha. */
+  /**
+   * Quando a proxima tentativa pode acontecer. O intervalo cresce a cada falha.
+   */
   nextTryAt DateTime  @default(now())
   sentAt    DateTime?
 

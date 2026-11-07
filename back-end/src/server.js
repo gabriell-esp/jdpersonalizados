@@ -35,6 +35,7 @@ const freteRoutes = require("./routes/freteRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
 const storageRoutes = require("./routes/storageRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
+const contaRoutes = require("./routes/contaRoutes");
 const { processPendingOrders } = require("./services/orderFlow");
 const { enderecoRemoto, iniciarWorker: iniciarFilaDeArquivos } = require("./lib/uploadQueue");
 
@@ -188,6 +189,15 @@ app.use("/api/whatsapp", whatsappRoutes);
 // mora aqui e nao atravessa para o lado exposto. Tem limite proprio, mais
 // apertado, porque cada cotacao e uma chamada paga a um terceiro.
 app.use("/frete", freteRoutes);
+
+// Conta do cliente da loja. Publica como o frete, e pelo mesmo motivo: o
+// cadastro do cliente mora deste lado, e e o mesmo que o PDV usa - duas
+// fichas fariam quem compra no balcao nao achar a compra na propria conta.
+//
+// A sessao daqui e assinada com uma chave propria, derivada da JWT_SECRET:
+// token de cliente nao abre o painel, e token de operador nao abre conta de
+// cliente. Cada rota de entrada tem limite proprio, dentro do arquivo.
+app.use("/conta", contaRoutes);
 app.use("/webhooks", webhookRoutes);
 app.use("/email-config", emailConfigRoutes);
 

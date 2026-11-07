@@ -323,6 +323,41 @@ reconecta sozinho, sem pedir o código de novo.
 Se o Chromium não existir no servidor, aponte um no `WHATSAPP_CHROME` do `.env`
 da pasta; vazio, usa o que o `npm install` baixou junto.
 
+## Conta do cliente
+
+O cliente cria conta no site, entra com **email ou CPF/CNPJ** e vê o histórico
+de compras — inclusive o que comprou no balcão.
+
+**É uma ficha só.** O cadastro do cliente mora no banco interno, o mesmo que o
+PDV usa. Quem foi cadastrado no balcão e depois cria senha no site não vira um
+segundo cadastro: ganha senha na ficha que já existia, e o histórico aparece
+junto. Duas bases (uma da loja, outra do balcão) fariam exatamente o contrário.
+
+Por isso as rotas `/conta/*` ficam no **sistema interno**, e o servidor do site
+as repassa — como já faz com `/frete`. O que atravessa para o lado exposto
+continua sendo nada: nenhuma credencial do sistema interno sai daqui.
+
+### O que separa cliente de operador
+
+A sessão do cliente é assinada com uma **chave própria**, derivada da
+`JWT_SECRET` por HMAC. Não é uma conferência no meio do caminho: um token de
+cliente simplesmente não verifica no painel, e um token de operador não abre
+conta de cliente. Trocar a `JWT_SECRET` desconecta os dois lados, que é o
+esperado de uma troca de chave. Não há variável nova para configurar — o
+sistema continua subindo do zero só com o que já está no `.env`.
+
+Outras decisões:
+
+- **Cadastro, login e "esqueci a senha" têm limite próprio** (`CONTA_LIMITE_POR_QUARTO_DE_HORA`, padrão 20 por 15 minutos por visitante). São as únicas rotas onde qualquer um na internet bate à vontade.
+- **A recuperação responde sempre a mesma coisa**, exista o email ou não — a tela não pode virar uma lista de quem é cliente da loja. E o link **nunca** volta na resposta: vai só para a caixa de entrada (no painel ele volta, porque ali quem pede é o suporte autenticado).
+- **Senha de 8 caracteres**, sem exigir símbolo nem maiúscula: regra complicada leva a senha curta anotada num papel.
+- **O documento não muda pela conta.** Nome, telefone e endereço sim; CPF/CNPJ não.
+- **LGPD**: o aceite dos termos é obrigatório no cadastro e fica gravado com data; o opt-in de marketing é separado e opcional.
+- O email vira login, então não pode se repetir. O índice é parcial (só para quem tem email) e **criado dentro de um bloco com exceção**: numa base que já tenha dois cadastros com o mesmo email, criá-lo derrubaria a atualização inteira. A conferência também é feita no código antes de gravar.
+
+No painel, em **Clientes**, quem tem senha aparece com a etiqueta *Conta no
+site*.
+
 ## Teste de carga
 
 O script fica em `scripts/carga/vitrine.js` e roda com o

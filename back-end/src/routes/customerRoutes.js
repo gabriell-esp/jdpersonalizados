@@ -25,6 +25,11 @@ function mapCustomer(cliente) {
     uf: cliente.uf,
     notes: cliente.notes,
     source: cliente.source,
+    // Se a pessoa criou senha e entra sozinha no site. Vai o fato, nunca o
+    // hash: quem opera o painel nao tem por que ver nem o formato da senha.
+    temConta: Boolean(cliente.passwordHash),
+    ultimoAcesso: cliente.lastLoginAt,
+    aceitouMarketing: cliente.marketingOptIn,
     createdAt: cliente.createdAt,
     updatedAt: cliente.updatedAt,
   };

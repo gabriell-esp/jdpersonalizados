@@ -153,4 +153,18 @@ function invoiceEmail(order) {
   return { subject: `Nota fiscal do pedido ${order.reference}`, html: layout("Nota fiscal emitida", corpo) };
 }
 
-module.exports = { confirmationEmail, invoiceEmail, paymentEmail, sendEmail, verificarSmtp };
+/** Recuperacao de senha da conta do cliente na loja. */
+function recuperacaoDeSenhaDoCliente(nome, link, minutos) {
+  const corpo = `
+    <p>Ola, ${escapeHtml(nome)}!</p>
+    <p>Recebemos um pedido para redefinir a senha da sua conta na loja. Se foi voce, e so clicar no botao abaixo:</p>
+    ${botao(link, "Criar uma senha nova")}
+    <p style="color:#6b7a8c;font-size:13px">
+      O link vale ${escapeHtml(minutos)} minutos e so pode ser usado uma vez.
+      Se nao foi voce quem pediu, ignore esta mensagem: sua senha atual continua valendo.
+    </p>`;
+
+  return layout("Redefinir sua senha", corpo);
+}
+
+module.exports = { confirmationEmail, invoiceEmail, paymentEmail, recuperacaoDeSenhaDoCliente, sendEmail, verificarSmtp };

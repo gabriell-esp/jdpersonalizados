@@ -4871,7 +4871,9 @@ function ProductManagement({
     let isCurrent = true;
     setIsAutoFillingCest(true);
 
-    fetch(`/api/ncm/cest?ncm=${encodeURIComponent(normalizedNcm)}`)
+    fetch(`/api/ncm/cest?ncm=${encodeURIComponent(normalizedNcm)}`, {
+      headers: { Authorization: `Bearer ${getAuthToken()}` },
+    })
       .then(async (response) => {
         const data = (await response.json().catch(() => ({}))) as { cest?: string; message?: string };
 
@@ -7123,9 +7125,19 @@ function CustomerManagement({ currentUser }: { currentUser: AdminUser | null }) 
                   )}
                 </div>
 
-                <span className="shrink-0 rounded-full border border-white/15 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white/50">
-                  {cliente.type === 'cnpj' ? 'CNPJ' : 'CPF'}
-                </span>
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  {/* Quem tem conta entra sozinho na loja e ve o proprio
+                      historico. Quem nao tem foi cadastrado aqui no balcao -
+                      e a mesma ficha, so falta a senha. */}
+                  {cliente.temConta && (
+                    <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-emerald-200">
+                      Conta no site
+                    </span>
+                  )}
+                  <span className="rounded-full border border-white/15 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-white/50">
+                    {cliente.type === 'cnpj' ? 'CNPJ' : 'CPF'}
+                  </span>
+                </div>
               </div>
 
               <dl className="mt-4 space-y-1.5 text-sm font-medium text-white/55">

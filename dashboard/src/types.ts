@@ -339,6 +339,10 @@ export interface Customer {
   uf: string;
   notes: string;
   source: string;
+  /** Criou senha e entra sozinho no site. Nunca vem o hash da senha. */
+  temConta?: boolean;
+  ultimoAcesso?: string | null;
+  aceitouMarketing?: boolean;
 }
 
 export interface Role {
