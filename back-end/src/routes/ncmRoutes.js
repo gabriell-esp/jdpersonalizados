@@ -1,4 +1,5 @@
 const express = require("express");
+const authMiddleware = require("../middlewares/authMiddleware");
 const { fetchCosmosCestByNcm } = require("../lib/cosmos");
 const { fetchIbptProductTax } = require("../lib/ibpt");
 const { suggestNcmByDescription, findNcmByCode, searchNcmByCodePrefix } = require("../lib/ncmSuggestions");
@@ -28,7 +29,11 @@ router.get("/search", (req, res) => {
   return res.json(suggestNcmByDescription(query));
 });
 
-router.get("/product-tax", async (req, res) => {
+// Exigem login: cada chamada destas e uma consulta PAGA ao IBPT e a Cosmos,
+// feita com o token da loja. Abertas, qualquer um na internet queimava a cota
+// da empresa so repetindo o pedido. A busca de NCM acima continua aberta - e
+// tabela local do Siscomex, nao custa nada e nao revela nada da loja.
+router.get("/product-tax", authMiddleware, async (req, res) => {
   try {
     const result = await fetchIbptProductTax({
       ncm: req.query.ncm,
@@ -49,7 +54,7 @@ router.get("/product-tax", async (req, res) => {
   }
 });
 
-router.get("/cest", async (req, res) => {
+router.get("/cest", authMiddleware, async (req, res) => {
   try {
     const result = await fetchCosmosCestByNcm(req.query.ncm);
 

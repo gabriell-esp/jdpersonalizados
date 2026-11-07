@@ -352,7 +352,16 @@ async function tryFetchCosmosCestByNcm(ncm) {
   }
 }
 
-router.get("/", async (req, res) => {
+/**
+ * Lista completa de produtos, do jeito que o painel precisa dela.
+ *
+ * Exige login. Isto aqui nao e o catalogo da loja - e o cadastro interno, com
+ * preco de CUSTO, estoque, NCM e margem. Estava aberto, e como o painel fica
+ * num endereco publico, bastava pedir /api/products para ler quanto a loja
+ * paga em cada produto. Quem monta a vitrine e a store-api, que publica so o
+ * que o cliente pode ver.
+ */
+router.get("/", authMiddleware, async (req, res) => {
   const products = await prisma.product.findMany({
     orderBy: { createdAt: "desc" },
     include: productInclude,
