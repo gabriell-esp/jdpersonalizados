@@ -236,6 +236,23 @@ export interface Order {
   } | null;
 }
 
+/** Dados legais da empresa, para o cabecalho do comprovante. */
+export interface IdentificacaoDaEmpresa {
+  legalName: string;
+  tradeName: string;
+  cnpj: string;
+  stateRegistration: string;
+  email: string;
+  phone: string;
+  cep: string;
+  address: string;
+  number: string;
+  complement: string;
+  district: string;
+  city: string;
+  uf: string;
+}
+
 export interface Invoice {
   id: string;
   reference: string;

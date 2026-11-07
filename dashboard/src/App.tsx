@@ -68,7 +68,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, CnpjLookup, Customer, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
+import { AdminUser, Category, CnpjLookup, Customer, IdentificacaoDaEmpresa, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -1853,6 +1853,244 @@ const initialSaleCustomer = {
   status: 'pending' as Order['status'],
 };
 
+/** Comprovante em texto puro, para copiar ou mandar no WhatsApp. */
+function montarTextoDoComprovante(order: Order) {
+  const lines = [
+    'JD PERSONALIZACOES - COMPROVANTE DE VENDA',
+    `Data: ${new Date(order.createdAt).toLocaleString('pt-BR')}`,
+    `Cliente: ${order.customerName}`,
+  ];
+
+  if (order.customerDocument) {
+    lines.push(`${order.customerType === 'cnpj' ? 'CNPJ' : 'CPF'}: ${order.customerDocument}`);
+  }
+
+  lines.push(`Telefone: ${order.phone}`);
+  if (order.address) lines.push(`Endereco: ${order.address}`);
+  lines.push('', 'ITENS:');
+
+  for (const item of order.items as OrderItem[]) {
+    const variant = item.variantLabel ? ` (${item.variantLabel})` : '';
+    lines.push(`${item.quantity}x ${item.name}${variant} - ${currency.format(item.lineTotal)}`);
+    if (item.priceType === 'retail') {
+      lines.push(`   Preco de atacado: ${currency.format(item.unitPrice)} por unidade`);
+    }
+    if (item.isPersonalized) {
+      lines.push(`   Personalizado: ${item.personalization || 'a combinar'}`);
+    }
+  }
+
+  lines.push('');
+  if (order.discount) lines.push(`Desconto: ${currency.format(order.discount)}`);
+  if (order.frete) {
+    lines.push(`Frete (${order.frete.empresa} ${order.frete.servico}): ${currency.format(order.frete.preco)}`);
+  }
+  lines.push(`TOTAL: ${currency.format(order.total)}`);
+  if (order.paymentMethod) lines.push(`Pagamento: ${order.paymentMethod}`);
+  if (order.sellerName) lines.push(`Vendedor: ${order.sellerName}`);
+
+  return lines.join('\n');
+}
+
+/** Abre a conversa do cliente no WhatsApp com o comprovante escrito. */
+function abrirComprovanteNoWhatsApp(order: Order) {
+  const phone = (order.phone || '').replace(/\D/g, '');
+  const text = encodeURIComponent(montarTextoDoComprovante(order));
+  const url = phone.length >= 10 ? `https://wa.me/55${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+  window.open(url, '_blank', 'noopener');
+}
+
+function enderecoDaEmpresa(e: IdentificacaoDaEmpresa | null) {
+  if (!e) return '';
+
+  const rua = [e.address, e.number, e.complement].filter(Boolean).join(', ');
+  const cidade = [e.district, [e.city, e.uf].filter(Boolean).join(' - ')].filter(Boolean).join(', ');
+
+  return [rua, cidade, e.cep && `CEP ${e.cep}`].filter(Boolean).join(' · ');
+}
+
+/**
+ * O comprovante da venda, em papel.
+ *
+ * Antes o botao so copiava um texto para a area de transferencia: do lado de
+ * quem clicava, nada acontecia. Aqui o documento aparece na tela e sai na
+ * impressora ou em PDF pela propria janela de impressao do navegador, sem
+ * depender de nenhuma biblioteca.
+ *
+ * Mora fora das telas de proposito: o PDV e a lista de pedidos abrem o mesmo
+ * documento, entao ele nao pode pertencer a nenhuma das duas.
+ */
+function ComprovanteDaVenda({
+  pedido,
+  aoFechar,
+  aoAvisar,
+}: {
+  pedido: Order | null;
+  aoFechar: () => void;
+  aoAvisar?: (mensagem: string) => void;
+}) {
+  const [empresa, setEmpresa] = useState<IdentificacaoDaEmpresa | null>(null);
+
+  // A identificacao da empresa so e buscada quando alguem abre um
+  // comprovante: nao faz sentido pedir no carregamento de uma tela que pode
+  // nunca precisar dela.
+  useEffect(() => {
+    if (!pedido || empresa) return;
+
+    apiCargos<IdentificacaoDaEmpresa>('/api/company-config/identificacao')
+      .then(setEmpresa)
+      .catch(() => setEmpresa(null));
+  }, [pedido, empresa]);
+
+  // A folha tem que sair so com o comprovante. A regra de impressao esta no
+  // index.css e depende desta marca no body: sem ela, o navegador mandaria
+  // para a impressora o painel inteiro que fica atras do documento.
+  useEffect(() => {
+    document.body.classList.toggle('imprimindo-comprovante', Boolean(pedido));
+
+    return () => document.body.classList.remove('imprimindo-comprovante');
+  }, [pedido]);
+
+  const copiar = async (order: Order) => {
+    try {
+      await navigator.clipboard.writeText(montarTextoDoComprovante(order));
+      aoAvisar?.('Comprovante copiado para a area de transferencia.');
+    } catch {
+      aoAvisar?.('Nao foi possivel copiar o comprovante.');
+    }
+  };
+
+  return (
+    <Presence>
+      {pedido && (
+        <motion.div
+          className="fixed inset-0 z-[230] flex items-start justify-center overflow-y-auto bg-black/80 px-4 py-8 backdrop-blur-sm print:static print:block print:bg-white print:p-0 print:backdrop-blur-none"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={aoFechar}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 18 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg print:max-w-none"
+          >
+            {/* O documento. Fundo branco e texto preto de proposito: e para
+                sair numa folha, nao para combinar com o painel escuro. */}
+            <div
+              id="comprovante"
+              className="rounded-2xl bg-white p-8 text-[13px] leading-relaxed text-gray-900 print:rounded-none print:p-0"
+            >
+              <div className="border-b border-gray-300 pb-4">
+                <h2 className="text-lg font-black uppercase tracking-tight">
+                  {empresa?.tradeName || empresa?.legalName || 'JD Personalizacoes'}
+                </h2>
+                {empresa?.legalName && empresa.legalName !== empresa.tradeName && (
+                  <p className="text-gray-600">{empresa.legalName}</p>
+                )}
+                {empresa?.cnpj && <p className="text-gray-600">CNPJ {empresa.cnpj}</p>}
+                {enderecoDaEmpresa(empresa) && <p className="text-gray-600">{enderecoDaEmpresa(empresa)}</p>}
+                {(empresa?.phone || empresa?.email) && (
+                  <p className="text-gray-600">{[empresa?.phone, empresa?.email].filter(Boolean).join(' · ')}</p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
+                <span className="text-xs font-black uppercase tracking-widest text-gray-500">Comprovante de venda</span>
+                <span className="text-xs text-gray-600">{new Date(pedido.createdAt).toLocaleString('pt-BR')}</span>
+              </div>
+
+              <div className="border-y border-gray-200 py-3">
+                <p>
+                  <strong>Cliente:</strong> {pedido.customerName}
+                </p>
+                {pedido.customerDocument && (
+                  <p>
+                    <strong>{pedido.customerType === 'cnpj' ? 'CNPJ' : 'CPF'}:</strong> {pedido.customerDocument}
+                  </p>
+                )}
+                {pedido.phone && (
+                  <p>
+                    <strong>Telefone:</strong> {pedido.phone}
+                  </p>
+                )}
+                {pedido.address && (
+                  <p>
+                    <strong>Entrega:</strong> {pedido.address}
+                  </p>
+                )}
+              </div>
+
+              <table className="w-full py-3 text-left">
+                <thead>
+                  <tr className="text-[10px] uppercase tracking-widest text-gray-500">
+                    <th className="py-2">Item</th>
+                    <th className="py-2 text-center">Qtd</th>
+                    <th className="py-2 text-right">Valor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(pedido.items as OrderItem[]).map((item, i) => (
+                    <tr key={i} className="border-t border-gray-100 align-top">
+                      <td className="py-2">
+                        {item.name}
+                        {item.variantLabel ? ` (${item.variantLabel})` : ''}
+                        {item.isPersonalized && (
+                          <span className="block text-[11px] text-gray-500">
+                            Personalizado: {item.personalization || 'a combinar'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 text-center">{item.quantity}</td>
+                      <td className="py-2 text-right">{currency.format(item.lineTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div className="border-t border-gray-300 pt-3 text-right">
+                {Number(pedido.discount) > 0 && (
+                  <p className="text-gray-600">Desconto: {currency.format(Number(pedido.discount))}</p>
+                )}
+                {pedido.frete && (
+                  <p className="text-gray-600">
+                    Frete ({pedido.frete.empresa} {pedido.frete.servico}): {currency.format(pedido.frete.preco)}
+                  </p>
+                )}
+                <p className="text-lg font-black">Total: {currency.format(pedido.total)}</p>
+                {pedido.paymentMethod && <p className="text-gray-600">Pagamento: {pedido.paymentMethod}</p>}
+                {pedido.sellerName && <p className="text-gray-600">Vendedor: {pedido.sellerName}</p>}
+              </div>
+
+              <p className="mt-6 border-t border-gray-200 pt-3 text-[11px] text-gray-500">
+                Este documento e um comprovante de venda e nao substitui a nota fiscal.
+              </p>
+            </div>
+
+            {/* Os botoes nao saem na folha. */}
+            <div className="mt-4 flex flex-wrap justify-end gap-3 print:hidden">
+              <AdminButton type="button" variant="ghost" onClick={aoFechar}>
+                Fechar
+              </AdminButton>
+              <AdminButton type="button" variant="outline" onClick={() => copiar(pedido)}>
+                <FileText size={16} /> Copiar texto
+              </AdminButton>
+              <AdminButton type="button" variant="outline" onClick={() => abrirComprovanteNoWhatsApp(pedido)}>
+                <Send size={16} /> WhatsApp
+              </AdminButton>
+              <AdminButton type="button" onClick={() => window.print()}>
+                <Download size={16} /> Imprimir ou salvar PDF
+              </AdminButton>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </Presence>
+  );
+}
+
 function SalesManagement({
   products,
   orders,
@@ -2163,56 +2401,10 @@ function SalesManagement({
     }
   };
 
-  const buildReceipt = (order: Order) => {
-    const lines = [
-      'JD PERSONALIZACOES - COMPROVANTE DE VENDA',
-      `Data: ${new Date(order.createdAt).toLocaleString('pt-BR')}`,
-      `Cliente: ${order.customerName}`,
-    ];
+  // Qual venda esta com o comprovante aberto. Nulo: nenhuma.
+  const [comprovanteDe, setComprovanteDe] = useState<Order | null>(null);
 
-    if (order.customerDocument) {
-      lines.push(`${order.customerType === 'cnpj' ? 'CNPJ' : 'CPF'}: ${order.customerDocument}`);
-    }
-
-    lines.push(`Telefone: ${order.phone}`);
-    if (order.address) lines.push(`Endereco: ${order.address}`);
-    lines.push('', 'ITENS:');
-
-    for (const item of order.items as OrderItem[]) {
-      const variant = item.variantLabel ? ` (${item.variantLabel})` : '';
-      lines.push(`${item.quantity}x ${item.name}${variant} - ${currency.format(item.lineTotal)}`);
-      if (item.priceType === 'retail') {
-        lines.push(`   Preco de atacado: ${currency.format(item.unitPrice)} por unidade`);
-      }
-      if (item.isPersonalized) {
-        lines.push(`   Personalizado: ${item.personalization || 'a combinar'}`);
-      }
-    }
-
-    lines.push('');
-    if (order.discount) lines.push(`Desconto: ${currency.format(order.discount)}`);
-    lines.push(`TOTAL: ${currency.format(order.total)}`);
-    if (order.paymentMethod) lines.push(`Pagamento: ${order.paymentMethod}`);
-    if (order.sellerName) lines.push(`Vendedor: ${order.sellerName}`);
-
-    return lines.join('\n');
-  };
-
-  const shareOnWhatsApp = (order: Order) => {
-    const phone = (order.phone || '').replace(/\D/g, '');
-    const text = encodeURIComponent(buildReceipt(order));
-    const url = phone.length >= 10 ? `https://wa.me/55${phone}?text=${text}` : `https://wa.me/?text=${text}`;
-    window.open(url, '_blank', 'noopener');
-  };
-
-  const copyReceipt = async (order: Order) => {
-    try {
-      await navigator.clipboard.writeText(buildReceipt(order));
-      setMessage('Comprovante copiado para a area de transferencia.');
-    } catch {
-      setMessage('Nao foi possivel copiar o comprovante.');
-    }
-  };
+  const shareOnWhatsApp = abrirComprovanteNoWhatsApp;
 
   return (
     <>
@@ -2745,7 +2937,7 @@ function SalesManagement({
                       <span className="text-sm font-black text-brand-accent">{currency.format(order.total)}</span>
                       <button
                         type="button"
-                        onClick={() => copyReceipt(order)}
+                        onClick={() => setComprovanteDe(order)}
                         className="flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/50 transition hover:border-white/30 hover:text-white"
                       >
                         <FileText size={14} />
@@ -2767,6 +2959,9 @@ function SalesManagement({
           </section>
         </motion.div>
       </AnimatePresence>
+
+      {/* Comprovante: o mesmo documento que a lista de pedidos abre. */}
+      <ComprovanteDaVenda pedido={comprovanteDe} aoFechar={() => setComprovanteDe(null)} aoAvisar={setMessage} />
 
       {/* Confirmacao da venda */}
       <Presence>
@@ -2923,6 +3118,8 @@ function OrderManagement({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  // Qual pedido esta com o comprovante aberto. Nulo: nenhum.
+  const [comprovanteDe, setComprovanteDe] = useState<Order | null>(null);
 
   const canCancel = currentUser?.role === 'admin';
 
@@ -3096,6 +3293,14 @@ function OrderManagement({
                     <span className="text-lg font-black text-brand-accent">{currency.format(Number(order.total))}</span>
                     <button
                       type="button"
+                      onClick={() => setComprovanteDe(order)}
+                      className="flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/50 transition hover:border-white/30 hover:text-white"
+                    >
+                      <FileText size={14} />
+                      Comprovante
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setExpandedId(isOpen ? null : order.id)}
                       className="flex h-9 items-center gap-2 rounded-xl border border-white/10 px-3 text-[10px] font-black uppercase tracking-widest text-white/50 transition hover:border-white/30 hover:text-white"
                     >
@@ -3253,6 +3458,9 @@ function OrderManagement({
           })
         )}
       </section>
+
+      {/* Comprovante: o mesmo documento que o PDV abre. */}
+      <ComprovanteDaVenda pedido={comprovanteDe} aoFechar={() => setComprovanteDe(null)} aoAvisar={setMessage} />
     </motion.div>
   );
 }

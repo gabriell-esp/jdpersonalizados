@@ -32,6 +32,36 @@ function sanitize(config) {
   };
 }
 
+/**
+ * Identificacao da empresa, para quem precisa emitir comprovante.
+ *
+ * Separada da rota completa de proposito: aquela devolve tambem os tokens do
+ * IBPT e do Cosmos, que sao credenciais e so o administrador ve. Aqui saem
+ * apenas razao social, CNPJ e endereco - dados que a lei obriga a loja a
+ * exibir no rodape do site, entao ja sao publicos.
+ *
+ * O vendedor externo precisa deles para o comprovante da venda na rua.
+ */
+router.get("/identificacao", authMiddleware, async (req, res) => {
+  const config = await prisma.companyConfig.findFirst({ orderBy: { createdAt: "desc" } });
+
+  return res.json({
+    legalName: config?.legalName || "",
+    tradeName: config?.tradeName || "",
+    cnpj: config?.cnpj || "",
+    stateRegistration: config?.stateRegistration || "",
+    email: config?.email || "",
+    phone: config?.phone || "",
+    cep: config?.cep || "",
+    address: config?.address || "",
+    number: config?.number || "",
+    complement: config?.complement || "",
+    district: config?.district || "",
+    city: config?.city || "",
+    uf: config?.uf || "",
+  });
+});
+
 router.get("/", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
   const config = await prisma.companyConfig.findFirst({
     orderBy: { createdAt: "desc" },

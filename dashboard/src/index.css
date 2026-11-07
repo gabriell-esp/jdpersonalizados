@@ -275,3 +275,34 @@
 [data-theme='light'] .border-brand-accent\/20,
 [data-theme='light'] .border-brand-accent\/25,
 [data-theme='light'] .border-brand-accent\/30 { border-color: rgba(138, 101, 0, 0.3); }
+
+/* Impressao do comprovante.
+   A janela de impressao do navegador pega a pagina inteira, entao sem isto
+   sairia o painel todo atras do documento. Em vez de esconder o resto com
+   `display:none` - o que quebraria o posicionamento do modal - deixamos tudo
+   invisivel e devolvemos a visibilidade so ao comprovante, que vai para o
+   canto superior esquerdo da folha. */
+@media print {
+  body.imprimindo-comprovante * {
+    visibility: hidden;
+  }
+
+  body.imprimindo-comprovante #comprovante,
+  body.imprimindo-comprovante #comprovante * {
+    visibility: visible;
+  }
+
+  body.imprimindo-comprovante #comprovante {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 0;
+    color: #000;
+    background: #fff;
+  }
+
+  body.imprimindo-comprovante {
+    background: #fff;
+  }
+}
