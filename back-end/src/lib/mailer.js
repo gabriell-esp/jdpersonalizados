@@ -153,6 +153,28 @@ function invoiceEmail(order) {
   return { subject: `Nota fiscal do pedido ${order.reference}`, html: layout("Nota fiscal emitida", corpo) };
 }
 
+/**
+ * Cobranca de uma venda do painel: boleto ou link de pagamento.
+ *
+ * A venda da rua fechada no boleto nao tinha e-mail nenhum: o vendedor
+ * combinava e alguem mandava o documento por fora. Este e o mesmo aviso que
+ * o pedido da loja ja recebia, escrito para quem comprou pessoalmente.
+ */
+function cobrancaDaVenda({ customerName, reference, total, items, link, boleto }) {
+  const comoPagar = boleto ? "o boleto" : "o link de pagamento";
+
+  const corpo = [
+    `<p>Ola, ${escapeHtml(customerName)}!</p>`,
+    `<p>Seu pedido <strong>${escapeHtml(reference)}</strong> foi liberado. Segue ${comoPagar}:</p>`,
+    itemsTable(items),
+    `<p style="font-size:18px"><strong>Total: ${currency(total)}</strong></p>`,
+    botao(link, boleto ? "Abrir o boleto" : "Pagar agora"),
+    '<p style="color:#6b7a8c;font-size:13px">Assim que o pagamento for confirmado, avisamos por aqui.</p>',
+  ].join("");
+
+  return layout(boleto ? "Boleto do seu pedido" : "Pagamento do seu pedido", corpo);
+}
+
 /** Recuperacao de senha da conta do cliente na loja. */
 function recuperacaoDeSenhaDoCliente(nome, link, minutos) {
   const corpo = `
@@ -167,4 +189,12 @@ function recuperacaoDeSenhaDoCliente(nome, link, minutos) {
   return layout("Redefinir sua senha", corpo);
 }
 
-module.exports = { confirmationEmail, invoiceEmail, paymentEmail, recuperacaoDeSenhaDoCliente, sendEmail, verificarSmtp };
+module.exports = {
+  cobrancaDaVenda,
+  confirmationEmail,
+  invoiceEmail,
+  paymentEmail,
+  recuperacaoDeSenhaDoCliente,
+  sendEmail,
+  verificarSmtp,
+};

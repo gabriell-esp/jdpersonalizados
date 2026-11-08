@@ -239,6 +239,14 @@ export interface Order {
   notes?: string;
   customerType?: 'cpf' | 'cnpj';
   customerDocument?: string;
+  /** Cobranca gerada para a venda: boleto ou link de pagamento. */
+  paymentUrl?: string | null;
+  paymentStatus?: string;
+  /** Quando a cobranca foi entregue ao comprador, e por onde. */
+  paymentSentAt?: string | null;
+  paymentSentTo?: string;
+  /** Quem liberou a venda que estava em analise. */
+  approvedAt?: string | null;
   /** Entrega escolhida no checkout da loja. Nulo em venda de balcao. */
   frete?: {
     empresa: string;

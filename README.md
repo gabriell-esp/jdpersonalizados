@@ -438,6 +438,34 @@ cliente nunca fala com o Melhor Envio. Cadência lenta de propósito: cada
 rodada é uma chamada paga a terceiro, e encomenda não muda de cidade a cada
 minuto. Só pergunta pelo que ainda pode mudar.
 
+## Venda em análise e cobrança
+
+Venda fechada **no boleto pelo vendedor externo** nasce com o status
+`em_analise`: ela não segue sozinha. A decisão vem de quem administra, não de
+quem tem interesse na comissão — o servidor recusa a mudança de status feita
+por quem não é admin, e o painel nem mostra o botão.
+
+No pedido em análise há um botão: **Aprovar e enviar cobrança**. Ele faz as
+duas coisas que antes ninguém ligava — libera a venda *e* gera o boleto,
+mandando ao comprador pelo WhatsApp e pelo e-mail da ficha do cliente. Antes
+disso o pedido ficava "liberado" sem nada para o cliente pagar, e alguém tinha
+que gerar o documento à mão.
+
+Por dentro são dois passos separados, e de propósito:
+
+- **Aprovar** é decisão de quem administra e não pode depender de serviço de terceiro estar no ar. Se a cobrança falhar, a venda segue aprovada e a mensagem diz o que faltou.
+- **Cobrar** gera uma vez só. Dois boletos abertos da mesma venda é o tipo de erro que só aparece quando o cliente paga o errado — por isso *Reenviar* reenvia o mesmo link, nunca gera outro.
+
+Fica registrado **quem** liberou e quando (`approvedAt`, `approvedById`): a
+análise existe justamente para haver um responsável, e responsável sem nome
+não é responsável.
+
+Quem combinou boleto recebe o documento com código de barras
+(`billingType: BOLETO`); as demais formas recebem a página de pagamento, onde
+dá para escolher PIX, boleto ou cartão. A cobrança sai pela **Asaas**,
+configurada em Integrações — sem ela, o botão aprova e avisa que a conta de
+pagamentos não está configurada.
+
 ## Teste de carga
 
 O script fica em `scripts/carga/vitrine.js` e roda com o

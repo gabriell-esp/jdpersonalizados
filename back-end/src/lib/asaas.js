@@ -79,18 +79,28 @@ async function ensureCustomer(order) {
 }
 
 /**
- * Gera a cobranca do pedido. Devolve o id e a pagina de pagamento, que serve
- * para PIX, boleto e cartao.
+ * Gera a cobranca do pedido.
+ *
+ * Por padrao a cobranca e aberta (UNDEFINED): o comprador escolhe entre PIX,
+ * boleto e cartao na pagina. Quando a venda ja foi fechada no boleto - o
+ * vendedor combinou assim com o cliente -, vale pedir BOLETO mesmo, para o
+ * link abrir direto no documento com codigo de barras em vez de devolver o
+ * cliente a uma escolha que ele ja fez.
+ *
+ * O `diasParaVencer` muda o vencimento: tres dias serve para a loja, mas uma
+ * venda da rua costuma combinar prazo maior.
  */
-async function createCharge(order) {
+async function createCharge(order, { billingType = "UNDEFINED", diasParaVencer = 3 } = {}) {
   const customerId = await ensureCustomer(order);
-  const vencimento = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const vencimento = new Date(Date.now() + diasParaVencer * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
 
   const { data } = await asaasRequest("asaas_payments", "/payments", {
     method: "POST",
     body: {
       customer: customerId,
-      billingType: "UNDEFINED",
+      billingType,
       value: Number(order.total),
       dueDate: vencimento,
       description: `Pedido ${order.reference}`,
@@ -100,8 +110,14 @@ async function createCharge(order) {
 
   return {
     paymentId: data.id,
-    paymentUrl: data.invoiceUrl || data.bankSlipUrl || "",
+    // No boleto o bankSlipUrl e o documento em si; a invoiceUrl e a pagina
+    // da cobranca. Para quem vai pagar no banco, o documento vem primeiro.
+    paymentUrl:
+      billingType === "BOLETO"
+        ? data.bankSlipUrl || data.invoiceUrl || ""
+        : data.invoiceUrl || data.bankSlipUrl || "",
     status: data.status,
+    vencimento,
   };
 }
 

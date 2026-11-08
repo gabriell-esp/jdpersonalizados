@@ -3120,6 +3120,10 @@ function OrderManagement({
   const [message, setMessage] = useState('');
   // Qual pedido esta com o comprovante aberto. Nulo: nenhum.
   const [comprovanteDe, setComprovanteDe] = useState<Order | null>(null);
+  // O resultado da ultima aprovacao/cobranca, preso ao pedido em que
+  // aconteceu. O aviso geral fica no topo da tela, longe demais de quem
+  // acabou de clicar num botao la embaixo da lista.
+  const [resultadoDaCobranca, setResultadoDaCobranca] = useState<{ orderId: string; texto: string } | null>(null);
 
   const canCancel = currentUser?.role === 'admin';
 
@@ -3147,6 +3151,61 @@ function OrderManagement({
       aEnviar: orders.filter((order) => order.status === 'paid').length,
     };
   }, [visibleOrders, orders]);
+
+  /**
+   * Libera a venda em analise e manda a cobranca ao comprador.
+   *
+   * As duas coisas num botao so porque, para quem opera, sao uma coisa so:
+   * aprovar uma venda no boleto sem o boleto chegar ao cliente nao resolve
+   * nada. O servidor faz os dois passos e conta o que deu certo em cada um.
+   */
+  const aprovarVenda = async (order: Order) => {
+    setUpdatingId(order.id);
+    setMessage('');
+
+    try {
+      const resposta = await apiCargos<Order & { aprovacao?: { message: string } }>(
+        `/api/orders/${order.id}/aprovar`,
+        { method: 'POST' },
+      );
+
+      onOrderUpdated(resposta);
+      onProductsChanged();
+      const texto = resposta.aprovacao?.message || 'Venda liberada.';
+      setMessage(texto);
+      setResultadoDaCobranca({ orderId: order.id, texto });
+    } catch (e) {
+      const texto = e instanceof Error ? e.message : 'Nao foi possivel liberar a venda.';
+      setMessage(texto);
+      setResultadoDaCobranca({ orderId: order.id, texto });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  /** Reenvia a cobranca que ja existe, ou gera se a aprovacao falhou nisso. */
+  const reenviarCobranca = async (order: Order) => {
+    setUpdatingId(order.id);
+    setMessage('');
+
+    try {
+      const resposta = await apiCargos<Order & { aprovacao?: { message: string } }>(
+        `/api/orders/${order.id}/cobranca`,
+        { method: 'POST' },
+      );
+
+      onOrderUpdated(resposta);
+      const texto = resposta.aprovacao?.message || 'Cobranca enviada.';
+      setMessage(texto);
+      setResultadoDaCobranca({ orderId: order.id, texto });
+    } catch (e) {
+      const texto = e instanceof Error ? e.message : 'Nao foi possivel enviar a cobranca.';
+      setMessage(texto);
+      setResultadoDaCobranca({ orderId: order.id, texto });
+    } finally {
+      setUpdatingId(null);
+    }
+  };
 
   const changeStatus = async (order: Order, status: Order['status']) => {
     setUpdatingId(order.id);
@@ -3412,9 +3471,86 @@ function OrderManagement({
                       </div>
                     )}
 
-                    <div className="flex flex-wrap gap-2 border-t border-white/5 pt-4">
+                    {/* A venda em analise tem um caminho so que importa:
+                        liberar e cobrar. Ele vem antes e sozinho, para nao
+                        se perder no meio dos botoes de mudar status. */}
+                    {order.status === 'em_analise' && currentUser?.role === 'admin' && (
+                      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-violet-400/25 bg-violet-500/[0.07] p-4">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-black uppercase tracking-widest text-violet-200">
+                            Venda em analise
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-white/45">
+                            Liberar gera {String(order.paymentMethod || '').toLowerCase().includes('boleto') ? 'o boleto' : 'a cobranca'}{' '}
+                            e manda ao comprador pelo WhatsApp e pelo email cadastrado.
+                          </p>
+                        </div>
+
+                        <AdminButton
+                          type="button"
+                          disabled={updatingId === order.id}
+                          onClick={() => aprovarVenda(order)}
+                        >
+                          <CheckCircle2 size={16} />
+                          {updatingId === order.id ? 'Liberando' : 'Aprovar e enviar cobranca'}
+                        </AdminButton>
+                      </div>
+                    )}
+
+                    {/* Cobranca ja gerada: o link fica a mao, e da para
+                        reenviar quando o cliente perde a mensagem. */}
+                    {/* Aparece para venda do balcao que ainda pode ser
+                        cobrada: ja tem cobranca, ou foi fechada numa forma
+                        que gera uma (boleto, PIX, link). Venda paga em
+                        dinheiro no balcao nao precisa deste bloco. */}
+                    {order.channel === 'direct' &&
+                      !['em_analise', 'cancelled', 'delivered'].includes(order.status) &&
+                      (order.paymentUrl ||
+                        /boleto|pix|link/i.test(String(order.paymentMethod || ''))) && (
+                      <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.02] p-4">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[10px] font-black uppercase tracking-widest text-white/35">Cobranca</p>
+                          {order.paymentUrl ? (
+                            <a
+                              href={order.paymentUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="mt-1 block truncate text-xs font-bold text-brand-accent underline"
+                            >
+                              {order.paymentUrl}
+                            </a>
+                          ) : (
+                            <p className="mt-1 text-xs text-white/40">Ainda nao gerada.</p>
+                          )}
+                          {order.paymentSentAt && (
+                            <p className="mt-1 text-[10px] uppercase tracking-widest text-white/30">
+                              Enviada por {order.paymentSentTo} em{' '}
+                              {new Date(order.paymentSentAt).toLocaleString('pt-BR')}
+                            </p>
+                          )}
+                        </div>
+
+                        <AdminButton
+                          type="button"
+                          variant="outline"
+                          disabled={updatingId === order.id}
+                          onClick={() => reenviarCobranca(order)}
+                        >
+                          <Send size={14} />
+                          {order.paymentUrl ? 'Reenviar' : 'Gerar e enviar'}
+                        </AdminButton>
+                      </div>
+                    )}
+
+                    {resultadoDaCobranca?.orderId === order.id && (
+                      <p className="mt-4 rounded-2xl border border-brand-accent/25 bg-brand-accent/[0.07] px-4 py-3 text-xs font-bold leading-relaxed text-brand-accent">
+                        {resultadoDaCobranca.texto}
+                      </p>
+                    )}
+
+                    <div className="mt-4 flex flex-wrap gap-2 border-t border-white/5 pt-4">
                       <span className="mr-1 self-center text-[10px] font-black uppercase tracking-widest text-white/35">
-                        {order.status === 'em_analise' ? 'Liberar venda:' : 'Mudar para:'}
+                        {order.status === 'em_analise' ? 'Ou mudar para:' : 'Mudar para:'}
                       </span>
 
                       {/* Venda no boleto do vendedor externo espera aval. Quem

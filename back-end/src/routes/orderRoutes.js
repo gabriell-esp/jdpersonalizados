@@ -10,6 +10,8 @@ const { storeDb } = require("../lib/storeDb");
 
 const router = express.Router();
 
+const { cobrarEEntregar, entregarCobranca, referenciaDaVenda } = require("../services/cobrancaDaVenda");
+
 const ORDER_STATUSES = ["em_analise", "pending", "paid", "shipped", "delivered", "cancelled"];
 
 /**
@@ -52,6 +54,29 @@ function mapOrder(order) {
       return { ...item, isPersonalized: true, artworkUrl: `/api/orders/arte/${arquivo}` };
     }),
   };
+}
+
+/**
+ * O que dizer ao operador depois de aprovar.
+ *
+ * Tres resultados diferentes - cobranca nao gerada, gerada e entregue,
+ * gerada e nao entregue - precisam de tres frases diferentes. Um "pronto!"
+ * generico faria o lojista achar que o cliente recebeu quando nao recebeu.
+ */
+function montarRecado(resultado) {
+  if (!resultado.cobranca) {
+    return `Venda liberada, mas a cobranca nao foi gerada. ${resultado.motivo}`;
+  }
+
+  const inicio = resultado.jaExistia ? "Cobranca reenviada" : "Venda liberada e cobranca gerada";
+
+  if (resultado.enviados.length === 0) {
+    return `${inicio}, mas nao chegou ao comprador. ${resultado.falhas.join(" ")}`.trim();
+  }
+
+  const entregue = `${inicio}. Enviada por ${resultado.enviados.join(" e ")}.`;
+
+  return resultado.falhas.length > 0 ? `${entregue} ${resultado.falhas.join(" ")}` : entregue;
 }
 
 function parseMoney(value, fallback = 0) {
@@ -491,6 +516,99 @@ router.patch("/:id/status", authMiddleware, roleMiddleware(["admin", "seller"]),
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "Erro interno ao atualizar o pedido." });
+  }
+});
+
+/**
+ * Libera a venda que estava em analise E manda a cobranca ao comprador.
+ *
+ * Antes isto eram duas coisas que ninguem ligava: o administrador mudava o
+ * status e o boleto... nao existia. Alguem precisava gerar a mao e mandar
+ * por fora, e o pedido ficava "liberado" sem nada para o cliente pagar.
+ *
+ * Aprovar e cobrar sao passos separados por dentro de proposito. A
+ * liberacao e uma decisao de quem administra e nao pode depender de um
+ * servico de terceiro estar no ar: se a cobranca falhar, a venda segue
+ * aprovada e a resposta diz o que faltou, para o painel oferecer o reenvio.
+ */
+router.post("/:id/aprovar", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
+  try {
+    const existente = await prisma.order.findUnique({ where: { id: req.params.id } });
+    if (!existente) return res.status(404).json({ message: "Pedido nao encontrado." });
+
+    if (existente.status !== "em_analise") {
+      return res.status(400).json({ message: "Esta venda nao esta em analise." });
+    }
+
+    // Fica registrado quem liberou: a analise existe justamente para
+    // haver um responsavel, e responsavel sem nome nao e responsavel.
+    const aprovado = await prisma.order.update({
+      where: { id: existente.id },
+      data: { status: "pending", approvedAt: new Date(), approvedById: req.user.id || null },
+    });
+
+    const resultado = await cobrarEEntregar(aprovado);
+    const atual = resultado.order || aprovado;
+
+    return res.json({
+      ...mapOrder(atual),
+      aprovacao: {
+        cobranca: resultado.cobranca,
+        paymentUrl: resultado.paymentUrl || "",
+        enviados: resultado.enviados,
+        falhas: resultado.falhas,
+        message: montarRecado(resultado),
+      },
+    });
+  } catch (erro) {
+    console.error("Falha ao aprovar a venda:", erro.message);
+    return res.status(500).json({ message: "Erro interno ao aprovar a venda." });
+  }
+});
+
+/**
+ * Manda (ou remanda) a cobranca de uma venda ja liberada.
+ *
+ * Serve para quando o WhatsApp estava fora do ar na hora da aprovacao, ou
+ * quando o cliente simplesmente perdeu a mensagem. Nunca gera uma segunda
+ * cobranca: dois boletos abertos da mesma venda e o tipo de erro que so
+ * aparece quando o cliente paga o errado.
+ */
+router.post("/:id/cobranca", authMiddleware, permissionMiddleware("orders.manage"), async (req, res) => {
+  try {
+    const existente = await prisma.order.findUnique({ where: { id: req.params.id } });
+    if (!existente) return res.status(404).json({ message: "Pedido nao encontrado." });
+
+    if (existente.status === "em_analise") {
+      return res.status(400).json({ message: "Libere a venda antes de cobrar." });
+    }
+
+    if (existente.status === "cancelled") {
+      return res.status(400).json({ message: "Esta venda foi cancelada." });
+    }
+
+    // Ja tem cobranca: so reenvia. Senao, gera e manda.
+    const resultado = existente.paymentUrl
+      ? { cobranca: true, jaExistia: true, paymentUrl: existente.paymentUrl, order: existente, ...(await entregarCobranca(existente)) }
+      : await cobrarEEntregar(existente);
+
+    if (!resultado.cobranca) return res.status(400).json({ message: resultado.motivo });
+
+    const atual = await prisma.order.findUnique({ where: { id: existente.id } });
+
+    return res.json({
+      ...mapOrder(atual),
+      aprovacao: {
+        cobranca: true,
+        paymentUrl: resultado.paymentUrl || "",
+        enviados: resultado.enviados,
+        falhas: resultado.falhas,
+        message: montarRecado(resultado),
+      },
+    });
+  } catch (erro) {
+    console.error("Falha ao enviar a cobranca:", erro.message);
+    return res.status(500).json({ message: "Erro interno ao enviar a cobranca." });
   }
 });
 
