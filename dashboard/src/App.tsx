@@ -8625,6 +8625,10 @@ type StoreConfig = {
   closedMessage: string;
   /** Dias entre fechar um pedido personalizado e ele sair para entrega. */
   personalizationDays: number;
+  /** Lembrete no WhatsApp para quem deixou o carrinho no checkout. */
+  cartRecoveryEnabled: boolean;
+  cartRecoveryMinutes: number;
+  cartRecoveryMessage: string;
 };
 
 /** Liga e desliga as vendas do site, sem apagar o catalogo. */
@@ -10357,6 +10361,296 @@ function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
   );
 }
 
+interface CarrinhoAbandonado {
+  id: string;
+  phone: string;
+  name: string;
+  itens: { name: string; quantity: number }[];
+  total: number;
+  notifiedAt?: string | null;
+  recoveredAt?: string | null;
+  updatedAt: string;
+}
+
+interface ResumoDaRecuperacao {
+  configurada: boolean;
+  total: number;
+  avisados: number;
+  recuperados: number;
+  carrinhos: CarrinhoAbandonado[];
+}
+
+/**
+ * Recuperacao de venda.
+ *
+ * Quem digitou o telefone no checkout e nao fechou recebe uma mensagem no
+ * WhatsApp lembrando do carrinho. Uma so, e apenas para quem autorizou na
+ * hora - mensagem repetida e o caminho mais rapido para o cliente bloquear o
+ * numero da loja.
+ *
+ * A lista serve para medir se esta funcionando, nao para virar agenda: o
+ * telefone aparece mascarado e nao ha como disparar mensagem para um numero
+ * escolhido a mao.
+ */
+function RecuperacaoDeVendaSettings({ onVoltar }: { onVoltar: () => void }) {
+  const [config, setConfig] = useState<StoreConfig | null>(null);
+  const [dados, setDados] = useState<ResumoDaRecuperacao | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+
+  const carregar = () =>
+    Promise.all([
+      apiCargos<StoreConfig>('/api/store-config'),
+      apiCargos<ResumoDaRecuperacao>('/api/cart-recovery'),
+    ])
+      .then(([c, d]) => {
+        setConfig(c);
+        setDados(d);
+      })
+      .catch((e) => setErro(e instanceof Error ? e.message : 'Erro ao carregar.'))
+      .finally(() => setCarregando(false));
+
+  useEffect(() => {
+    void carregar();
+  }, []);
+
+  const salvar = async (mudanca: Partial<StoreConfig>) => {
+    setSalvando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<StoreConfig & { message?: string }>('/api/store-config', {
+        method: 'PUT',
+        body: JSON.stringify(mudanca),
+      });
+
+      setConfig(resposta);
+      setAviso('Salvo.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const enviarAgora = async () => {
+    setSalvando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      const resposta = await apiCargos<{ message: string }>('/api/cart-recovery/enviar-agora', { method: 'POST' });
+      setAviso(resposta.message);
+      await carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel enviar.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const situacao = (carrinho: CarrinhoAbandonado) => {
+    if (carrinho.recoveredAt) return { texto: 'Virou pedido', cor: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' };
+    if (carrinho.notifiedAt) return { texto: 'Lembrete enviado', cor: 'border-brand-accent/30 bg-brand-accent/10 text-brand-accent' };
+
+    return { texto: 'Aguardando', cor: 'border-white/15 text-white/40' };
+  };
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+            <Inbox size={16} /> Vendas perdidas
+          </div>
+          <h2 className="text-3xl font-black uppercase tracking-tight">Recuperacao de venda</h2>
+        </div>
+        <div className="max-w-xl text-sm leading-relaxed text-white/50">
+          Quem digitou o telefone no checkout e nao fechou recebe uma mensagem no WhatsApp lembrando do carrinho.
+          Uma so, e apenas para quem autorizou na hora.
+        </div>
+      </div>
+
+      {aviso && (
+        <p className="mt-6 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-4 text-sm font-bold text-emerald-200">
+          {aviso}
+        </p>
+      )}
+
+      {erro && (
+        <p role="alert" className="mt-6 rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {carregando || !config ? (
+        <p className="mt-8 text-sm font-bold uppercase tracking-widest text-white/40">Carregando...</p>
+      ) : (
+        <>
+          <div
+            className={cn(
+              'mt-8 flex flex-col gap-5 rounded-3xl border p-6 sm:flex-row sm:items-center sm:justify-between',
+              config.cartRecoveryEnabled ? 'border-brand-accent/30 bg-brand-accent/5' : 'border-white/10 bg-white/[0.02]',
+            )}
+          >
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-white/40">Situacao</p>
+              <p className="mt-1 text-xl font-black uppercase">
+                {config.cartRecoveryEnabled ? 'Ligada' : 'Desligada'}
+              </p>
+              <p className="mt-1 text-xs text-white/40">
+                Depende do WhatsApp conectado em Configuracoes &gt; WhatsApp.
+              </p>
+            </div>
+
+            <AdminButton
+              type="button"
+              variant={config.cartRecoveryEnabled ? 'outline' : 'primary'}
+              className="h-12"
+              disabled={salvando}
+              onClick={() => salvar({ cartRecoveryEnabled: !config.cartRecoveryEnabled })}
+            >
+              {config.cartRecoveryEnabled ? 'Desligar' : 'Ligar'}
+            </AdminButton>
+          </div>
+
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            {[
+              ['Carrinhos guardados', dados?.total ?? 0],
+              ['Lembretes enviados', dados?.avisados ?? 0],
+              ['Viraram pedido', dados?.recuperados ?? 0],
+            ].map(([rotulo, valor]) => (
+              <div key={String(rotulo)} className="rounded-2xl border border-white/5 bg-white/[0.02] p-5">
+                <p className="text-[10px] font-black uppercase tracking-widest text-white/35">{rotulo}</p>
+                <p className="mt-2 text-3xl font-black text-brand-accent">{valor}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-6 space-y-4 rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+            <div>
+              <label htmlFor="recuperacao-minutos" className={fieldLabelClass}>
+                Esperar antes de mandar
+              </label>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <input
+                  id="recuperacao-minutos"
+                  type="number"
+                  min={5}
+                  max={10080}
+                  className={`${inputClass} w-32`}
+                  value={config.cartRecoveryMinutes}
+                  onChange={(e) => setConfig({ ...config, cartRecoveryMinutes: Number(e.target.value) })}
+                />
+                <span className="text-sm font-bold text-white/45">minutos</span>
+              </div>
+              <p className={`${hintClass} mt-2`}>
+                Contados desde a ultima mexida no carrinho. Cedo demais incomoda quem ainda esta decidindo; tarde
+                demais fala com quem ja comprou em outro lugar.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="recuperacao-mensagem" className={fieldLabelClass}>
+                Mensagem
+              </label>
+              <textarea
+                id="recuperacao-mensagem"
+                className={`${textareaClass} mt-2`}
+                rows={4}
+                value={config.cartRecoveryMessage}
+                onChange={(e) => setConfig({ ...config, cartRecoveryMessage: e.target.value })}
+              />
+              <p className={`${hintClass} mt-2`}>
+                Troque por: <strong className="text-white/60">{'{nome}'}</strong> primeiro nome,{' '}
+                <strong className="text-white/60">{'{itens}'}</strong> o que ficou no carrinho,{' '}
+                <strong className="text-white/60">{'{total}'}</strong> valor, e{' '}
+                <strong className="text-white/60">{'{link}'}</strong> endereco da loja.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <AdminButton
+                variant="ghost"
+                className="h-12"
+                disabled={salvando}
+                onClick={() =>
+                  salvar({
+                    cartRecoveryMinutes: config.cartRecoveryMinutes,
+                    cartRecoveryMessage: config.cartRecoveryMessage,
+                  })
+                }
+              >
+                <Save size={16} /> Salvar
+              </AdminButton>
+
+              <AdminButton variant="outline" className="h-12" disabled={salvando} onClick={enviarAgora}>
+                <Send size={16} /> Rodar a fila agora
+              </AdminButton>
+            </div>
+          </div>
+
+          <h3 className="mt-8 text-[11px] font-black uppercase tracking-[0.2em] text-white/40">
+            Ultimos carrinhos
+          </h3>
+
+          <div className="mt-3 space-y-2">
+            {!dados || dados.carrinhos.length === 0 ? (
+              <p className="rounded-2xl border border-white/5 bg-white/[0.02] p-6 text-center text-xs font-black uppercase tracking-widest text-white/30">
+                Nenhum carrinho guardado ainda
+              </p>
+            ) : (
+              dados.carrinhos.map((carrinho) => {
+                const marca = situacao(carrinho);
+
+                return (
+                  <div
+                    key={carrinho.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/5 bg-white/[0.02] p-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold">{carrinho.name || 'Sem nome'}</p>
+                      <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-white/30">
+                        {carrinho.phone} · {new Date(carrinho.updatedAt).toLocaleString('pt-BR')}
+                      </p>
+                      <p className="mt-1 truncate text-xs text-white/45">
+                        {carrinho.itens.map((item) => `${item.quantity}x ${item.name}`).join(', ')}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm font-black text-brand-accent">{currency.format(carrinho.total)}</span>
+                      <span
+                        className={cn(
+                          'rounded-full border px-3 py-1 text-[9px] font-black uppercase tracking-widest',
+                          marca.cor,
+                        )}
+                      >
+                        {marca.texto}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Promocao da loja, como o painel a enxerga. */
 interface Promocao {
   id: string;
@@ -11027,6 +11321,13 @@ function SettingsManagement({
       enabled: true,
     },
     {
+      id: 'recuperacao',
+      title: 'Recuperacao de venda',
+      description: 'Lembrete no WhatsApp para quem deixou o carrinho sem fechar.',
+      icon: Inbox,
+      enabled: true,
+    },
+    {
       id: 'promocoes',
       title: 'Promocoes',
       description: 'Desconto num produto, numa categoria inteira ou em tudo com a mesma caracteristica.',
@@ -11461,6 +11762,10 @@ function SettingsManagement({
         {activeModule === 'payments' && <PaymentMethodSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'appearance' && <StoreAppearanceSettings onVoltar={() => setActiveModule(null)} />}
+
+        {activeModule === 'recuperacao' && (
+          <RecuperacaoDeVendaSettings onVoltar={() => setActiveModule(null)} />
+        )}
 
         {activeModule === 'promocoes' && (
           <PromocoesSettings

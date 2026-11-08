@@ -1927,6 +1927,8 @@ type CheckoutFormData = {
   zip: string;
   acceptedTerms: boolean;
   marketingOptIn: boolean;
+  /** Aceita um lembrete no WhatsApp se nao concluir a compra. */
+  reminderConsent: boolean;
   /** Frete escolhido. O preco vai junto so para o resumo; quem manda e o servidor. */
   frete?: OpcaoDeFrete | null;
 };
@@ -2156,10 +2158,43 @@ const Checkout = ({
     zip: cliente?.cep || '',
     acceptedTerms: false,
     marketingOptIn: Boolean(cliente?.marketingOptIn),
+    // Marcado por padrao, e com a frase explicando exatamente o que vai
+    // acontecer: e um lembrete sobre a compra que a propria pessoa comecou,
+    // nao propaganda. Quem nao quiser desmarca aqui mesmo.
+    reminderConsent: true,
     frete: null,
   }));
 
   const { opcoes: opcoesDeFrete, cotando: cotandoFrete, erro: erroDoFrete } = useCotacaoDeFrete(formData.zip, items);
+
+  /**
+   * Guarda o carrinho de quem ainda nao fechou.
+   *
+   * Espera a digitacao parar: sem isso, cada tecla do campo de telefone
+   * viraria uma gravacao no banco da loja. Se o pedido for fechado, o
+   * proprio servidor marca o carrinho como recuperado e o lembrete nao sai.
+   */
+  useEffect(() => {
+    const telefone = formData.phone.replace(/\D/g, "");
+    if (!formData.reminderConsent || telefone.length < 10 || items.length === 0) return;
+
+    const combinado = window.setTimeout(() => {
+      void fetch('/api/cart/abandonado', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          phone: telefone,
+          name: formData.name,
+          email: formData.email,
+          total: Number(cartTotal(items).toFixed(2)),
+          items: items.map((item) => ({ name: item.name, quantity: item.quantity })),
+          reminderConsent: true,
+        }),
+      }).catch(() => undefined);
+    }, 2500);
+
+    return () => window.clearTimeout(combinado);
+  }, [formData.phone, formData.name, formData.email, formData.reminderConsent, items]);
 
   // Trocar de CEP invalida a escolha anterior: o preco era daquele destino.
   useEffect(() => {
@@ -2475,6 +2510,24 @@ const Checkout = ({
                 <label htmlFor="checkout-marketing" className="cursor-pointer">
                   Quero receber novidades e promocoes por e-mail ou WhatsApp.{' '}
                   <span className="text-gray-400">(opcional, pode cancelar quando quiser)</span>
+                </label>
+              </div>
+
+              {/* Lembrete do carrinho: finalidade distinta da propaganda, e
+                  por isso tem aceite proprio. A frase diz exatamente o que
+                  vai acontecer - "podemos te chamar" sem explicar por que e
+                  o tipo de consentimento que nao vale nada. */}
+              <div className="flex items-start gap-3 text-sm text-gray-200">
+                <input
+                  id="checkout-lembrete"
+                  type="checkbox"
+                  checked={formData.reminderConsent}
+                  onChange={(e) => set('reminderConsent', e.target.checked)}
+                  className="mt-1 h-4 w-4 shrink-0 accent-brand-accent"
+                />
+                <label htmlFor="checkout-lembrete" className="cursor-pointer">
+                  Se eu nao concluir agora, podem me mandar uma mensagem no WhatsApp lembrando do carrinho.{' '}
+                  <span className="text-gray-400">(uma unica mensagem)</span>
                 </label>
               </div>
             </div>

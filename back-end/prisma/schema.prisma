@@ -533,6 +533,14 @@ model StoreConfig {
   id            String  @id @default(uuid())
   salesEnabled  Boolean @default(true)
 
+  /// Recuperacao de venda: lembrete no WhatsApp para quem deixou o carrinho.
+  /// Os minutos sao contados desde a ultima mexida no carrinho - cedo demais
+  /// incomoda quem ainda esta decidindo, tarde demais fala com quem ja
+  /// comprou em outro lugar.
+  cartRecoveryEnabled Boolean @default(false)
+  cartRecoveryMinutes Int     @default(60)
+  cartRecoveryMessage String  @default("")
+
   /// Dias entre fechar um pedido personalizado e ele sair para entrega.
   /// Aparece em destaque na loja: produto gravado nao sai no mesmo dia, e o
   /// cliente precisa saber disso antes de comprar, nao depois.

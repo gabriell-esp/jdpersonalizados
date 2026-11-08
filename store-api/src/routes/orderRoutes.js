@@ -4,6 +4,7 @@ const rateLimit = require("express-rate-limit");
 const prisma = require("../lib/prisma");
 const { normalizeCustomerDocument } = require("../lib/documents");
 const { exigirVendasAbertas } = require("../lib/storeStatus");
+const { marcarRecuperado } = require("./cartRoutes");
 
 const router = express.Router();
 
@@ -247,6 +248,11 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
       notes: String(body.notes || "").trim().slice(0, 500),
       ...frete,
     });
+
+    // Fechou: o carrinho desta pessoa deixa de estar abandonado, e o
+    // lembrete nao sai. Solto de proposito - o pedido ja esta gravado e
+    // nao pode esperar por isto, nem falhar por causa disto.
+    marcarRecuperado(order.phone);
 
     // Devolve o minimo: o cliente so precisa da referencia e do total
     return res.status(201).json({

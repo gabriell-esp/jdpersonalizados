@@ -3,6 +3,7 @@ const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const permissionMiddleware = require("../middlewares/permissionMiddleware");
 const { publishStoreStatus } = require("../lib/publishCatalog");
+const { MENSAGEM_PADRAO } = require("../lib/recuperacaoDeVenda");
 
 const router = express.Router();
 
@@ -21,6 +22,9 @@ function mapConfig(config) {
     closedTitle: config.closedTitle,
     closedMessage: config.closedMessage,
     personalizationDays: config.personalizationDays,
+    cartRecoveryEnabled: config.cartRecoveryEnabled,
+    cartRecoveryMinutes: config.cartRecoveryMinutes,
+    cartRecoveryMessage: config.cartRecoveryMessage || MENSAGEM_PADRAO,
     updatedAt: config.updatedAt,
   };
 }
@@ -65,6 +69,26 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
       }
 
       dados.personalizationDays = Math.round(dias);
+    }
+
+    if (req.body?.cartRecoveryEnabled !== undefined) {
+      dados.cartRecoveryEnabled = Boolean(req.body.cartRecoveryEnabled);
+    }
+
+    if (req.body?.cartRecoveryMinutes !== undefined) {
+      const minutos = Number(req.body.cartRecoveryMinutes);
+
+      // Menos de cinco minutos incomoda quem ainda esta decidindo; mais
+      // de uma semana fala com quem ja comprou em outro lugar.
+      if (!Number.isFinite(minutos) || minutos < 5 || minutos > 10080) {
+        return res.status(400).json({ message: "O lembrete deve esperar de 5 minutos a 7 dias." });
+      }
+
+      dados.cartRecoveryMinutes = Math.round(minutos);
+    }
+
+    if (req.body?.cartRecoveryMessage !== undefined) {
+      dados.cartRecoveryMessage = String(req.body.cartRecoveryMessage).trim().slice(0, 600);
     }
 
     const config = await prisma.storeConfig.update({ where: { id: atual.id }, data: dados });

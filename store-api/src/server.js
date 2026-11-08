@@ -42,6 +42,7 @@ if (contaminadas.length > 0) {
 
 const catalogRoutes = require("./routes/catalogRoutes");
 const orderRoutes = require("./routes/orderRoutes");
+const cartRoutes = require("./routes/cartRoutes");
 const artRoutes = require("./routes/artRoutes");
 
 const app = express();
@@ -104,6 +105,11 @@ app.use(
 
 app.use("/catalog", catalogRoutes);
 app.use("/orders", orderRoutes);
+
+// Carrinho deixado para tras no checkout. So guarda o que a pessoa
+// digitou e so com o consentimento dela; quem manda o lembrete e o
+// sistema interno, lendo este banco.
+app.use("/cart", cartRoutes);
 
 // Artes que o cliente envia junto do pedido. Ficam aqui so ate o sistema
 // interno importar o pedido e leva-las para o armazenamento definitivo.

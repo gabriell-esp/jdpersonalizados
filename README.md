@@ -358,6 +358,86 @@ Outras decisões:
 No painel, em **Clientes**, quem tem senha aparece com a etiqueta *Conta no
 site*.
 
+## Promoções
+
+Em **Configurações → Promoções**: desconto num produto, numa categoria inteira,
+em tudo que tenha a mesma tag, ou na loja toda — em porcentagem, em reais ou
+fixando o preço final. Com início e fim opcionais e a opção *enquanto durarem
+os estoques*, em que o produto sai sozinho ao zerar.
+
+Antes de salvar, **Ver quem entra** lista os produtos atingidos e por quanto
+cada um ficaria. Aplicar desconto em lote sem ver antes que aquilo inclui o
+item mais caro da loja é o tipo de engano que só aparece depois da primeira
+venda.
+
+**O preço promocional do cadastro continua valendo.** Quando os dois se
+cruzam, vale o menor: o cliente nunca paga mais do que o menor preço que a
+loja anunciou, e ninguém precisa decidir qual promoção ganha de qual.
+
+O preço final é calculado no sistema interno e vai pronto para o banco da
+loja, no mesmo campo que a store-api já usava para cobrar. Não existe uma
+segunda implementação da regra do outro lado — a vitrine não pode anunciar um
+valor e a cobrança sair outro (CDC art. 30).
+
+Salvar republica o catálogo na hora. O calendário vira sozinho depois, então
+um vigia roda a cada `PROMOCOES_MINUTOS` (padrão 5) e republica **só quando**
+alguma promoção entra ou sai do prazo. A loja serve o catálogo de um cache de
+60 s, então a mudança aparece em até um minuto.
+
+## Produtos relacionados
+
+No cadastro do produto, a seção **Produtos relacionados** escolhe o que ele
+indica; na loja, a faixa *Você também pode gostar* aparece abaixo do produto
+aberto. A escolha é manual de propósito: quem conhece a loja sabe que bomba
+combina com qual cuia melhor do que qualquer regra por categoria.
+
+As indicações vão **copiadas** (nome, slug, preço, foto) para o banco da loja,
+não por referência: a página de produto é a mais acessada do site e não pode
+virar uma consulta por indicado. Indicado inativo ou sem estoque não é
+publicado.
+
+## Recuperação de venda
+
+Quem digitou o telefone no checkout e não fechou recebe **uma** mensagem no
+WhatsApp lembrando do carrinho. Configurado em **Configurações → Recuperação
+de venda**: ligar/desligar, quanto esperar e o texto (com `{nome}`, `{itens}`,
+`{total}` e `{link}`).
+
+| | |
+|---|---|
+| Onde o carrinho fica | `loja_db`, tabela `AbandonedCart` |
+| Quem guarda | a store-api, pelo `POST /cart/abandonado` do próprio site |
+| Quem manda | o sistema interno, lendo esse banco — o lado exposto nunca alcança o WhatsApp |
+| Com que frequência a fila é olhada | `RECUPERACAO_MINUTOS` (padrão 5) |
+
+Três cuidados que a versão ingênua esquece:
+
+- **Uma mensagem por carrinho, nunca duas.** Mensagem repetida é o caminho mais rápido para o cliente bloquear o número da loja. Só marca como avisado quando o envio deu certo; falha fica para a próxima rodada.
+- **Quem já comprou não recebe nada.** Fechar o pedido marca o carrinho como recuperado na hora, e antes de enviar confere-se de novo.
+- **Só recebe quem autorizou.** O checkout tem um aceite próprio para isso, separado do de marketing, com a frase dizendo exatamente o que vai acontecer. Sem ele o carrinho nem chega a ser guardado. Vem marcado por padrão e o cliente desmarca se quiser — é um lembrete sobre a compra que ele mesmo começou, não propaganda.
+
+No painel, o telefone aparece mascarado e não há como disparar mensagem para
+um número escolhido à mão: a tela serve para medir a recuperação, não para
+virar agenda.
+
+## Rastreio e acompanhamento do pedido
+
+Na conta do cliente, cada pedido do site mostra por onde já passou (pedido
+feito → pagamento confirmado → a caminho → entregue) e, quando há código, um
+botão **Rastrear**.
+
+O link é o [Melhor Rastreio](https://www.melhorrastreio.com.br)
+(`melhorrastreio.com.br/rastreio/<codigo>`), que é público: não pede token nem
+conta e reconhece a transportadora pelo código, então serve para Correios,
+Jadlog e o resto sem a loja ter que saber qual é.
+
+A **situação** do envio vem de `POST /me/shipment/tracking` do Melhor Envio,
+que é autenticado. Por isso a consulta roda no sistema interno, a cada
+`RASTREIO_MINUTOS` (padrão 30), e grava o resultado no pedido — o navegador do
+cliente nunca fala com o Melhor Envio. Cadência lenta de propósito: cada
+rodada é uma chamada paga a terceiro, e encomenda não muda de cidade a cada
+minuto. Só pergunta pelo que ainda pode mudar.
+
 ## Teste de carga
 
 O script fica em `scripts/carga/vitrine.js` e roda com o

@@ -115,6 +115,36 @@ model StoreOrder {
   @@index([paymentStatus])
 }
 
+/// Carrinho deixado para tras no checkout.
+///
+/// Nasce quando a pessoa ja digitou o telefone e ainda nao fechou: e o
+/// unico momento em que a loja sabe com quem falar e ainda nao vendeu. Vive
+/// no banco da LOJA, como os pedidos dela; quem manda a mensagem e o sistema
+/// interno, que le daqui - o lado exposto nunca alcanca o WhatsApp.
+model AbandonedCart {
+  id    String @id @default(uuid())
+  phone String @unique
+  name  String @default("")
+  email String @default("")
+
+  items Json
+  total Decimal @db.Decimal(10, 2)
+
+  /// LGPD: so recebe lembrete quem disse que queria receber.
+  reminderConsent Boolean @default(false)
+
+  /// Quando o lembrete saiu. Preenchido = nao manda de novo.
+  notifiedAt  DateTime?
+  /// Quando a pessoa fechou o pedido, por aqui ou depois do lembrete.
+  recoveredAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([notifiedAt])
+  @@index([recoveredAt])
+}
+
 // Configuracoes publicas publicadas pelo sistema interno (ex.: pixel de
 // marketing). Nada sensivel: e tudo o que ja apareceria no HTML da loja.
 model StoreSetting {

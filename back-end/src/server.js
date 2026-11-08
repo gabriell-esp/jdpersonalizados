@@ -37,6 +37,8 @@ const storageRoutes = require("./routes/storageRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
 const contaRoutes = require("./routes/contaRoutes");
 const { atualizarRastreios } = require("./lib/rastreio");
+const { enviarLembretes } = require("./lib/recuperacaoDeVenda");
+const cartRecoveryRoutes = require("./routes/cartRecoveryRoutes");
 const promotionRoutes = require("./routes/promotionRoutes");
 const { vigiarCalendario } = require("./lib/promocoes");
 const { publishAll } = require("./lib/publishCatalog");
@@ -179,6 +181,9 @@ app.use("/api/integrations", integrationRoutes);
 // quem administra a loja - a permissao e checada dentro da rota.
 app.use("/api/promotions", promotionRoutes);
 
+// Carrinhos deixados para tras e o lembrete que sai deles.
+app.use("/api/cart-recovery", cartRecoveryRoutes);
+
 // Controle dos arquivos a caminho do servidor de arquivos. Area do suporte,
 // checada dentro da rota.
 app.use("/api/storage", storageRoutes);
@@ -238,6 +243,22 @@ const servidor = app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096)
     rodar();
     setInterval(rodar, intervalo).unref();
     console.log(`Fila de pedidos da loja: a cada ${intervalo / 1000}s`);
+  }
+
+  // Lembrete de carrinho abandonado. A fila e pequena e a conversa e com
+  // gente: rodar de cinco em cinco minutos ja da a precisao que a espera
+  // configurada pelo lojista precisa.
+  if (process.env.STORE_DATABASE_URL) {
+    const minutos = Number(process.env.RECUPERACAO_MINUTOS || 5);
+
+    const olharCarrinhos = () => {
+      enviarLembretes().catch((erro) =>
+        console.error("[recuperacao] falha ao enviar lembretes:", erro.message),
+      );
+    };
+
+    setInterval(olharCarrinhos, minutos * 60 * 1000).unref();
+    console.log(`Recuperacao de venda: a cada ${minutos}min`);
   }
 
   // Promocao marcada para comecar amanha precisa chegar a loja amanha.
