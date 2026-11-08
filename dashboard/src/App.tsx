@@ -68,7 +68,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, CnpjLookup, Customer, IdentificacaoDaEmpresa, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
+import { AdminUser, Category, CnpjLookup, Customer, IdentificacaoDaEmpresa, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProdutoIndicado, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -4688,6 +4688,9 @@ function ProductManagement({
   const [isNcmManuallyEdited, setIsNcmManuallyEdited] = useState(false);
   const [isCestManuallyEdited, setIsCestManuallyEdited] = useState(false);
   const isCestManuallyEditedRef = useRef(false);
+  // Produtos indicados na pagina deste, na ordem em que vao aparecer.
+  const [relacionados, setRelacionados] = useState<ProdutoIndicado[]>([]);
+  const [buscaDeRelacionado, setBuscaDeRelacionado] = useState('');
   const [productPendingDelete, setProductPendingDelete] = useState<Product | null>(null);
   const [isDeletingProduct, setIsDeletingProduct] = useState(false);
   const [stockStatusWarning, setStockStatusWarning] = useState(false);
@@ -5010,10 +5013,55 @@ function ProductManagement({
     setPersonalizationArtImages((current) => current.filter((image) => image.url !== url));
   };
 
+  /** Troca dois itens de lugar sem mexer na lista original. */
+  const trocarDeLugar = <T,>(lista: T[], de: number, para: number) => {
+    if (para < 0 || para >= lista.length) return lista;
+
+    const copia = [...lista];
+    [copia[de], copia[para]] = [copia[para], copia[de]];
+    return copia;
+  };
+
+  /**
+   * O que pode ser indicado: todo produto menos o proprio e os ja
+   * escolhidos. Indicar a si mesmo so repetiria o cartao na pagina.
+   */
+  const candidatosARelacionar = useMemo(() => {
+    const termo = buscaDeRelacionado.trim().toLowerCase();
+    if (termo.length < 2) return [];
+
+    const jaEscolhidos = new Set(relacionados.map((indicado) => indicado.id));
+
+    return products
+      .filter((produto) => produto.id !== editingProduct?.id && !jaEscolhidos.has(produto.id))
+      .filter(
+        (produto) =>
+          produto.name.toLowerCase().includes(termo) || String(produto.sku || "").toLowerCase().includes(termo),
+      )
+      .slice(0, 20);
+  }, [buscaDeRelacionado, products, relacionados, editingProduct]);
+
+  const adicionarRelacionado = (produto: Product) => {
+    setRelacionados((atual) => [
+      ...atual,
+      {
+        id: produto.id,
+        name: produto.name,
+        slug: produto.slug,
+        sku: produto.sku,
+        mainImageUrl: produto.mainImageUrl,
+        salePrice: Number(produto.salePrice),
+      },
+    ]);
+    setBuscaDeRelacionado('');
+  };
+
   const resetProductForm = () => {
     setForm(initialProductForm);
     setPriceTierRows([]);
     setVariantRows([]);
+    setRelacionados([]);
+    setBuscaDeRelacionado('');
     setEditingProduct(null);
     setIsNcmManuallyEdited(false);
     setIsCestManuallyEdited(false);
@@ -5033,6 +5081,8 @@ function ProductManagement({
     }
 
     setEditingProduct(product);
+    setRelacionados(product.relacionados || []);
+    setBuscaDeRelacionado('');
     setIsNcmManuallyEdited(true);
     skipNcmSearchRef.current = true;
     // CEST ja gravado e tratado como preenchimento manual: a consulta automatica
@@ -5198,6 +5248,7 @@ function ProductManagement({
         .split(',')
         .map((tag) => tag.trim())
         .filter(Boolean),
+      relacionados: relacionados.map((indicado) => indicado.id),
     };
 
     try {
@@ -6089,6 +6140,104 @@ function ProductManagement({
                   />
                 </label>
               </div>
+            </FormSection>
+
+            {/* Produtos indicados: aparecem numa faixa abaixo deste produto
+                na loja. A escolha e a mao de proposito - quem conhece a loja
+                sabe que bomba combina com qual cuia melhor do que qualquer
+                regra automatica por categoria. */}
+            <FormSection
+              title="Produtos relacionados"
+              description="Aparecem logo abaixo deste produto na loja, como sugestao. A ordem aqui e a ordem la; indicado sem estoque nao e mostrado ao cliente."
+            >
+              {relacionados.length > 0 && (
+                <div className="mb-4 space-y-2">
+                  {relacionados.map((indicado, posicao) => (
+                    <div
+                      key={indicado.id}
+                      className="flex items-center gap-3 rounded-xl border border-white/5 bg-white/[0.03] p-3"
+                    >
+                      <span className="w-6 shrink-0 text-center text-[10px] font-black text-white/25">{posicao + 1}</span>
+                      {indicado.mainImageUrl ? (
+                        <img src={indicado.mainImageUrl} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                      ) : (
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 text-white/20">
+                          <ImageIcon size={16} />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold">{indicado.name}</p>
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">
+                          {indicado.sku} - {currency.format(indicado.salePrice)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={posicao === 0}
+                        onClick={() => setRelacionados((atual) => trocarDeLugar(atual, posicao, posicao - 1))}
+                        aria-label={"Subir " + indicado.name}
+                        className="rounded-lg p-2 text-white/40 transition hover:bg-white/10 hover:text-white disabled:opacity-20"
+                      >
+                        <ChevronUp size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={posicao === relacionados.length - 1}
+                        onClick={() => setRelacionados((atual) => trocarDeLugar(atual, posicao, posicao + 1))}
+                        aria-label={"Descer " + indicado.name}
+                        className="rounded-lg p-2 text-white/40 transition hover:bg-white/10 hover:text-white disabled:opacity-20"
+                      >
+                        <ChevronDown size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRelacionados((atual) => atual.filter((item) => item.id !== indicado.id))}
+                        aria-label={"Tirar " + indicado.name}
+                        className="rounded-lg p-2 text-red-300/60 transition hover:bg-red-500/10 hover:text-red-200"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <input
+                value={buscaDeRelacionado}
+                onChange={(event) => setBuscaDeRelacionado(event.target.value)}
+                className={inputClass}
+                placeholder="Buscar produto para indicar (nome ou SKU)"
+              />
+
+              {buscaDeRelacionado.trim().length >= 2 && (
+                <div className="mt-3 max-h-64 space-y-1 overflow-y-auto rounded-xl border border-white/5 bg-black/20 p-2">
+                  {candidatosARelacionar.length === 0 ? (
+                    <p className="p-3 text-xs font-bold uppercase tracking-widest text-white/25">Nenhum produto encontrado</p>
+                  ) : (
+                    candidatosARelacionar.map((produto) => (
+                      <button
+                        key={produto.id}
+                        type="button"
+                        onClick={() => adicionarRelacionado(produto)}
+                        className="flex w-full items-center gap-3 rounded-lg p-2 text-left transition hover:bg-white/5"
+                      >
+                        {produto.mainImageUrl ? (
+                          <img src={produto.mainImageUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+                        ) : (
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/5 text-white/20">
+                            <ImageIcon size={14} />
+                          </div>
+                        )}
+                        <span className="min-w-0 flex-1 truncate text-sm font-bold">{produto.name}</span>
+                        <span className="shrink-0 text-[10px] font-bold uppercase tracking-widest text-white/30">
+                          {currency.format(Number(produto.salePrice))}
+                        </span>
+                        <Plus size={14} className="shrink-0 text-brand-accent" />
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </FormSection>
 
             <div className="flex flex-col gap-3 border-t border-white/5 pt-5 lg:flex-row lg:items-center lg:justify-between">

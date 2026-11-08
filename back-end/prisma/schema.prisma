@@ -129,6 +129,10 @@ model Product {
   personalizationArts ProductPersonalizationArt[]
   priceTiers          ProductPriceTier[]
   variants            ProductVariant[]
+  /// O que este produto indica na pagina dele.
+  relacionados        ProductRelation[] @relation("relacionadosDoProduto")
+  /// Quem indica este produto. Existe para o apagar limpar os dois lados.
+  indicadoPor         ProductRelation[] @relation("produtoIndicado")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -136,6 +140,25 @@ model Product {
 
 // Faixas de preco por quantidade (atacado): a partir de minQuantity unidades
 // do mesmo produto, cada unidade sai por unitPrice. Varias faixas por produto.
+/// Indicacao de produto: "quem levou este, costuma levar aquele".
+///
+/// A ligacao e de mao unica de proposito. Dizer que a bomba combina com a
+/// cuia nao quer dizer que toda cuia deva anunciar aquela bomba - quem monta
+/// a vitrine decide os dois lados, um de cada vez.
+model ProductRelation {
+  id        String @id @default(uuid())
+  productId String
+  relatedId String
+  position  Int    @default(0)
+
+  product Product @relation("relacionadosDoProduto", fields: [productId], references: [id], onDelete: Cascade)
+  related Product @relation("produtoIndicado", fields: [relatedId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, relatedId])
+  @@index([productId])
+  @@index([relatedId])
+}
+
 model ProductPriceTier {
   id          String  @id @default(uuid())
   productId   String

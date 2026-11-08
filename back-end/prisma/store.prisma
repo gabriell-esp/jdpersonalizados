@@ -33,6 +33,12 @@ model PublishedProduct {
   // de variants, e vazio la significa "usa este".
   personalizationMode String @default("ambos")
   weight           Decimal  @default(0) @db.Decimal(10, 3)
+
+  /// Produtos indicados na pagina deste, ja prontos para a vitrine:
+  /// slug, nome, preco e foto. Vao copiados, e nao por referencia, para
+  /// a loja montar a faixa "voce tambem pode gostar" sem uma segunda
+  /// consulta por produto aberto.
+  related          Json     @default("[]")
   publishedAt      DateTime @default(now())
 
   @@index([categorySlug])

@@ -56,6 +56,18 @@ function toPublished(product) {
     isPersonalizable: product.isPersonalizable,
     personalizationMode: product.personalizationMode || "ambos",
     weight: product.weight,
+    // Indicado que saiu de cartaz (inativo ou sem estoque) nao vai junto: a
+    // faixa levaria o cliente a uma pagina que a loja nao mostra mais.
+    related: (product.relacionados || [])
+      .map((ligacao) => ligacao.related)
+      .filter((indicado) => indicado && shouldBeVisible(indicado))
+      .map((indicado) => ({
+        name: indicado.name,
+        slug: indicado.slug,
+        price: Number(indicado.salePrice),
+        promotionalPrice: indicado.promotionalPrice === null ? null : Number(indicado.promotionalPrice),
+        image: indicado.mainImageUrl || "",
+      })),
     publishedAt: new Date(),
   };
 }
@@ -66,6 +78,24 @@ const publishInclude = {
   personalizationArts: { orderBy: { position: "asc" } },
   priceTiers: { orderBy: { minQuantity: "asc" } },
   variants: { orderBy: { position: "asc" } },
+  // So o que a faixa de indicacoes mostra. Preco de custo, NCM e estoque
+  // minimo do produto indicado nao tem por que atravessar para a loja.
+  relacionados: {
+    orderBy: { position: "asc" },
+    include: {
+      related: {
+        select: {
+          name: true,
+          slug: true,
+          salePrice: true,
+          promotionalPrice: true,
+          mainImageUrl: true,
+          status: true,
+          stockQuantity: true,
+        },
+      },
+    },
+  },
 };
 
 /** Produto ativo e com estoque aparece na loja; os demais saem dela. */

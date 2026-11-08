@@ -165,6 +165,14 @@ function mapProduct(product) {
     ibptMunicipalTax: decimalToNumber(product.ibptMunicipalTax),
     stock: product.stockQuantity,
     description: product.longDescription || product.shortDescription,
+    relacionados: (product.relacionados || []).map((ligacao) => ({
+      id: ligacao.related.id,
+      name: ligacao.related.name,
+      slug: ligacao.related.slug,
+      sku: ligacao.related.sku,
+      mainImageUrl: ligacao.related.mainImageUrl,
+      salePrice: Number(ligacao.related.salePrice),
+    })),
   };
 }
 
@@ -230,7 +238,37 @@ const productInclude = {
   personalizationArts: { orderBy: { position: "asc" } },
   priceTiers: { orderBy: { minQuantity: "asc" } },
   variants: { orderBy: { position: "asc" } },
+  // So o necessario para a tela listar o que foi indicado. O produto
+  // indicado inteiro traria junto preco de custo e imposto de outro produto,
+  // sem motivo nenhum.
+  relacionados: {
+    orderBy: { position: "asc" },
+    include: { related: { select: { id: true, name: true, slug: true, sku: true, mainImageUrl: true, salePrice: true } } },
+  },
 };
+
+/**
+ * Produtos indicados que vieram do formulario.
+ *
+ * O proprio produto nunca entra na lista - uma pagina que se indica a si
+ * mesma e so um cartao repetido. Repetidos tambem saem, e a ordem em que
+ * chegaram e a ordem em que aparecem na loja.
+ */
+function parseRelacionados(valor, idDoProprio) {
+  if (!Array.isArray(valor)) return null;
+
+  const vistos = new Set();
+
+  return valor
+    .map((item) => String(item?.id || item || "").trim())
+    .filter((id) => {
+      if (!id || id === idDoProprio || vistos.has(id)) return false;
+      vistos.add(id);
+      return true;
+    })
+    .slice(0, 12)
+    .map((relatedId, position) => ({ relatedId, position }));
+}
 
 function parseProductBody(body) {
   const sku = String(body.sku).trim().toUpperCase();
@@ -476,6 +514,7 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         },
         priceTiers: { create: parsed.priceTiers },
         variants: { create: parsed.variants },
+        relacionados: { create: parseRelacionados(body.relacionados, "") || [] },
       },
       include: productInclude,
     });
@@ -528,6 +567,7 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
     const validationError = validateParsedProduct(parsed);
     if (validationError) return res.status(400).json({ message: validationError });
 
+    const relacionados = parseRelacionados(body.relacionados, existing.id);
     const category = await resolveCategory(body);
     const cosmosResult = parsed.providedCest ? { data: { cest: parsed.providedCest } } : await tryFetchCosmosCestByNcm(parsed.ncm);
 
@@ -576,6 +616,9 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         },
         priceTiers: { deleteMany: {}, create: parsed.priceTiers },
         variants: { deleteMany: {}, create: parsed.variants },
+        // Undefined = o formulario nao mexeu nisso; deixa como esta. Lista
+        // vazia = a pessoa tirou todas as indicacoes, e isso tem que valer.
+        ...(relacionados ? { relacionados: { deleteMany: {}, create: relacionados } } : {}),
       },
       include: productInclude,
     });

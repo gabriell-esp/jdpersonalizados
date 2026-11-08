@@ -26,6 +26,17 @@ export interface Product {
   stock: number;
   stockQuantity?: number;
   status?: string;
+  /** Indicacoes escolhidas no cadastro, ja prontas para o cartao. */
+  related?: ProdutoIndicado[];
+}
+
+/** Produto indicado na pagina de outro. Vem pronto do catalogo publicado. */
+export interface ProdutoIndicado {
+  name: string;
+  slug: string;
+  price: number;
+  promotionalPrice?: number | null;
+  image?: string;
 }
 
 /** nome = so texto, logo = so arte, ambos = os dois. */

@@ -2906,6 +2906,77 @@ const Footer = ({
   );
 };
 
+/**
+ * Faixa de indicacoes abaixo do produto.
+ *
+ * Quem chegou ate aqui ja se interessou por alguma coisa; mostrar o que
+ * combina e o momento em que a loja ainda tem a atencao dela. As indicacoes
+ * sao escolhidas a mao no cadastro - quem conhece a loja sabe que bomba
+ * combina com qual cuia melhor do que qualquer regra por categoria.
+ */
+function ProdutosRelacionados({
+  produto,
+  onAbrir,
+}: {
+  produto: Product;
+  onAbrir: (slug: string) => void;
+}) {
+  const indicados = (produto.related || []).filter((item) => item && item.slug);
+
+  if (indicados.length === 0) return null;
+
+  return (
+    <section className="mx-auto max-w-7xl px-6 pb-24">
+      <h2 className="mb-2 text-2xl font-bold md:text-3xl">Voce tambem pode gostar</h2>
+      <p className="mb-8 text-sm text-gray-400">Combina com o que voce esta vendo.</p>
+
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        {indicados.map((indicado) => {
+          const promocional =
+            indicado.promotionalPrice !== null && indicado.promotionalPrice !== undefined
+              ? Number(indicado.promotionalPrice)
+              : null;
+          const valor = promocional !== null && promocional < Number(indicado.price) ? promocional : Number(indicado.price);
+
+          return (
+            <button
+              key={indicado.slug}
+              type="button"
+              onClick={() => onAbrir(indicado.slug)}
+              className="glass group overflow-hidden rounded-2xl text-left transition-all hover:border-brand-accent/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+            >
+              <div className="aspect-square overflow-hidden bg-white/5">
+                {indicado.image ? (
+                  <img
+                    src={indicado.image}
+                    alt={indicado.name}
+                    loading="lazy"
+                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-[10px] font-bold uppercase tracking-widest text-white/25">
+                    Foto em breve
+                  </div>
+                )}
+              </div>
+
+              <div className="p-4">
+                {/* Altura fixa, e nao line-clamp: no Safari do iPhone a caixa
+                    do line-clamp guarda a altura do texto inteiro e os cartoes
+                    da linha saem de tamanhos diferentes. */}
+                <p className="h-[2lh] overflow-hidden text-sm font-bold leading-snug">{indicado.name}</p>
+                <p className="mt-2 font-bold text-brand-accent">
+                  {valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                </p>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 // --- Main App ---
 
 export default function App() {
@@ -3042,6 +3113,35 @@ export default function App() {
     setCartOpen(false);
     setCurrentPage('minha-conta');
     window.scrollTo({ top: 0 });
+  };
+
+  /**
+   * Abre um produto indicado.
+   *
+   * O cartao da faixa carrega so o slug - o produto inteiro nao atravessa
+   * para dentro de outro produto. Se ele ja estiver no catalogo carregado,
+   * abre na hora; senao busca, que e o mesmo caminho de quem chega por link.
+   */
+  const abrirProdutoPorSlug = (slug: string) => {
+    const jaCarregado = products.find((produto) => produto.slug === slug);
+    if (jaCarregado) {
+      abrirProduto(jaCarregado);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    window.history.pushState(null, "", `/${slug}`);
+    setCarregandoProduto(true);
+    window.scrollTo({ top: 0 });
+
+    fetch(`/api/catalog/products/${encodeURIComponent(slug)}`)
+      .then((resposta) => (resposta.ok ? resposta.json() : Promise.reject(new Error("sem produto"))))
+      .then((produto: Product) => {
+        setSelectedProduct(produto);
+        setCurrentPage("home");
+      })
+      .catch(() => setCurrentPage("nao-encontrada"))
+      .finally(() => setCarregandoProduto(false));
   };
 
   const abrirLegal = (page: LegalPageKey) => {
@@ -3452,6 +3552,7 @@ export default function App() {
               onBack={irParaVitrine}
               onAddToCart={addToCart}
             />
+            <ProdutosRelacionados produto={selectedProduct} onAbrir={abrirProdutoPorSlug} />
             <WhatsAppFlutuante company={company} produto={selectedProduct} />
           </motion.div>
         )}

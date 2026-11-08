@@ -50,6 +50,18 @@ export interface Product {
   ibptValidFrom?: string | null;
   ibptValidUntil?: string | null;
   ibptFetchedAt?: string | null;
+  /** O que este produto indica na pagina dele, na ordem de exibicao. */
+  relacionados?: ProdutoIndicado[];
+}
+
+/** Produto indicado na pagina de outro: so o que o cartao precisa mostrar. */
+export interface ProdutoIndicado {
+  id: string;
+  name: string;
+  slug: string;
+  sku: string;
+  mainImageUrl?: string | null;
+  salePrice: number;
 }
 
 /** Faixa de atacado: a partir de `minQuantity` unidades, cada uma sai por `unitPrice`. */
