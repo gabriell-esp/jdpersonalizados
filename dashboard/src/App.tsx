@@ -12109,16 +12109,44 @@ function BlocoVendedor({
 
 // --- Catalogo para mostrar ao cliente ---
 
+/**
+ * O catalogo que o vendedor mostra ao cliente.
+ *
+ * Vender na rua e mostrar uma peca, somar, mostrar outra, somar. Por isso
+ * o "+" soma e fica onde esta: cada item adicionado empurrava o vendedor
+ * para a tela de fechamento e o atendimento parava no meio. O carrinho fica
+ * visivel numa barra embaixo, e so se vai para o fechamento quando o
+ * cliente terminou de escolher.
+ */
 function CatalogoVendedor({
   produtos,
-  onVender,
+  noCarrinho,
+  itensNoCarrinho,
+  totalDoCarrinho,
+  onAdicionar,
+  onFinalizar,
 }: {
   produtos: Product[];
-  onVender: (produto: Product) => void;
+  /** Quantas unidades de cada produto ja estao no carrinho. */
+  noCarrinho: Map<string, number>;
+  itensNoCarrinho: number;
+  totalDoCarrinho: number;
+  onAdicionar: (produto: Product, variante?: ProductVariant | null) => void;
+  onFinalizar: () => void;
 }) {
   const [busca, setBusca] = useState('');
   const [categoria, setCategoria] = useState('');
   const [aberto, setAberto] = useState<Product | null>(null);
+  // Qual cartao acabou de receber um toque. Serve so para o "+" responder
+  // na hora: sem retorno visivel, o vendedor toca de novo achando que nao
+  // pegou e o cliente leva dois.
+  const [somado, setSomado] = useState<string | null>(null);
+
+  const somar = (produto: Product, variante?: ProductVariant | null) => {
+    onAdicionar(produto, variante);
+    setSomado(produto.id);
+    window.setTimeout(() => setSomado((atual) => (atual === produto.id ? null : atual)), 900);
+  };
 
   const categorias = useMemo(() => {
     const nomes = new Set<string>();
@@ -12226,6 +12254,14 @@ function CatalogoVendedor({
                         Sob encomenda
                       </span>
                     )}
+
+                    {/* Quanto deste produto ja foi somado. O vendedor precisa
+                        ver isso sem abrir o carrinho. */}
+                    {(noCarrinho.get(produto.id) || 0) > 0 && (
+                      <span className="absolute right-2 top-2 flex h-7 min-w-7 items-center justify-center rounded-full bg-brand-accent px-2 text-xs font-black text-brand-bg">
+                        {noCarrinho.get(produto.id)}
+                      </span>
+                    )}
                   </div>
 
                   <div className="px-3 pt-3">
@@ -12237,15 +12273,60 @@ function CatalogoVendedor({
                 <div className="px-3 pb-3 pt-2">
                   <button
                     type="button"
-                    onClick={() => onVender(produto)}
-                    className="h-11 w-full rounded-xl bg-brand-accent text-[10px] font-black uppercase tracking-widest text-brand-bg transition active:scale-95"
+                    onClick={() => somar(produto)}
+                    aria-label={`Somar ${produto.name} ao carrinho`}
+                    className={cn(
+                      'flex h-11 w-full items-center justify-center gap-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition active:scale-95',
+                      somado === produto.id
+                        ? 'bg-emerald-400 text-emerald-950'
+                        : 'bg-brand-accent text-brand-bg',
+                    )}
                   >
-                    Vender
+                    {somado === produto.id ? (
+                      <>
+                        <CheckCircle2 size={16} /> Somado
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={18} /> Somar
+                      </>
+                    )}
                   </button>
                 </div>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* O carrinho a vista, sem sair do catalogo. "Finalizar" e o unico
+          caminho para a tela de fechamento - nenhum item sozinho leva o
+          vendedor para la no meio do atendimento. */}
+      {itensNoCarrinho > 0 && !aberto && (
+        <div
+          className="fixed inset-x-0 bottom-[4.5rem] z-40 px-4"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <button
+            type="button"
+            onClick={onFinalizar}
+            className="mx-auto flex h-16 w-full max-w-4xl items-center gap-4 rounded-2xl bg-brand-accent px-5 text-brand-bg shadow-[0_8px_30px_rgba(0,0,0,0.45)] transition active:scale-[0.98]"
+          >
+            <span className="flex h-9 min-w-9 items-center justify-center rounded-full bg-brand-bg/15 px-2 text-sm font-black">
+              {itensNoCarrinho}
+            </span>
+            <span className="flex-1 text-left">
+              <span className="block text-[10px] font-black uppercase tracking-widest opacity-70">
+                {/* Conta PECAS, e nao linhas: a tela de fechamento conta
+                    linhas, e dois numeros com o mesmo nome confundiriam. */}
+                {itensNoCarrinho === 1 ? 'peca no carrinho' : 'pecas no carrinho'}
+              </span>
+              <span className="block text-lg font-black leading-tight">{moeda(totalDoCarrinho)}</span>
+            </span>
+            <span className="flex items-center gap-2 text-xs font-black uppercase tracking-widest">
+              Finalizar <ChevronRight size={18} />
+            </span>
+          </button>
         </div>
       )}
 
@@ -12305,23 +12386,35 @@ function CatalogoVendedor({
                 </section>
               )}
 
+              {/* A variacao deixou de ser so uma etiqueta: daqui mesmo o
+                  vendedor soma a cor que o cliente apontou, sem voltar ao
+                  carrinho para trocar depois. */}
               {(aberto.variants || []).length > 0 && (
                 <section className="mt-6">
                   <h3 className={rotuloVendedor}>Opcoes</h3>
                   <div className="flex flex-wrap gap-2">
-                    {(aberto.variants || []).map((v) => (
-                      <span
-                        key={v.id}
-                        className={cn(
-                          'rounded-xl border px-4 py-2 text-sm font-bold',
-                          Number(v.stockQuantity || 0) > 0
-                            ? 'border-white/15 text-white/70'
-                            : 'border-white/5 text-white/25 line-through',
-                        )}
-                      >
-                        {[v.color, v.size].filter(Boolean).join(' / ') || 'Padrao'}
-                      </span>
-                    ))}
+                    {(aberto.variants || []).map((v) => {
+                      const semEstoque = Number(v.stockQuantity || 0) < 1;
+
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          disabled={semEstoque}
+                          onClick={() => somar(aberto, v)}
+                          aria-label={`Somar ${[v.color, v.size].filter(Boolean).join(' ')} ao carrinho`}
+                          className={cn(
+                            'flex items-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition active:scale-95',
+                            semEstoque
+                              ? 'border-white/5 text-white/25 line-through'
+                              : 'border-brand-accent/40 text-white/80',
+                          )}
+                        >
+                          {!semEstoque && <Plus size={14} className="text-brand-accent" />}
+                          {[v.color, v.size].filter(Boolean).join(' / ') || 'Padrao'}
+                        </button>
+                      );
+                    })}
                   </div>
                 </section>
               )}
@@ -12339,18 +12432,29 @@ function CatalogoVendedor({
             >
               <div className="mx-auto flex max-w-3xl gap-3">
                 <AdminButton variant="ghost" className="h-14 flex-1 text-base" onClick={() => setAberto(null)}>
-                  Fechar
+                  Voltar
                 </AdminButton>
-                <AdminButton
-                  className="h-14 flex-1 text-base"
-                  onClick={() => {
-                    onVender(aberto);
-                    setAberto(null);
-                  }}
-                >
-                  <ShoppingBag size={18} /> Vender
+
+                {/* Soma e CONTINUA na ficha: o cliente costuma pedir "poe
+                    dois desse" logo depois de ver a peca. */}
+                <AdminButton className="h-14 flex-1 text-base" onClick={() => somar(aberto)}>
+                  {somado === aberto.id ? (
+                    <>
+                      <CheckCircle2 size={18} /> Somado
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={18} /> Somar ao carrinho
+                    </>
+                  )}
                 </AdminButton>
               </div>
+
+              {(noCarrinho.get(aberto.id) || 0) > 0 && (
+                <p className="mx-auto mt-3 max-w-3xl text-center text-xs font-black uppercase tracking-widest text-brand-accent">
+                  {noCarrinho.get(aberto.id)} no carrinho
+                </p>
+              )}
             </div>
           </motion.div>
         )}
@@ -12725,8 +12829,9 @@ function PdvVendedor({
   produtos,
   comissaoPercent,
   vendasAbertas,
-  pedidoInicial,
-  onConsumirPedidoInicial,
+  linhas,
+  setLinhas,
+  onAdicionar,
   onVendaRegistrada,
   onIrAoCatalogo,
 }: {
@@ -12734,12 +12839,13 @@ function PdvVendedor({
   comissaoPercent: number;
   /** A loja pode suspender as vendas enquanto reorganiza o catalogo. */
   vendasAbertas: boolean;
-  pedidoInicial: Product | null;
-  onConsumirPedidoInicial: () => void;
+  /** O carrinho mora no app do vendedor: o catalogo tambem mexe nele. */
+  linhas: LinhaPdv[];
+  setLinhas: React.Dispatch<React.SetStateAction<LinhaPdv[]>>;
+  onAdicionar: (produto: Product, variante?: ProductVariant | null) => void;
   onVendaRegistrada: (venda: Order) => void;
   onIrAoCatalogo: () => void;
 }) {
-  const [linhas, setLinhas] = useState<LinhaPdv[]>([]);
   const [busca, setBusca] = useState('');
   const [aberto, setAberto] = useState<'cliente' | 'entrega' | 'pagamento' | null>(null);
 
@@ -12781,52 +12887,11 @@ function PdvVendedor({
   // valor aparecendo aqui, de frente para o cliente
   const { ocultos: comissaoOculta } = useValoresOcultos();
 
+  /** Somar item aqui e a mesma coisa que somar no catalogo. */
   const adicionar = (produto: Product, variante?: ProductVariant | null) => {
     setErro('');
-
-    setLinhas((atual) => {
-      const mesma = atual.find((l) => l.produto.id === produto.id && l.variantId === (variante?.id || null));
-
-      if (mesma) {
-        return atual.map((l) => (l.lineId === mesma.lineId ? { ...l, quantidade: l.quantidade + 1 } : l));
-      }
-
-      const primeiraVariante = variante || (produto.variants || [])[0] || null;
-
-      return [
-        ...atual,
-        {
-          lineId: `${produto.id}-${primeiraVariante?.id || 'padrao'}-${Date.now()}`,
-          produto,
-          variantId: primeiraVariante?.id || null,
-          variantLabel: primeiraVariante
-            ? [primeiraVariante.color, primeiraVariante.size].filter(Boolean).join(' / ')
-            : '',
-          quantidade: 1,
-          personalizado: Boolean(produto.isPersonalizable),
-          personalizacao: '',
-          taxa: '',
-          arteUrl: '',
-          arteNome: '',
-          enviandoArte: false,
-          erroArte: '',
-        },
-      ];
-    });
+    onAdicionar(produto, variante);
   };
-
-  // Produto escolhido no catalogo entra no carrinho ao abrir a aba.
-  // O ref evita a entrada dobrada: o aviso de "ja consumido" precisa valer na
-  // hora, e limpar o estado do pai so chega no render seguinte.
-  const jaAdicionado = useRef<Product | null>(null);
-
-  useEffect(() => {
-    if (!pedidoInicial || jaAdicionado.current === pedidoInicial) return;
-
-    jaAdicionado.current = pedidoInicial;
-    adicionar(pedidoInicial);
-    onConsumirPedidoInicial();
-  }, [pedidoInicial]);
 
   const atualizarLinha = (lineId: string, mudanca: Partial<LinhaPdv>) => {
     setLinhas((atual) => atual.map((l) => (l.lineId === lineId ? { ...l, ...mudanca } : l)));
@@ -12973,7 +13038,6 @@ function PdvVendedor({
     setObservacoes('');
     setPagamento(paymentMethods[0]);
     setAberto(null);
-    jaAdicionado.current = null;
   };
 
   const finalizar = async () => {
@@ -13669,7 +13733,17 @@ function SellerApp({
 }) {
   const [aba, setAba] = useState<AbaVendedor>('catalogo');
   const [produtos, setProdutos] = useState<Product[]>([]);
-  const [paraVender, setParaVender] = useState<Product | null>(null);
+
+  /**
+   * O carrinho mora aqui, e nao dentro do PDV.
+   *
+   * O vendedor atende em pe, com o cliente do lado: ele mostra uma peca,
+   * joga no carrinho, mostra outra, joga no carrinho. Com o carrinho dentro
+   * da tela de fechamento, cada item adicionado empurrava ele para la e o
+   * atendimento parava. Aqui o catalogo enxerga o que ja foi somado e o
+   * vendedor so vai para o fechamento quando o cliente terminou de escolher.
+   */
+  const [linhas, setLinhas] = useState<LinhaPdv[]>([]);
   const [erro, setErro] = useState('');
   const { podeInstalar, instalar } = useInstalacaoVendedor();
 
@@ -13678,6 +13752,55 @@ function SellerApp({
   const [vendasAbertas, setVendasAbertas] = useState(true);
 
   const comissao = Number(user.effectiveCommission ?? user.commissionPercent ?? user.cargo?.commissionPercent ?? 0);
+
+  /** Soma mais uma unidade, ou cria a linha se o item ainda nao estava la. */
+  const adicionarAoCarrinho = (produto: Product, variante?: ProductVariant | null) => {
+    setLinhas((atual) => {
+      const mesma = atual.find((l) => l.produto.id === produto.id && l.variantId === (variante?.id || null));
+
+      if (mesma) {
+        return atual.map((l) => (l.lineId === mesma.lineId ? { ...l, quantidade: l.quantidade + 1 } : l));
+      }
+
+      const primeiraVariante = variante || (produto.variants || [])[0] || null;
+
+      return [
+        ...atual,
+        {
+          lineId: `${produto.id}-${primeiraVariante?.id || 'padrao'}-${Date.now()}`,
+          produto,
+          variantId: primeiraVariante?.id || null,
+          variantLabel: primeiraVariante
+            ? [primeiraVariante.color, primeiraVariante.size].filter(Boolean).join(' / ')
+            : '',
+          quantidade: 1,
+          personalizado: Boolean(produto.isPersonalizable),
+          personalizacao: '',
+          taxa: '',
+          arteUrl: '',
+          arteNome: '',
+          enviandoArte: false,
+          erroArte: '',
+        },
+      ];
+    });
+  };
+
+  /** Quantas unidades de cada produto ja estao no carrinho, para o catalogo. */
+  const quantidadePorProduto = useMemo(() => {
+    const contagem = new Map<string, number>();
+
+    for (const linha of linhas) {
+      contagem.set(linha.produto.id, (contagem.get(linha.produto.id) || 0) + linha.quantidade);
+    }
+
+    return contagem;
+  }, [linhas]);
+
+  const totalDoCarrinho = useMemo(
+    () => linhas.reduce((soma, l) => soma + precoVendedor(l.produto, l.quantidade) * l.quantidade, 0),
+    [linhas],
+  );
 
   const carregarProdutos = () =>
     apiCargos<Product[]>('/api/products')
@@ -13786,10 +13909,11 @@ function SellerApp({
         {aba === 'catalogo' && (
           <CatalogoVendedor
             produtos={produtos}
-            onVender={(produto) => {
-              setParaVender(produto);
-              setAba('venda');
-            }}
+            noCarrinho={quantidadePorProduto}
+            itensNoCarrinho={linhas.reduce((soma, l) => soma + l.quantidade, 0)}
+            totalDoCarrinho={totalDoCarrinho}
+            onAdicionar={adicionarAoCarrinho}
+            onFinalizar={() => setAba('venda')}
           />
         )}
 
@@ -13798,8 +13922,9 @@ function SellerApp({
             produtos={produtos}
             comissaoPercent={comissao}
             vendasAbertas={vendasAbertas}
-            pedidoInicial={paraVender}
-            onConsumirPedidoInicial={() => setParaVender(null)}
+            linhas={linhas}
+            setLinhas={setLinhas}
+            onAdicionar={adicionarAoCarrinho}
             onVendaRegistrada={() => {
               carregarProdutos();
               conferirVendas();
