@@ -477,6 +477,11 @@ model PaymentMethod {
 model StoreConfig {
   id            String  @id @default(uuid())
   salesEnabled  Boolean @default(true)
+
+  /// Dias entre fechar um pedido personalizado e ele sair para entrega.
+  /// Aparece em destaque na loja: produto gravado nao sai no mesmo dia, e o
+  /// cliente precisa saber disso antes de comprar, nao depois.
+  personalizationDays Int @default(7)
   closedTitle   String  @default("Estamos preparando novidades")
   closedMessage String  @default("Nossa loja esta em manutencao e volta em breve. Fale com a gente pelo WhatsApp para fazer seu pedido.")
 

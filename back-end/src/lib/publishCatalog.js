@@ -441,6 +441,10 @@ async function publishStoreStatus() {
       salesEnabled: config ? config.salesEnabled : true,
       closedTitle: config?.closedTitle || "",
       closedMessage: config?.closedMessage || "",
+      // A loja mostra este prazo em destaque na pagina de produto
+      // personalizavel e no carrinho. Vai junto com o estado porque e o
+      // mesmo aviso: o que a loja promete a quem esta comprando agora.
+      personalizationDays: config?.personalizationDays ?? 7,
     };
 
     await store.storeSetting.upsert({

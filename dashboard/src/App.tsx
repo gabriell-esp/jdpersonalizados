@@ -8623,6 +8623,8 @@ type StoreConfig = {
   salesEnabled: boolean;
   closedTitle: string;
   closedMessage: string;
+  /** Dias entre fechar um pedido personalizado e ele sair para entrega. */
+  personalizationDays: number;
 };
 
 /** Liga e desliga as vendas do site, sem apagar o catalogo. */
@@ -8723,6 +8725,41 @@ function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
                   ? 'Suspender as vendas'
                   : 'Liberar as vendas'}
             </AdminButton>
+          </div>
+
+          {/* Produto gravado nao sai no mesmo dia. O cliente precisa saber
+              disso antes de comprar, nao depois - por isso a loja mostra o
+              prazo em destaque na pagina do produto e no carrinho. */}
+          <div className="mt-6 space-y-3 rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+            <h3 className={fieldLabelClass}>Prazo de personalizacao</h3>
+            <p className={`${hintClass} -mt-1`}>
+              Dias entre o pedido personalizado ser fechado e sair para entrega. Aparece em destaque na loja,
+              na pagina do produto e no carrinho. Zero esconde o aviso.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                id="prazo-personalizacao"
+                type="number"
+                min={0}
+                max={120}
+                className={`${inputClass} w-28`}
+                value={config.personalizationDays}
+                onChange={(e) => setConfig({ ...config, personalizationDays: Number(e.target.value) })}
+              />
+              <span className="text-sm font-bold text-white/45">
+                {config.personalizationDays === 1 ? "dia util" : "dias uteis"}
+              </span>
+
+              <AdminButton
+                variant="ghost"
+                className="h-12"
+                disabled={salvando}
+                onClick={() => salvar({ personalizationDays: config.personalizationDays })}
+              >
+                <Save size={16} /> Salvar o prazo
+              </AdminButton>
+            </div>
           </div>
 
           <div className="mt-6 space-y-4">

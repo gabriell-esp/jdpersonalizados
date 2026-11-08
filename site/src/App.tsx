@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, CreditCard, Pencil, Menu, User } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, ProductVariant } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
@@ -1124,7 +1124,60 @@ const WhatsAppFlutuante = ({ company, produto }: { company: CompanyLegal; produt
   );
 };
 
-const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAddToCart: (item: CartItem) => void; onBack: () => void }) => {
+/**
+ * Prazo de personalizacao, em destaque.
+ *
+ * Produto gravado nao sai no mesmo dia. Esconder isso ate o pedido
+ * fechado e o caminho curto para a reclamacao de "ainda nao chegou": o
+ * cliente comparou com loja que entrega em dois dias e nao sabia que
+ * aqui ha producao no meio. O aviso tem cor forte de proposito.
+ *
+ * O prazo sai das Configuracoes do painel; zero esconde o aviso.
+ */
+function PrazoDePersonalizacao({ dias, compacto = false }: { dias: number; compacto?: boolean }) {
+  if (!dias || dias < 1) return null;
+
+  const texto = dias === 1 ? "1 dia util" : `${dias} dias uteis`;
+
+  if (compacto) {
+    return (
+      <p className="flex items-center gap-2 rounded-xl border border-brand-accent/30 bg-brand-accent/10 px-4 py-3 text-xs font-bold text-brand-accent">
+        <Clock size={14} aria-hidden="true" />
+        Personalizacao: {texto} de producao antes do envio.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-4 rounded-2xl border-2 border-brand-accent/50 bg-brand-accent/10 p-5">
+      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-accent text-[#001529]">
+        <Clock size={20} aria-hidden="true" />
+      </div>
+      <div>
+        <p className="text-sm font-black uppercase tracking-wide text-brand-accent">
+          Produto personalizado: {texto}
+        </p>
+        <p className="mt-1 text-xs leading-relaxed text-white/60">
+          Este e o tempo de producao da personalizacao, contado a partir da confirmacao do pagamento. O prazo
+          da transportadora comeca depois disso.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const Personalizer = ({
+  product,
+  onAddToCart,
+  onBack,
+  prazoDePersonalizacao,
+}: {
+  product: Product;
+  onAddToCart: (item: CartItem) => void;
+  onBack: () => void;
+  /** Dias de producao, vindos das Configuracoes. */
+  prazoDePersonalizacao: number;
+}) => {
   const [text, setText] = useState('');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   // O data URL acima e so a previa. O arquivo de verdade sobe para o servidor
@@ -1417,6 +1470,8 @@ const Personalizer = ({ product, onAddToCart, onBack }: { product: Product; onAd
           </div>
 
           <div className="mt-auto space-y-4">
+            {product.isPersonalizable && <PrazoDePersonalizacao dias={prazoDePersonalizacao} />}
+
             <Button className="w-full h-16 shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
               Comprar Agora <ShoppingCart size={20} />
             </Button>
@@ -1767,6 +1822,7 @@ const Cart = ({
   onUpdatePersonalization,
   onCheckout,
   onContinueShopping,
+  prazoDePersonalizacao,
 }: {
   items: CartItem[];
   onRemove: (index: number) => void;
@@ -1774,8 +1830,12 @@ const Cart = ({
   onUpdatePersonalization: (index: number, dados: CartItem['personalization']) => void;
   onCheckout: () => void;
   onContinueShopping: () => void;
+  /** Dias de producao, vindos das Configuracoes. */
+  prazoDePersonalizacao: number;
 }) => {
   const total = cartTotal(items);
+  // Basta um item gravado para o pedido inteiro esperar a producao.
+  const temPersonalizado = items.some((item) => item.personalization?.text || item.personalization?.imageUrl);
 
   return (
     <div className="flex h-full flex-col">
@@ -1807,6 +1867,8 @@ const Cart = ({
       </div>
 
       <div className="space-y-4 border-t border-white/10 p-8">
+        {temPersonalizado && <PrazoDePersonalizacao dias={prazoDePersonalizacao} compacto />}
+
         <div className="flex items-center justify-between text-xl font-bold">
           <span>Total</span>
           <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
@@ -2030,6 +2092,7 @@ const Checkout = ({
   error,
   formasDePagamento,
   cliente,
+  prazoDePersonalizacao,
 }: {
   items: CartItem[];
   onComplete: (formData: CheckoutFormData) => void;
@@ -2042,7 +2105,12 @@ const Checkout = ({
   formasDePagamento: string[];
   /** Cliente logado, quando ha um. O checkout nao exige conta. */
   cliente: ContaDoCliente | null;
+  /** Dias de producao de item personalizado, vindos das Configuracoes. */
+  prazoDePersonalizacao: number;
 }) => {
+  const temItemPersonalizado = items.some(
+    (item) => item.personalization?.text || item.personalization?.imageUrl,
+  );
   // Com conta, os campos ja vem preenchidos: foi exatamente para isso que a
   // pessoa deixou os dados cadastrados. Preenchido, nao travado - o endereco
   // de entrega desta compra pode ser outro, e ela pode corrigir qualquer
@@ -2401,6 +2469,14 @@ const Checkout = ({
         <div className="space-y-6">
           <div className="glass sticky top-32 rounded-[2rem] p-8">
             <h2 className="mb-6 text-lg font-bold uppercase tracking-widest">Resumo do pedido</h2>
+
+            {/* Ultimo momento em que o prazo ainda e informacao, e nao
+                reclamacao: depois daqui o pedido esta fechado. */}
+            {temItemPersonalizado && (
+              <div className="mb-6">
+                <PrazoDePersonalizacao dias={prazoDePersonalizacao} compacto />
+              </div>
+            )}
             <ul className="mb-6 max-h-[300px] space-y-4 overflow-y-auto">
               {items.map((item, idx) => (
                 <li key={idx} className="flex justify-between text-sm">
@@ -3028,6 +3104,8 @@ export default function App() {
     salesEnabled: boolean;
     closedTitle?: string;
     closedMessage?: string;
+    /** Dias de producao de produto personalizado, vindos do painel. */
+    personalizationDays?: number;
   }>({ salesEnabled: true });
   const [formasDePagamento, setFormasDePagamento] = useState<string[]>([]);
   const [aparencia, setAparencia] = useState<Aparencia>(APARENCIA_PADRAO);
@@ -3166,11 +3244,12 @@ export default function App() {
     // catalogo e sem checkout
     fetch('/api/catalog/settings/status')
       .then((res) => (res.ok ? res.json() : {}))
-      .then((data: { salesEnabled?: boolean; closedTitle?: string; closedMessage?: string }) =>
+      .then((data: { salesEnabled?: boolean; closedTitle?: string; closedMessage?: string; personalizationDays?: number }) =>
         setLojaStatus({
           salesEnabled: data?.salesEnabled !== false,
           closedTitle: data?.closedTitle,
           closedMessage: data?.closedMessage,
+          personalizationDays: Number(data?.personalizationDays ?? 0),
         }),
       )
       .catch(() => undefined);
@@ -3551,6 +3630,7 @@ export default function App() {
               product={selectedProduct}
               onBack={irParaVitrine}
               onAddToCart={addToCart}
+              prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
             />
             <ProdutosRelacionados produto={selectedProduct} onAbrir={abrirProdutoPorSlug} />
             <WhatsAppFlutuante company={company} produto={selectedProduct} />
@@ -3600,6 +3680,7 @@ export default function App() {
               error={erroPedido}
               formasDePagamento={formasDePagamento}
               cliente={conta.cliente}
+              prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
             />
           </motion.div>
         )}
@@ -3624,6 +3705,7 @@ export default function App() {
                 onRemove={removeFromCart}
                 onUpdateQuantity={updateQuantity}
                 onUpdatePersonalization={updatePersonalization}
+                prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
                 onCheckout={() => { setCartOpen(false); setCurrentPage('checkout'); }}
                 onContinueShopping={() => {
                   setCartOpen(false);

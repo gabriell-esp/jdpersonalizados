@@ -20,6 +20,7 @@ function mapConfig(config) {
     salesEnabled: config.salesEnabled,
     closedTitle: config.closedTitle,
     closedMessage: config.closedMessage,
+    personalizationDays: config.personalizationDays,
     updatedAt: config.updatedAt,
   };
 }
@@ -53,6 +54,17 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
 
     if (req.body?.closedMessage !== undefined) {
       dados.closedMessage = String(req.body.closedMessage).trim().slice(0, 500);
+    }
+
+    // Teto de 120 dias: nao e regra de negocio, e defesa contra o dedo
+    // escorregando no teclado e a loja anunciar entrega para o ano que vem.
+    if (req.body?.personalizationDays !== undefined) {
+      const dias = Number(req.body.personalizationDays);
+      if (!Number.isFinite(dias) || dias < 0 || dias > 120) {
+        return res.status(400).json({ message: "O prazo de personalizacao deve ser de 0 a 120 dias." });
+      }
+
+      dados.personalizationDays = Math.round(dias);
     }
 
     const config = await prisma.storeConfig.update({ where: { id: atual.id }, data: dados });
