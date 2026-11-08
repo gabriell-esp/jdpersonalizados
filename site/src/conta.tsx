@@ -11,7 +11,7 @@
 // sessao no servidor - e o token so vale para a conta do proprio cliente.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, LogOut, Package, User as UserIcon } from 'lucide-react';
+import { CheckCircle2, Circle, LogOut, MapPin, Package, Truck, User as UserIcon } from 'lucide-react';
 import { cn } from './lib/utils';
 
 const GUARDA_DO_TOKEN = 'jd_conta';
@@ -43,8 +43,13 @@ export interface PedidoDoCliente {
   total: number;
   situacao: string;
   pagamento: string;
+  pagoEm?: string | null;
   rastreio: string;
+  /** Pagina publica de rastreio, montada pelo servidor. */
+  linkDeRastreio?: string;
   transportadora: string;
+  servico?: string;
+  prazoEmDias?: number | null;
   itens: { name: string; quantity: number; lineTotal: number; variantLabel: string; personalization: string }[];
 }
 
@@ -626,6 +631,77 @@ function MinhaConta({
   );
 }
 
+/**
+ * Por onde o pedido ja passou.
+ *
+ * Quatro etapas, nao sete: o cliente quer saber se ja pagou, se ja
+ * saiu e se ja chegou. O ciclo da etiqueta - pendente, gerada, paga -
+ * e problema da loja, nao dele.
+ *
+ * Pedido cancelado nao mostra linha do tempo nenhuma: nao ha caminho a
+ * percorrer, e desenhar etapas apagadas so confunde.
+ */
+const ETAPAS = [
+  { chave: 'pending', rotulo: 'Pedido feito', icone: Package },
+  { chave: 'paid', rotulo: 'Pagamento confirmado', icone: CheckCircle2 },
+  { chave: 'shipped', rotulo: 'A caminho', icone: Truck },
+  { chave: 'delivered', rotulo: 'Entregue', icone: MapPin },
+] as const;
+
+function LinhaDoTempo({ situacao }: { situacao: string }) {
+  if (situacao === 'cancelled') {
+    return (
+      <p className="rounded-xl border border-red-400/25 bg-red-500/10 px-4 py-3 text-xs font-bold text-red-200">
+        Este pedido foi cancelado.
+      </p>
+    );
+  }
+
+  if (situacao === 'em_analise') {
+    return (
+      <p className="rounded-xl border border-amber-300/25 bg-amber-400/10 px-4 py-3 text-xs font-bold text-amber-100">
+        Em analise. Avisamos assim que for liberado.
+      </p>
+    );
+  }
+
+  const atual = ETAPAS.findIndex((etapa) => etapa.chave === situacao);
+  const chegouAte = atual < 0 ? 0 : atual;
+
+  return (
+    <ol className="flex items-start gap-1">
+      {ETAPAS.map((etapa, i) => {
+        const vencida = i <= chegouAte;
+        const Icone = vencida ? etapa.icone : Circle;
+
+        return (
+          <li key={etapa.chave} className="flex flex-1 flex-col items-center gap-2 text-center">
+            <div className="flex w-full items-center">
+              {/* As linhas entre as bolinhas: a primeira e a ultima nao
+                  tem vizinho de um dos lados. */}
+              <span className={cn('h-px flex-1', i === 0 ? 'bg-transparent' : vencida ? 'bg-brand-accent/60' : 'bg-white/10')} />
+              <span
+                className={cn(
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full border',
+                  vencida ? 'border-brand-accent bg-brand-accent text-[#001529]' : 'border-white/15 text-white/25',
+                )}
+              >
+                <Icone size={14} />
+              </span>
+              <span
+                className={cn('h-px flex-1', i === ETAPAS.length - 1 ? 'bg-transparent' : i < chegouAte ? 'bg-brand-accent/60' : 'bg-white/10')}
+              />
+            </div>
+            <span className={cn('text-[10px] font-bold uppercase leading-tight tracking-wide', vencida ? 'text-white/70' : 'text-white/25')}>
+              {etapa.rotulo}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function ListaDePedidos({
   pedidos,
   erro,
@@ -673,6 +749,14 @@ function ListaDePedidos({
             </div>
           </div>
 
+          {/* So para pedido do site: venda de balcao nao tem etapa de
+              envio nenhuma, a pessoa saiu da loja com a sacola. */}
+          {pedido.origem === 'site' && (
+            <div className="mt-5 border-t border-white/5 pt-5">
+              <LinhaDoTempo situacao={pedido.situacao} />
+            </div>
+          )}
+
           <div className="mt-4 space-y-1 border-t border-white/5 pt-3 text-xs text-white/50">
             {pedido.itens.map((item, i) => (
               <p key={i}>
@@ -683,12 +767,35 @@ function ListaDePedidos({
             ))}
           </div>
 
-          {pedido.rastreio && (
-            <p className="mt-3 flex items-center gap-2 text-xs text-emerald-200">
-              <CheckCircle2 size={14} />
-              {pedido.transportadora ? `${pedido.transportadora}: ` : 'Rastreio: '}
-              {pedido.rastreio}
+          {pedido.transportadora && (
+            <p className="mt-3 text-[11px] uppercase tracking-widest text-white/35">
+              Entrega por {pedido.transportadora}
+              {pedido.servico ? ` · ${pedido.servico}` : ''}
+              {pedido.prazoEmDias ? ` · ate ${pedido.prazoEmDias} dia(s) uteis apos a postagem` : ''}
             </p>
+          )}
+
+          {pedido.rastreio && (
+            <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/5 bg-white/[0.02] p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-white/35">Codigo de rastreio</p>
+                <p className="truncate font-mono text-sm font-bold text-white/80">{pedido.rastreio}</p>
+              </div>
+
+              {/* Pagina publica do Melhor Rastreio: reconhece a
+                  transportadora pelo codigo, entao serve para Correios,
+                  Jadlog e o resto sem a loja ter que saber qual e. */}
+              {pedido.linkDeRastreio && (
+                <a
+                  href={pedido.linkDeRastreio}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-2 rounded-xl bg-brand-accent px-4 py-2.5 text-[10px] font-black uppercase tracking-widest text-[#001529] transition hover:bg-brand-accent/90"
+                >
+                  <Truck size={14} /> Rastrear
+                </a>
+              )}
+            </div>
           )}
         </div>
       ))}

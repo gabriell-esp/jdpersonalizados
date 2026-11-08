@@ -24,6 +24,7 @@ const prisma = require("../lib/prisma");
 const { storeDb } = require("../lib/storeDb");
 const { normalizeCustomerDocument, onlyDigits } = require("../lib/documents");
 const { cifrar, confere, exigirCliente, gerarToken, senhaFraca } = require("../lib/clienteAuth");
+const { linkDeRastreio } = require("../lib/rastreio");
 const { sendEmail, recuperacaoDeSenhaDoCliente } = require("../lib/mailer");
 
 const router = express.Router();
@@ -414,8 +415,14 @@ router.get("/pedidos", exigirCliente, async (req, res) => {
         total: Number(pedido.total),
         situacao: pedido.status,
         pagamento: pedido.paymentStatus,
+        pagoEm: pedido.paidAt,
         rastreio: pedido.trackingCode || "",
+        // Pagina publica do Melhor Rastreio: nao precisa de token nem de
+        // conta, e ela mesma reconhece a transportadora pelo codigo.
+        linkDeRastreio: linkDeRastreio(pedido.trackingCode),
         transportadora: pedido.shippingCompany || "",
+        servico: pedido.shippingService || "",
+        prazoEmDias: pedido.shippingDeadline,
         itens: resumoDosItens(pedido.items),
       })),
       ...doPdv.map((pedido) => ({
@@ -426,8 +433,12 @@ router.get("/pedidos", exigirCliente, async (req, res) => {
         total: Number(pedido.total),
         situacao: pedido.status,
         pagamento: "",
+        pagoEm: null,
         rastreio: "",
+        linkDeRastreio: "",
         transportadora: "",
+        servico: "",
+        prazoEmDias: null,
         itens: resumoDosItens(pedido.items),
       })),
     ].sort((a, b) => new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime());

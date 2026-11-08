@@ -36,6 +36,7 @@ const webhookRoutes = require("./routes/webhookRoutes");
 const storageRoutes = require("./routes/storageRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
 const contaRoutes = require("./routes/contaRoutes");
+const { atualizarRastreios } = require("./lib/rastreio");
 const { processPendingOrders } = require("./services/orderFlow");
 const { enderecoRemoto, iniciarWorker: iniciarFilaDeArquivos } = require("./lib/uploadQueue");
 
@@ -230,6 +231,23 @@ const servidor = app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096)
     rodar();
     setInterval(rodar, intervalo).unref();
     console.log(`Fila de pedidos da loja: a cada ${intervalo / 1000}s`);
+  }
+
+  // Onde esta a encomenda. O cliente ve isso na conta dele, e quem
+  // responde e o Melhor Envio - uma chamada paga a terceiro, entao a
+  // cadencia e lenta de proposito: encomenda nao muda de cidade a cada
+  // trinta segundos. So pergunta pelo que ainda pode mudar.
+  if (process.env.STORE_DATABASE_URL) {
+    const minutos = Number(process.env.RASTREIO_MINUTOS || 30);
+
+    const olharRastreios = () => {
+      atualizarRastreios().catch((erro) =>
+        console.error("[rastreio] falha ao atualizar:", erro.message),
+      );
+    };
+
+    setInterval(olharRastreios, minutos * 60 * 1000).unref();
+    console.log(`Rastreio dos envios: a cada ${minutos}min`);
   }
 
   // Imagem que nao conseguiu subir para o servidor de arquivos fica no disco
