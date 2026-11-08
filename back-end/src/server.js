@@ -37,6 +37,9 @@ const storageRoutes = require("./routes/storageRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
 const contaRoutes = require("./routes/contaRoutes");
 const { atualizarRastreios } = require("./lib/rastreio");
+const promotionRoutes = require("./routes/promotionRoutes");
+const { vigiarCalendario } = require("./lib/promocoes");
+const { publishAll } = require("./lib/publishCatalog");
 const { processPendingOrders } = require("./services/orderFlow");
 const { enderecoRemoto, iniciarWorker: iniciarFilaDeArquivos } = require("./lib/uploadQueue");
 
@@ -172,6 +175,10 @@ app.use("/api/seller", sellerRoutes);
 app.use("/api/taxes", taxRoutes);
 app.use("/api/integrations", integrationRoutes);
 
+// Promocoes da loja. Mexe no preco que o cliente paga, entao e area de
+// quem administra a loja - a permissao e checada dentro da rota.
+app.use("/api/promotions", promotionRoutes);
+
 // Controle dos arquivos a caminho do servidor de arquivos. Area do suporte,
 // checada dentro da rota.
 app.use("/api/storage", storageRoutes);
@@ -231,6 +238,23 @@ const servidor = app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096)
     rodar();
     setInterval(rodar, intervalo).unref();
     console.log(`Fila de pedidos da loja: a cada ${intervalo / 1000}s`);
+  }
+
+  // Promocao marcada para comecar amanha precisa chegar a loja amanha.
+  // Salvar republica na hora; o calendario vira sozinho depois, e sem
+  // este vigia a oferta ficaria so no painel.
+  if (process.env.STORE_DATABASE_URL) {
+    const minutos = Number(process.env.PROMOCOES_MINUTOS || 5);
+
+    const olharPromocoes = () => {
+      vigiarCalendario(publishAll).catch((erro) =>
+        console.error("[promocoes] falha no vigia:", erro.message),
+      );
+    };
+
+    olharPromocoes();
+    setInterval(olharPromocoes, minutos * 60 * 1000).unref();
+    console.log(`Calendario das promocoes: a cada ${minutos}min`);
   }
 
   // Onde esta a encomenda. O cliente ve isso na conta dele, e quem

@@ -131,6 +131,8 @@ model Product {
   variants            ProductVariant[]
   /// O que este produto indica na pagina dele.
   relacionados        ProductRelation[] @relation("relacionadosDoProduto")
+  /// Promocoes que escolheram este produto nome a nome.
+  promocoes           PromotionProduct[]
   /// Quem indica este produto. Existe para o apagar limpar os dois lados.
   indicadoPor         ProductRelation[] @relation("produtoIndicado")
 
@@ -220,6 +222,7 @@ model Category {
   slug        String    @unique
   description String    @default("")
   products    Product[]
+  promocoes   Promotion[]
 
   // Subcategorias: uma categoria pode ter uma categoria pai
   parentId String?
@@ -275,6 +278,58 @@ model Order {
   updatedAt DateTime @updatedAt
 
   @@index([sellerId])
+}
+
+/// Promocao da loja.
+///
+/// Existe para o lojista nao ter que abrir produto por produto quando a
+/// promocao e da categoria inteira. O preco promocional digitado no cadastro
+/// de um produto continua existindo e continua valendo: quando os dois se
+/// cruzam, vale o menor - o cliente nunca paga mais do que o menor preco que
+/// a loja anunciou.
+model Promotion {
+  id   String @id @default(uuid())
+  name String
+
+  /// percentual = % de desconto | valor = R$ de desconto | preco = preco final
+  discountType  String  @default("percentual")
+  discountValue Decimal @db.Decimal(10, 2)
+
+  /// tudo | categoria | tag | produtos
+  scope      String  @default("produtos")
+  categoryId String?
+  /// Caracteristica em comum, quando o alcance e por tag.
+  tag        String  @default("")
+
+  /// Vazio nos dois = vale desde ja e nao tem fim marcado.
+  startsAt DateTime?
+  endsAt   DateTime?
+
+  /// Enquanto durarem os estoques: o produto sai da promocao sozinho ao
+  /// zerar o estoque, sem ninguem precisar lembrar de desligar.
+  whileStock Boolean @default(false)
+
+  isActive Boolean @default(true)
+
+  category Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  products PromotionProduct[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+/// Produtos escolhidos nome a nome por uma promocao.
+model PromotionProduct {
+  promotionId String
+  productId   String
+
+  promotion Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([promotionId, productId])
+  @@index([productId])
 }
 
 model Invoice {

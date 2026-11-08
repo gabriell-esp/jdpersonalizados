@@ -39,6 +39,11 @@ model PublishedProduct {
   /// a loja montar a faixa "voce tambem pode gostar" sem uma segunda
   /// consulta por produto aberto.
   related          Json     @default("[]")
+
+  /// Promocao que produziu o promotionalPrice acima, quando veio de uma.
+  /// A loja usa so para dizer ao cliente o nome da oferta e ate quando ela
+  /// vale - o preco ja chega calculado, e e ele que a loja cobra.
+  promotion        Json?
   publishedAt      DateTime @default(now())
 
   @@index([categorySlug])

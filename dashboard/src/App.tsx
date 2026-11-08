@@ -10357,7 +10357,632 @@ function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
   );
 }
 
-function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) {
+/** Promocao da loja, como o painel a enxerga. */
+interface Promocao {
+  id: string;
+  name: string;
+  discountType: 'percentual' | 'valor' | 'preco';
+  discountValue: number;
+  scope: 'tudo' | 'categoria' | 'tag' | 'produtos';
+  categoryId?: string | null;
+  categoryName?: string;
+  tag: string;
+  productIds: string[];
+  startsAt?: string | null;
+  endsAt?: string | null;
+  whileStock: boolean;
+  isActive: boolean;
+  /** Ligada E dentro do prazo. E o que o cliente ve. */
+  noAr: boolean;
+  /** Quantos produtos ela pega hoje. */
+  alcanceAtual?: number | null;
+  createdAt: string;
+}
+
+interface LinhaDaPrevia {
+  id: string;
+  name: string;
+  sku: string;
+  mainImageUrl?: string | null;
+  precoCheio: number;
+  precoComPromocao: number | null;
+  precoJaAnunciado: number | null;
+  semEstoque: boolean;
+}
+
+const promocaoEmBranco = {
+  name: '',
+  discountType: 'percentual' as Promocao['discountType'],
+  discountValue: '',
+  scope: 'produtos' as Promocao['scope'],
+  categoryId: '',
+  tag: '',
+  productIds: [] as string[],
+  startsAt: '',
+  endsAt: '',
+  whileStock: false,
+  isActive: true,
+};
+
+/** Data do banco no formato que o input datetime-local entende. */
+const paraCampoDeData = (valor?: string | null) => {
+  if (!valor) return '';
+
+  const data = new Date(valor);
+  if (Number.isNaN(data.getTime())) return '';
+
+  const ajustada = new Date(data.getTime() - data.getTimezoneOffset() * 60000);
+  return ajustada.toISOString().slice(0, 16);
+};
+
+const rotuloDoAlcance: Record<Promocao['scope'], string> = {
+  tudo: 'Toda a loja',
+  categoria: 'Uma categoria',
+  tag: 'Produtos com uma caracteristica',
+  produtos: 'Produtos escolhidos',
+};
+
+/**
+ * Promocoes da loja.
+ *
+ * O preco promocional digitado no cadastro de um produto continua existindo e
+ * continua valendo. Isto aqui e a camada de cima: regras que alcancam varios
+ * produtos de uma vez, para o lojista nao abrir produto por produto quando a
+ * promocao e da categoria inteira.
+ *
+ * Quando os dois se cruzam vale o MENOR - o cliente nunca paga mais do que o
+ * menor preco que a loja anunciou, e ninguem precisa decidir qual promocao
+ * ganha de qual.
+ */
+function PromocoesSettings({
+  produtos,
+  categorias,
+  onVoltar,
+}: {
+  produtos: Product[];
+  categorias: Category[];
+  onVoltar: () => void;
+}) {
+  const [promocoes, setPromocoes] = useState<Promocao[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [form, setForm] = useState(promocaoEmBranco);
+  const [editando, setEditando] = useState<Promocao | null>(null);
+  const [formAberto, setFormAberto] = useState(false);
+  const [busca, setBusca] = useState('');
+  const [previa, setPrevia] = useState<{ total: number; produtos: LinhaDaPrevia[] } | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [aviso, setAviso] = useState('');
+  const [erro, setErro] = useState('');
+
+  const carregar = () =>
+    apiCargos<Promocao[]>('/api/promotions')
+      .then(setPromocoes)
+      .catch((e) => setErro(e instanceof Error ? e.message : 'Nao foi possivel carregar.'))
+      .finally(() => setCarregando(false));
+
+  useEffect(() => {
+    void carregar();
+  }, []);
+
+  const corpoDoForm = () => ({
+    name: form.name,
+    discountType: form.discountType,
+    discountValue: Number(String(form.discountValue).replace(',', '.')),
+    scope: form.scope,
+    categoryId: form.categoryId || null,
+    tag: form.tag,
+    productIds: form.productIds,
+    startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
+    endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : null,
+    whileStock: form.whileStock,
+    isActive: form.isActive,
+  });
+
+  const abrirNova = () => {
+    setForm(promocaoEmBranco);
+    setEditando(null);
+    setPrevia(null);
+    setFormAberto(true);
+    setAviso('');
+    setErro('');
+  };
+
+  const abrirEdicao = (promocao: Promocao) => {
+    setForm({
+      name: promocao.name,
+      discountType: promocao.discountType,
+      discountValue: String(promocao.discountValue),
+      scope: promocao.scope,
+      categoryId: promocao.categoryId || '',
+      tag: promocao.tag,
+      productIds: promocao.productIds,
+      startsAt: paraCampoDeData(promocao.startsAt),
+      endsAt: paraCampoDeData(promocao.endsAt),
+      whileStock: promocao.whileStock,
+      isActive: promocao.isActive,
+    });
+    setEditando(promocao);
+    setPrevia(null);
+    setFormAberto(true);
+    setAviso('');
+    setErro('');
+  };
+
+  const verPrevia = async () => {
+    setErro('');
+
+    try {
+      setPrevia(
+        await apiCargos<{ total: number; produtos: LinhaDaPrevia[] }>('/api/promotions/previa', {
+          method: 'POST',
+          body: JSON.stringify(corpoDoForm()),
+        }),
+      );
+    } catch (e) {
+      setPrevia(null);
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel montar a previa.');
+    }
+  };
+
+  const salvar = async () => {
+    setSalvando(true);
+    setAviso('');
+    setErro('');
+
+    try {
+      await apiCargos<Promocao>(editando ? `/api/promotions/${editando.id}` : '/api/promotions', {
+        method: editando ? 'PUT' : 'POST',
+        body: JSON.stringify(corpoDoForm()),
+      });
+
+      await carregar();
+      setFormAberto(false);
+      setEditando(null);
+      setPrevia(null);
+      setAviso('Promocao salva. A loja atualiza em ate um minuto.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const alternar = async (promocao: Promocao) => {
+    setErro('');
+
+    try {
+      await apiCargos<Promocao>(`/api/promotions/${promocao.id}/ativa`, { method: 'PATCH' });
+      await carregar();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel mudar.');
+    }
+  };
+
+  const remover = async (promocao: Promocao) => {
+    if (!window.confirm(`Remover a promocao "${promocao.name}"? Os precos voltam ao que eram.`)) return;
+
+    try {
+      await apiCargos(`/api/promotions/${promocao.id}`, { method: 'DELETE' });
+      await carregar();
+      setAviso('Promocao removida.');
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : 'Nao foi possivel remover.');
+    }
+  };
+
+  /** Toda tag ja usada em algum produto: a lista de caracteristicas possiveis. */
+  const tagsConhecidas = useMemo(() => {
+    const todas = new Set<string>();
+    for (const produto of produtos) for (const tag of produto.tags || []) if (tag.trim()) todas.add(tag.trim());
+
+    return [...todas].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [produtos]);
+
+  const candidatos = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    if (termo.length < 2) return [];
+
+    return produtos
+      .filter((produto) => !form.productIds.includes(produto.id))
+      .filter(
+        (produto) =>
+          produto.name.toLowerCase().includes(termo) || String(produto.sku || '').toLowerCase().includes(termo),
+      )
+      .slice(0, 20);
+  }, [busca, produtos, form.productIds]);
+
+  const descricaoDoDesconto = (promocao: Promocao) => {
+    if (promocao.discountType === 'percentual') return `${promocao.discountValue}% de desconto`;
+    if (promocao.discountType === 'valor') return `${currency.format(promocao.discountValue)} de desconto`;
+
+    return `Preco fixo de ${currency.format(promocao.discountValue)}`;
+  };
+
+  const validade = (promocao: Promocao) => {
+    const pedacos: string[] = [];
+
+    if (promocao.startsAt) pedacos.push(`de ${new Date(promocao.startsAt).toLocaleString('pt-BR')}`);
+    if (promocao.endsAt) pedacos.push(`ate ${new Date(promocao.endsAt).toLocaleString('pt-BR')}`);
+    if (promocao.whileStock) pedacos.push('enquanto durar o estoque');
+
+    return pedacos.length > 0 ? pedacos.join(' · ') : 'sem prazo marcado';
+  };
+
+  return (
+    <section className="glass rounded-[2rem] p-6 lg:p-8">
+      <button
+        type="button"
+        onClick={onVoltar}
+        className="mb-6 flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-white/45 transition hover:border-brand-accent/50 hover:text-brand-accent"
+      >
+        <ChevronLeft size={14} /> Voltar
+      </button>
+
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
+            <Percent size={16} /> Ofertas
+          </div>
+          <h2 className="text-3xl font-black uppercase tracking-tight">Promocoes</h2>
+        </div>
+        <div className="max-w-xl text-sm leading-relaxed text-white/50">
+          Desconto num produto, numa categoria inteira ou em tudo que tenha a mesma caracteristica. O preco
+          promocional digitado no cadastro continua valendo: quando os dois se cruzam, o cliente paga o menor.
+        </div>
+      </div>
+
+      {aviso && (
+        <p className="mt-6 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-4 text-sm font-bold text-emerald-200">
+          {aviso}
+        </p>
+      )}
+
+      {erro && (
+        <p role="alert" className="mt-6 rounded-2xl border border-red-400/40 bg-red-500/10 px-5 py-4 text-sm font-bold text-red-200">
+          {erro}
+        </p>
+      )}
+
+      {!formAberto && (
+        <AdminButton type="button" className="mt-8 h-12" onClick={abrirNova}>
+          <Plus size={16} /> Nova promocao
+        </AdminButton>
+      )}
+
+      {formAberto && (
+        <div className="mt-8 space-y-5 rounded-3xl border border-brand-accent/20 bg-brand-accent/[0.03] p-6">
+          <h3 className="text-sm font-black uppercase tracking-widest text-brand-accent">
+            {editando ? `Editando ${editando.name}` : 'Nova promocao'}
+          </h3>
+
+          <div className="grid gap-4 lg:grid-cols-12">
+            <label className="space-y-2 lg:col-span-6">
+              <span className={fieldLabelClass}>Nome da promocao</span>
+              <input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className={inputClass}
+                placeholder="Ex: Semana do Chimarrao"
+              />
+              <span className={hintClass}>Aparece para o cliente ao lado do preco.</span>
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className={fieldLabelClass}>Tipo</span>
+              <select
+                value={form.discountType}
+                onChange={(e) => setForm({ ...form, discountType: e.target.value as Promocao['discountType'] })}
+                className={inputClass}
+              >
+                <option value="percentual">% de desconto</option>
+                <option value="valor">R$ de desconto</option>
+                <option value="preco">Preco final</option>
+              </select>
+            </label>
+
+            <label className="space-y-2 lg:col-span-3">
+              <span className={fieldLabelClass}>Valor</span>
+              <input
+                value={form.discountValue}
+                onChange={(e) => setForm({ ...form, discountValue: e.target.value })}
+                className={inputClass}
+                inputMode="decimal"
+                placeholder={form.discountType === 'percentual' ? '10' : '19,90'}
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-5">
+              <span className={fieldLabelClass}>Quem entra na promocao</span>
+              <select
+                value={form.scope}
+                onChange={(e) => {
+                  setForm({ ...form, scope: e.target.value as Promocao['scope'] });
+                  setPrevia(null);
+                }}
+                className={inputClass}
+              >
+                <option value="produtos">Produtos escolhidos</option>
+                <option value="categoria">Uma categoria inteira</option>
+                <option value="tag">Tudo com uma caracteristica (tag)</option>
+                <option value="tudo">Toda a loja</option>
+              </select>
+            </label>
+
+            {form.scope === 'categoria' && (
+              <label className="space-y-2 lg:col-span-7">
+                <span className={fieldLabelClass}>Categoria</span>
+                <select
+                  value={form.categoryId}
+                  onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                  className={inputClass}
+                >
+                  <option value="">Escolha...</option>
+                  {categorias.map((categoria) => (
+                    <option key={categoria.id} value={categoria.id}>
+                      {categoria.parentName ? `${categoria.parentName} / ` : ''}
+                      {categoria.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            {form.scope === 'tag' && (
+              <label className="space-y-2 lg:col-span-7">
+                <span className={fieldLabelClass}>Caracteristica (tag)</span>
+                <input
+                  value={form.tag}
+                  onChange={(e) => setForm({ ...form, tag: e.target.value })}
+                  className={inputClass}
+                  list="tags-conhecidas"
+                  placeholder="Ex: inox"
+                />
+                <datalist id="tags-conhecidas">
+                  {tagsConhecidas.map((tag) => (
+                    <option key={tag} value={tag} />
+                  ))}
+                </datalist>
+                <span className={hintClass}>
+                  As tags vem do cadastro do produto. {tagsConhecidas.length} em uso hoje.
+                </span>
+              </label>
+            )}
+
+            <label className="space-y-2 lg:col-span-6">
+              <span className={fieldLabelClass}>Comeca em (opcional)</span>
+              <input
+                type="datetime-local"
+                value={form.startsAt}
+                onChange={(e) => setForm({ ...form, startsAt: e.target.value })}
+                className={inputClass}
+              />
+            </label>
+
+            <label className="space-y-2 lg:col-span-6">
+              <span className={fieldLabelClass}>Termina em (opcional)</span>
+              <input
+                type="datetime-local"
+                value={form.endsAt}
+                onChange={(e) => setForm({ ...form, endsAt: e.target.value })}
+                className={inputClass}
+              />
+            </label>
+          </div>
+
+          {form.scope === 'produtos' && (
+            <div className="space-y-3 rounded-2xl border border-white/5 bg-white/[0.02] p-4">
+              <span className={fieldLabelClass}>Produtos na promocao ({form.productIds.length})</span>
+
+              {form.productIds.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {form.productIds.map((id) => {
+                    const produto = produtos.find((p) => p.id === id);
+
+                    return (
+                      <span
+                        key={id}
+                        className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-bold"
+                      >
+                        {produto?.name || id}
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, productIds: form.productIds.filter((i) => i !== id) })}
+                          aria-label={`Tirar ${produto?.name || 'produto'}`}
+                          className="text-red-300/70 transition hover:text-red-200"
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              <input
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                className={inputClass}
+                placeholder="Buscar produto (nome ou SKU)"
+              />
+
+              {candidatos.length > 0 && (
+                <div className="max-h-56 space-y-1 overflow-y-auto rounded-xl bg-black/20 p-2">
+                  {candidatos.map((produto) => (
+                    <button
+                      key={produto.id}
+                      type="button"
+                      onClick={() => {
+                        setForm({ ...form, productIds: [...form.productIds, produto.id] });
+                        setBusca('');
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg p-2 text-left transition hover:bg-white/5"
+                    >
+                      <span className="truncate text-sm font-bold">{produto.name}</span>
+                      <span className="shrink-0 text-[10px] font-bold uppercase tracking-widest text-white/30">
+                        {currency.format(Number(produto.salePrice))}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-start gap-3 text-xs leading-relaxed text-white/55">
+            <input
+              type="checkbox"
+              checked={form.whileStock}
+              onChange={(e) => setForm({ ...form, whileStock: e.target.checked })}
+              className="mt-0.5 h-4 w-4 accent-brand-accent"
+            />
+            <span>
+              <strong className="text-white/80">Enquanto durarem os estoques.</strong> O produto sai da promocao
+              sozinho quando o estoque zera, sem ninguem precisar lembrar de desligar.
+            </span>
+          </label>
+
+          <label className="flex cursor-pointer items-center gap-3 text-xs text-white/55">
+            <input
+              type="checkbox"
+              checked={form.isActive}
+              onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
+              className="h-4 w-4 accent-brand-accent"
+            />
+            Promocao ligada
+          </label>
+
+          {/* Aplicar desconto em lote sem ver antes quem entra e o tipo de
+              engano que so aparece depois da primeira venda. */}
+          {previa && (
+            <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
+              <p className="mb-3 text-[10px] font-black uppercase tracking-widest text-brand-accent">
+                {previa.total} produto(s) nesta promocao
+              </p>
+
+              <div className="max-h-72 space-y-1 overflow-y-auto">
+                {previa.produtos.map((linha) => {
+                  const efetivo =
+                    linha.precoJaAnunciado !== null && linha.precoComPromocao !== null
+                      ? Math.min(linha.precoJaAnunciado, linha.precoComPromocao)
+                      : linha.precoComPromocao;
+
+                  return (
+                    <div key={linha.id} className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs">
+                      <span className="min-w-0 flex-1 truncate font-bold">
+                        {linha.name}
+                        {linha.semEstoque && <span className="ml-2 text-amber-200/70">sem estoque</span>}
+                      </span>
+                      <span className="shrink-0 text-white/30 line-through">{currency.format(linha.precoCheio)}</span>
+                      <span className="w-24 shrink-0 text-right font-black text-brand-accent">
+                        {efetivo === null ? '-' : currency.format(efetivo)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            <AdminButton type="button" variant="outline" className="h-12" onClick={verPrevia}>
+              <Eye size={16} /> Ver quem entra
+            </AdminButton>
+
+            <AdminButton type="button" className="h-12" disabled={salvando} onClick={salvar}>
+              <Save size={16} /> {salvando ? 'Salvando' : 'Salvar promocao'}
+            </AdminButton>
+
+            <AdminButton
+              type="button"
+              variant="ghost"
+              className="h-12"
+              onClick={() => {
+                setFormAberto(false);
+                setEditando(null);
+                setPrevia(null);
+              }}
+            >
+              Cancelar
+            </AdminButton>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-8 space-y-3">
+        {carregando ? (
+          <p className="text-sm font-bold uppercase tracking-widest text-white/40">Carregando...</p>
+        ) : promocoes.length === 0 ? (
+          <p className="rounded-2xl border border-white/5 bg-white/[0.02] p-6 text-center text-xs font-black uppercase tracking-widest text-white/30">
+            Nenhuma promocao cadastrada
+          </p>
+        ) : (
+          promocoes.map((promocao) => (
+            <article
+              key={promocao.id}
+              className={cn(
+                'rounded-2xl border p-5',
+                promocao.noAr ? 'border-brand-accent/30 bg-brand-accent/[0.05]' : 'border-white/5 bg-white/[0.02]',
+              )}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-black uppercase tracking-tight">{promocao.name}</h3>
+                    <span
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-[9px] font-black uppercase tracking-widest',
+                        promocao.noAr
+                          ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                          : 'border-white/15 text-white/40',
+                      )}
+                    >
+                      {promocao.noAr ? 'No ar' : promocao.isActive ? 'Fora do prazo' : 'Desligada'}
+                    </span>
+                  </div>
+
+                  <p className="mt-1.5 text-sm font-bold text-brand-accent">{descricaoDoDesconto(promocao)}</p>
+
+                  <p className="mt-1 text-[11px] font-bold uppercase tracking-widest text-white/35">
+                    {rotuloDoAlcance[promocao.scope]}
+                    {promocao.scope === 'categoria' && promocao.categoryName ? `: ${promocao.categoryName}` : ''}
+                    {promocao.scope === 'tag' && promocao.tag ? `: ${promocao.tag}` : ''}
+                    {promocao.scope === 'produtos' ? `: ${promocao.productIds.length}` : ''}
+                    {typeof promocao.alcanceAtual === 'number' ? ` · ${promocao.alcanceAtual} produto(s) hoje` : ''}
+                  </p>
+
+                  <p className="mt-1 text-[11px] text-white/30">{validade(promocao)}</p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <AdminButton type="button" variant="ghost" onClick={() => alternar(promocao)}>
+                    {promocao.isActive ? 'Desligar' : 'Ligar'}
+                  </AdminButton>
+                  <AdminButton type="button" variant="outline" onClick={() => abrirEdicao(promocao)}>
+                    <Pencil size={14} /> Editar
+                  </AdminButton>
+                  <AdminButton type="button" variant="ghost" onClick={() => remover(promocao)}>
+                    <Trash2 size={14} />
+                  </AdminButton>
+                </div>
+              </div>
+            </article>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+function SettingsManagement({
+  currentUser,
+  products,
+  categories,
+}: {
+  currentUser: AdminUser | null;
+  /** A tela de promocoes escolhe produtos e categorias pelo que ja esta carregado. */
+  products: Product[];
+  categories: Category[];
+}) {
   const [activeModule, setActiveModule] = useState<string | null>(null);
   const [marketingForm, setMarketingForm] = useState<MarketingSettingsFormState>(initialMarketingSettingsForm);
   const [companyForm, setCompanyForm] = useState<CompanySettingsFormState>(initialCompanySettingsForm);
@@ -10399,6 +11024,13 @@ function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) 
       title: 'Formas de pagamento',
       description: 'O que aparece no site, no PDV e para o vendedor externo.',
       icon: CreditCard,
+      enabled: true,
+    },
+    {
+      id: 'promocoes',
+      title: 'Promocoes',
+      description: 'Desconto num produto, numa categoria inteira ou em tudo com a mesma caracteristica.',
+      icon: Percent,
       enabled: true,
     },
     {
@@ -10829,6 +11461,14 @@ function SettingsManagement({ currentUser }: { currentUser: AdminUser | null }) 
         {activeModule === 'payments' && <PaymentMethodSettings onVoltar={() => setActiveModule(null)} />}
 
         {activeModule === 'appearance' && <StoreAppearanceSettings onVoltar={() => setActiveModule(null)} />}
+
+        {activeModule === 'promocoes' && (
+          <PromocoesSettings
+            produtos={products}
+            categorias={categories}
+            onVoltar={() => setActiveModule(null)}
+          />
+        )}
 
         {activeModule === 'whatsapp' && <ConexaoDoWhatsApp onVoltar={() => setActiveModule(null)} />}
 
@@ -13901,7 +14541,7 @@ export default function App() {
           ) : visibleActiveView === 'taxes' ? (
             <TaxManagement categories={categories} />
           ) : visibleActiveView === 'settings' ? (
-            <SettingsManagement currentUser={currentUser} />
+            <SettingsManagement currentUser={currentUser} products={products} categories={categories} />
           ) : (
             <ModulePlaceholder activeView={visibleActiveView} onBack={() => setActiveView(currentUser ? defaultViewFor(currentUser) : 'products')} />
           )}

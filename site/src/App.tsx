@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
-import { Product, CartItem, ProductVariant } from './types';
+import { Product, CartItem, OfertaDoProduto, ProductVariant } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 import {
   CompanyLegal,
@@ -1125,6 +1125,33 @@ const WhatsAppFlutuante = ({ company, produto }: { company: CompanyLegal; produt
 };
 
 /**
+ * O nome da oferta ao lado do preco.
+ *
+ * Preco riscado sem explicacao parece erro de cadastro. Dizendo que e a
+ * "Semana do Chimarrao" e ate quando vale, o desconto vira motivo para
+ * comprar agora - que e o que uma promocao com prazo deveria fazer.
+ */
+function SeloDaOferta({ oferta, precoCheio }: { oferta?: OfertaDoProduto | null; precoCheio: number }) {
+  if (!oferta?.nome) return null;
+
+  const termina = oferta.terminaEm ? new Date(oferta.terminaEm) : null;
+  const prazoValido = termina && !Number.isNaN(termina.getTime()) && termina > new Date();
+
+  return (
+    <div className="mt-2 space-y-1">
+      <p className="inline-flex items-center gap-2 rounded-lg bg-brand-accent px-3 py-1 text-[10px] font-black uppercase tracking-widest text-[#001529]">
+        {oferta.nome}
+      </p>
+      <p className="text-xs text-white/50">
+        De <span className="line-through">R$ {precoCheio.toFixed(2)}</span>
+        {prazoValido ? ` · termina em ${termina!.toLocaleDateString('pt-BR')}` : ''}
+        {oferta.enquantoDurarEstoque ? ' · enquanto durar o estoque' : ''}
+      </p>
+    </div>
+  );
+}
+
+/**
  * Prazo de personalizacao, em destaque.
  *
  * Produto gravado nao sai no mesmo dia. Esconder isso ate o pedido
@@ -1328,6 +1355,7 @@ const Personalizer = ({
             <div className="flex justify-between items-end">
                <div className="text-[10px] uppercase font-bold text-white/65">Preço Total</div>
                <div className="text-3xl font-black">R$ {unitPrice(product, 1, variantSelecionada).toFixed(2)}</div>
+               <SeloDaOferta oferta={product.promotion} precoCheio={Number(product.price)} />
             </div>
           </div>
 

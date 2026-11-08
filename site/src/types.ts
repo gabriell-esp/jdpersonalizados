@@ -28,6 +28,20 @@ export interface Product {
   status?: string;
   /** Indicacoes escolhidas no cadastro, ja prontas para o cartao. */
   related?: ProdutoIndicado[];
+  /** Oferta que produziu o preco promocional, quando veio de uma. */
+  promotion?: OfertaDoProduto | null;
+}
+
+/**
+ * Oferta por tras do preco riscado.
+ *
+ * O preco ja chega calculado em promotionalPrice e e ele que a loja cobra.
+ * Isto aqui e so para a vitrine poder dizer o nome e ate quando vale.
+ */
+export interface OfertaDoProduto {
+  nome: string;
+  terminaEm?: string | null;
+  enquantoDurarEstoque?: boolean;
 }
 
 /** Produto indicado na pagina de outro. Vem pronto do catalogo publicado. */

@@ -1,11 +1,21 @@
 const prisma = require("./prisma");
 const { storeDb, isStoreConfigured } = require("./storeDb");
 const { configuracaoAtiva } = require("./storage");
+const { promocaoDoProduto, promocoesNoAr } = require("./promocoes");
 
 // Campos que PODEM ir para a vitrine. Tudo o que nao esta aqui fica so no
 // sistema interno: preco de custo, estoque minimo, NCM, CEST, origem, dados do
 // IBPT e qualquer anotacao interna.
-function toPublished(product) {
+/**
+ * Produto pronto para o banco da loja.
+ *
+ * `promocoes` e a lista de promocoes ativas: o preco promocional que vai
+ * publicado ja e o resultado delas somado ao preco digitado no cadastro,
+ * valendo o menor. A loja cobra o que recebe daqui, entao esta conta nao
+ * pode acontecer la - vitrine anunciando um valor e cobranca saindo outro
+ * e exatamente o que o CDC art. 30 proibe.
+ */
+function toPublished(product, promocoes = []) {
   const variants = (product.variants || []).map((variant) => ({
     id: variant.id,
     color: variant.color,
@@ -24,6 +34,8 @@ function toPublished(product) {
     unitPrice: Number(tier.unitPrice),
   }));
 
+  const oferta = promocaoDoProduto(product, promocoes);
+
   const images = [
     product.mainImageUrl,
     ...(product.images || [])
@@ -40,7 +52,17 @@ function toPublished(product) {
     shortDescription: product.shortDescription || "",
     longDescription: product.longDescription || "",
     price: product.salePrice,
-    promotionalPrice: product.promotionalPrice,
+    promotionalPrice: oferta ? oferta.preco : null,
+    // Nome e validade, so para a vitrine explicar o preco riscado. Sem
+    // nome (desconto digitado no cadastro) nao ha oferta a anunciar.
+    promotion:
+      oferta && oferta.nome
+        ? {
+            nome: oferta.nome,
+            terminaEm: oferta.terminaEm,
+            enquantoDurarEstoque: oferta.enquantoDurarEstoque,
+          }
+        : null,
     available: product.stockQuantity,
     unit: product.unit,
     categoryName: product.category?.name || "",
@@ -131,7 +153,7 @@ async function publishProduct(productId, { comMenu = true } = {}) {
       return { published: false, removed: true };
     }
 
-    const data = toPublished(product);
+    const data = toPublished(product, await promocoesNoAr());
     await store.publishedProduct.upsert({ where: { id: product.id }, update: data, create: data });
 
     // O menu da loja so mostra categoria que leva a produto: salvar o ultimo
@@ -375,8 +397,12 @@ async function publishAll() {
   const products = await prisma.product.findMany({ include: publishInclude });
   const visible = products.filter(shouldBeVisible);
 
+  // Uma consulta de promocoes para o lote inteiro: perguntar por produto
+  // transformaria uma republicacao do catalogo em centenas de idas ao banco.
+  const promocoes = await promocoesNoAr();
+
   for (const product of visible) {
-    const data = toPublished(product);
+    const data = toPublished(product, promocoes);
     await store.publishedProduct.upsert({ where: { id: product.id }, update: data, create: data });
   }
 
