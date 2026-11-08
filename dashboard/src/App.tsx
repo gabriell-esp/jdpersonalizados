@@ -9928,7 +9928,7 @@ function ArquivosDoServidor({ onVoltar }: { onVoltar: () => void }) {
 /** O que a ponte do WhatsApp responde sobre a sessao. */
 interface EstadoDoWhatsApp {
   configurado: boolean;
-  situacao: 'nao_configurado' | 'fora_do_ar' | 'desligado' | 'abrindo' | 'qrcode' | 'conectado' | 'erro';
+  situacao: 'nao_configurado' | 'fora_do_ar' | 'desligado' | 'abrindo' | 'qrcode' | 'sincronizando' | 'conectado' | 'erro';
   qr: string;
   numero: string;
   apelido?: string;
@@ -9944,6 +9944,7 @@ const situacoesDoWhatsApp: Record<EstadoDoWhatsApp['situacao'], { rotulo: string
   desligado: { rotulo: 'Desconectado', cor: 'border-white/15 bg-white/5 text-white/40' },
   abrindo: { rotulo: 'Abrindo a sessao', cor: 'border-amber-300/30 bg-amber-400/10 text-amber-200' },
   qrcode: { rotulo: 'Esperando a leitura', cor: 'border-brand-accent/40 bg-brand-accent/10 text-brand-accent' },
+  sincronizando: { rotulo: 'Sincronizando', cor: 'border-amber-300/30 bg-amber-400/10 text-amber-200' },
   conectado: { rotulo: 'Conectado', cor: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200' },
   erro: { rotulo: 'Com problema', cor: 'border-red-400/30 bg-red-500/10 text-red-200' },
 };
@@ -9981,7 +9982,7 @@ function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
   };
 
   const situacao = estado?.situacao || 'desligado';
-  const emMovimento = situacao === 'abrindo' || situacao === 'qrcode';
+  const emMovimento = situacao === 'abrindo' || situacao === 'qrcode' || situacao === 'sincronizando';
 
   useEffect(() => {
     void perguntar();
@@ -10113,6 +10114,15 @@ function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
         <div className="mt-6 flex items-center gap-3 rounded-2xl border border-white/5 bg-white/[0.03] p-5 text-xs font-bold text-white/45">
           <RefreshCw size={16} className="animate-spin" />
           Abrindo a sessao no servidor. Isso leva ate um minuto na primeira vez.
+        </div>
+      )}
+
+      {/* Pareado nao e pronto: enquanto o WhatsApp carrega as conversas, o
+          envio falha com um erro do bundle deles que nao explica nada. */}
+      {situacao === 'sincronizando' && (
+        <div className="mt-6 flex items-center gap-3 rounded-2xl border border-amber-300/20 bg-amber-400/[0.06] p-5 text-xs font-bold text-amber-100/70">
+          <RefreshCw size={16} className="animate-spin" />
+          Aparelho conectado. O WhatsApp esta carregando as conversas - em instantes da para enviar.
         </div>
       )}
 
