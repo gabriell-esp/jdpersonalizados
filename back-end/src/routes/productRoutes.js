@@ -278,6 +278,7 @@ function parseProductBody(body) {
   const costPrice = body.costPrice !== "" && body.costPrice !== undefined ? Number(body.costPrice) : null;
   const promotionalPrice = body.promotionalPrice !== "" && body.promotionalPrice !== undefined ? Number(body.promotionalPrice) : null;
   const priceTiers = parsePriceTiers(body.priceTiers);
+  const limiteDoFrete = Math.max(0, Math.floor(Number(body.freightQuoteAbove) || 0));
   const variants = parseVariants(body.variants, modoDePersonalizacao(body.personalizationMode));
   const weight = Number(body.weight ?? body.grossWeight);
   // Com grade cadastrada o estoque do produto e a soma das variacoes
@@ -328,6 +329,7 @@ function parseProductBody(body) {
     width,
     height,
     tags,
+    freightQuoteAbove: limiteDoFrete,
     mainImageUrl,
     uniqueImages,
     personalizationArts,
@@ -497,6 +499,9 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         metaTitle: body.metaTitle ? String(body.metaTitle).trim() : "",
         metaDescription: body.metaDescription ? String(body.metaDescription).trim() : "",
         tags: parsed.tags,
+        // Zero = sempre pela transportadora. Acima disso a loja avisa que
+        // cota ela mesma: no atacado a cotacao automatica sai mais cara.
+        freightQuoteAbove: parsed.freightQuoteAbove,
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
         personalizationMode: modoDePersonalizacao(body.personalizationMode),
@@ -597,6 +602,9 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         metaTitle: body.metaTitle ? String(body.metaTitle).trim() : "",
         metaDescription: body.metaDescription ? String(body.metaDescription).trim() : "",
         tags: parsed.tags,
+        // Zero = sempre pela transportadora. Acima disso a loja avisa que
+        // cota ela mesma: no atacado a cotacao automatica sai mais cara.
+        freightQuoteAbove: parsed.freightQuoteAbove,
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
         personalizationMode: modoDePersonalizacao(body.personalizationMode),

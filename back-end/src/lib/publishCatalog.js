@@ -78,6 +78,7 @@ function toPublished(product, promocoes = []) {
     isPersonalizable: product.isPersonalizable,
     personalizationMode: product.personalizationMode || "ambos",
     weight: product.weight,
+    freightQuoteAbove: product.freightQuoteAbove || 0,
     // Indicado que saiu de cartaz (inativo ou sem estoque) nao vai junto: a
     // faixa levaria o cliente a uma pagina que a loja nao mostra mais.
     related: (product.relacionados || [])

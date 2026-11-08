@@ -34,6 +34,12 @@ model PublishedProduct {
   personalizationMode String @default("ambos")
   weight           Decimal  @default(0) @db.Decimal(10, 3)
 
+  /// Acima de quantas unidades o frete passa a ser cotado pela loja.
+  /// Zero = sempre pela transportadora. Quem decide de verdade e a
+  /// cotacao no sistema interno; isto aqui e para a vitrine poder
+  /// avisar antes, no carrinho, em vez de surpreender no checkout.
+  freightQuoteAbove Int    @default(0)
+
   /// Produtos indicados na pagina deste, ja prontos para a vitrine:
   /// slug, nome, preco e foto. Vao copiados, e nao por referencia, para
   /// a loja montar a faixa "voce tambem pode gostar" sem uma segunda

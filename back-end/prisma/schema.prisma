@@ -108,6 +108,14 @@ model Product {
   metaTitle           String                      @default("")
   metaDescription     String                      @default("")
   tags                String[]                    @default([])
+
+  /// Acima de quantas unidades o frete deixa de ser cotado automaticamente.
+  ///
+  /// Zero = sempre pela transportadora, como hoje. Acima do limite a loja
+  /// avisa que o frete sera cotado pela empresa: no atacado a cotacao
+  /// automatica nao enxerga carga fechada nem negociacao, e costuma sair
+  /// mais cara do que a loja consegue por telefone.
+  freightQuoteAbove   Int                         @default(0)
   mainImageUrl        String?
   isPersonalizable    Boolean                     @default(false)
   // O que o cliente pode personalizar: nome | logo | ambos. Vale para o

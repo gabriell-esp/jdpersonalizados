@@ -30,6 +30,8 @@ export interface Product {
   related?: ProdutoIndicado[];
   /** Oferta que produziu o preco promocional, quando veio de uma. */
   promotion?: OfertaDoProduto | null;
+  /** Acima desta quantidade o frete passa a ser cotado pela loja. 0 = automatico. */
+  freightQuoteAbove?: number;
 }
 
 /**

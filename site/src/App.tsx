@@ -1864,6 +1864,12 @@ const Cart = ({
   const total = cartTotal(items);
   // Basta um item gravado para o pedido inteiro esperar a producao.
   const temPersonalizado = items.some((item) => item.personalization?.text || item.personalization?.imageUrl);
+  // Acima do limite do cadastro a loja cota a entrega ela mesma. O aviso
+  // aparece aqui, onde a quantidade e escolhida, e nao so no checkout: o
+  // cliente nao deveria descobrir isso depois de preencher o endereco.
+  const freteSeraCotado = items.some(
+    (item) => Number(item.freightQuoteAbove || 0) > 0 && item.quantity > Number(item.freightQuoteAbove),
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -1896,6 +1902,13 @@ const Cart = ({
 
       <div className="space-y-4 border-t border-white/10 p-8">
         {temPersonalizado && <PrazoDePersonalizacao dias={prazoDePersonalizacao} compacto />}
+
+        {freteSeraCotado && (
+          <p className="rounded-xl border border-brand-accent/30 bg-brand-accent/10 px-4 py-3 text-xs font-bold leading-relaxed text-brand-accent">
+            Nesta quantidade o frete e cotado pela loja, direto com a transportadora, para sair mais barato.
+            Combinamos a entrega com voce depois do pedido.
+          </p>
+        )}
 
         <div className="flex items-center justify-between text-xl font-bold">
           <span>Total</span>
@@ -2017,6 +2030,10 @@ const useCotacaoDeFrete = (cep: string, items: CartItem[]) => {
   const [opcoes, setOpcoes] = useState<OpcaoDeFrete[]>([]);
   const [cotando, setCotando] = useState(false);
   const [erro, setErro] = useState('');
+  // Acima do limite do cadastro a loja cota a entrega ela mesma. Nao e
+  // erro nem falta de transportadora: e uma resposta diferente, e a tela
+  // precisa saber a diferenca para nao mostrar aviso de problema.
+  const [sobConsulta, setSobConsulta] = useState<{ ativo: boolean; recado: string }>({ ativo: false, recado: '' });
 
   // O carrinho vira texto para o efeito nao disparar a cada redesenho: o que
   // importa para o frete e produto e quantidade, nada mais.
@@ -2031,6 +2048,7 @@ const useCotacaoDeFrete = (cep: string, items: CartItem[]) => {
     if (limpo.length !== 8 || !carrinho) {
       setOpcoes([]);
       setErro('');
+      setSobConsulta({ ativo: false, recado: '' });
       return;
     }
 
@@ -2054,21 +2072,32 @@ const useCotacaoDeFrete = (cep: string, items: CartItem[]) => {
         const dados = (await resposta.json().catch(() => ({}))) as {
           opcoes?: OpcaoDeFrete[];
           message?: string;
+          sobConsulta?: boolean;
         };
 
         if (!valendo) return;
 
         if (!resposta.ok) {
           setOpcoes([]);
+          setSobConsulta({ ativo: false, recado: '' });
           setErro(dados.message || 'Nao foi possivel calcular o frete agora.');
           return;
         }
 
+        if (dados.sobConsulta) {
+          setOpcoes([]);
+          setErro('');
+          setSobConsulta({ ativo: true, recado: dados.message || '' });
+          return;
+        }
+
+        setSobConsulta({ ativo: false, recado: '' });
         setOpcoes(Array.isArray(dados.opcoes) ? dados.opcoes : []);
         setErro(dados.opcoes?.length === 0 ? dados.message || 'Nenhuma transportadora atende este CEP.' : '');
       } catch {
         if (valendo) {
           setOpcoes([]);
+          setSobConsulta({ ativo: false, recado: '' });
           setErro('Nao foi possivel falar com a transportadora. Tente de novo em instantes.');
         }
       } finally {
@@ -2082,7 +2111,7 @@ const useCotacaoDeFrete = (cep: string, items: CartItem[]) => {
     };
   }, [limpo, carrinho]);
 
-  return { opcoes, cotando, erro };
+  return { opcoes, cotando, erro, sobConsulta };
 };
 
 const checkoutFieldClass =
@@ -2165,7 +2194,12 @@ const Checkout = ({
     frete: null,
   }));
 
-  const { opcoes: opcoesDeFrete, cotando: cotandoFrete, erro: erroDoFrete } = useCotacaoDeFrete(formData.zip, items);
+  const {
+    opcoes: opcoesDeFrete,
+    cotando: cotandoFrete,
+    erro: erroDoFrete,
+    sobConsulta: freteSobConsulta,
+  } = useCotacaoDeFrete(formData.zip, items);
 
   /**
    * Guarda o carrinho de quem ainda nao fechou.
@@ -2370,6 +2404,15 @@ const Checkout = ({
                 {cotandoFrete && <p className="text-sm text-gray-400">Calculando o frete para este CEP...</p>}
 
                 {!cotandoFrete && erroDoFrete && <p className="text-sm text-amber-200">{erroDoFrete}</p>}
+
+                {/* Nao e problema: e a loja dizendo que consegue um frete
+                    melhor do que a cotacao automatica nesta quantidade. */}
+                {!cotandoFrete && freteSobConsulta.ativo && (
+                  <div className="rounded-xl border border-brand-accent/40 bg-brand-accent/10 p-4">
+                    <p className="text-sm font-bold text-brand-accent">Frete sob consulta</p>
+                    <p className="mt-1 text-sm leading-relaxed text-gray-300">{freteSobConsulta.recado}</p>
+                  </div>
+                )}
 
                 {!cotandoFrete && opcoesDeFrete.length > 0 && (
                   <div className="space-y-2">
@@ -2576,7 +2619,9 @@ const Checkout = ({
               <div className="flex justify-between text-sm text-gray-300">
                 <span>Frete</span>
                 <span className="font-bold text-brand-accent">
-                  {formData.frete
+                  {freteSobConsulta.ativo
+                    ? 'Sob consulta'
+                    : formData.frete
                     ? `R$ ${formData.frete.preco.toFixed(2)}`
                     : cotandoFrete
                       ? 'Calculando...'

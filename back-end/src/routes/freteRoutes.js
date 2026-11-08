@@ -57,11 +57,42 @@ router.post("/cotar", limite, async (req, res) => {
 
     const produtos = await prisma.product.findMany({
       where: { id: { in: [...quantidadePorProduto.keys()] } },
-      select: { id: true, name: true, length: true, width: true, height: true, weight: true, salePrice: true },
+      select: {
+        id: true,
+        name: true,
+        length: true,
+        width: true,
+        height: true,
+        weight: true,
+        salePrice: true,
+        freightQuoteAbove: true,
+      },
     });
 
     if (produtos.length === 0) {
       return res.status(400).json({ message: "Nenhum produto do carrinho foi encontrado." });
+    }
+
+    // Acima do limite do cadastro, a cotacao automatica para de servir: ela
+    // nao enxerga carga fechada nem negociacao com a transportadora, e no
+    // atacado costuma sair mais cara do que a loja consegue por telefone.
+    // Melhor dizer "a gente cota" do que anunciar um frete ruim.
+    //
+    // Basta um produto passar do limite: o pedido vai num envio so.
+    const acimaDoLimite = produtos.filter((produto) => {
+      const limite = Number(produto.freightQuoteAbove || 0);
+      return limite > 0 && quantidadePorProduto.get(produto.id) > limite;
+    });
+
+    if (acimaDoLimite.length > 0) {
+      return res.json({
+        opcoes: [],
+        sobConsulta: true,
+        produtos: acimaDoLimite.map((produto) => produto.name),
+        message:
+          "Nesta quantidade o frete e cotado direto com a transportadora para sair mais barato. " +
+          "Finalize o pedido e combinamos o valor da entrega com voce.",
+      });
     }
 
     const opcoes = await melhorEnvio.cotar({

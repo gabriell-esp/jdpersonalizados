@@ -331,6 +331,7 @@ type ProductFormState = {
   minimumStock: string;
   status: Product['status'];
   weight: string;
+  freightQuoteAbove: string;
   length: string;
   width: string;
   height: string;
@@ -650,6 +651,7 @@ const initialProductForm: ProductFormState = {
   longDescription: '',
   metaTitle: '',
   metaDescription: '',
+  freightQuoteAbove: '',
   tags: '',
   isPersonalizable: false,
   personalizationMode: 'ambos',
@@ -5258,6 +5260,7 @@ function ProductManagement({
       minimumStock: String(product.minimumStock ?? 0),
       status: (product.stockQuantity ?? product.stock ?? 0) >= 1 && product.status === 'active' ? 'active' : 'inactive',
       weight: String(product.weight || product.grossWeight || ''),
+      freightQuoteAbove: product.freightQuoteAbove ? String(product.freightQuoteAbove) : '',
       length: product.length !== null && product.length !== undefined ? String(product.length) : '',
       width: product.width !== null && product.width !== undefined ? String(product.width) : '',
       height: product.height !== null && product.height !== undefined ? String(product.height) : '',
@@ -5385,6 +5388,7 @@ function ProductManagement({
         .map((tag) => tag.trim())
         .filter(Boolean),
       relacionados: relacionados.map((indicado) => indicado.id),
+      freightQuoteAbove: Number(form.freightQuoteAbove) || 0,
     };
 
     try {
@@ -6078,6 +6082,33 @@ function ProductManagement({
                     />
                   </label>
                 ))}
+
+                {/* No atacado a cotacao automatica para de servir: ela nao
+                    enxerga carga fechada nem negociacao com a transportadora,
+                    e costuma sair mais cara do que a loja consegue por
+                    telefone. Acima do limite a loja avisa que cota ela mesma. */}
+                <label className="space-y-2 lg:col-span-6">
+                  <span className={fieldLabelClass}>Cotar o frete pela loja acima de</span>
+                  <div className="flex items-center gap-3">
+                    <input
+                      min="0"
+                      step="1"
+                      type="number"
+                      value={form.freightQuoteAbove}
+                      onChange={(event) => updateField('freightQuoteAbove', event.target.value)}
+                      className={inputClass}
+                      placeholder="0"
+                    />
+                    <span className="shrink-0 text-xs font-bold uppercase tracking-widest text-white/35">
+                      unidades
+                    </span>
+                  </div>
+                  <span className={hintClass}>
+                    Ate esta quantidade o frete sai pela transportadora, normal. Acima dela a loja avisa
+                    que vai cotar a entrega para conseguir um valor melhor. Zero ou vazio: sempre
+                    automatico.
+                  </span>
+                </label>
               </div>
             </FormSection>
 

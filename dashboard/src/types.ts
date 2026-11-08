@@ -50,6 +50,8 @@ export interface Product {
   ibptValidFrom?: string | null;
   ibptValidUntil?: string | null;
   ibptFetchedAt?: string | null;
+  /** Acima desta quantidade o frete passa a ser cotado pela loja. 0 = sempre automatico. */
+  freightQuoteAbove?: number;
   /** O que este produto indica na pagina dele, na ordem de exibicao. */
   relacionados?: ProdutoIndicado[];
 }
