@@ -472,6 +472,17 @@ async function publishStoreStatus() {
       // personalizavel e no carrinho. Vai junto com o estado porque e o
       // mesmo aviso: o que a loja promete a quem esta comprando agora.
       personalizationDays: config?.personalizationDays ?? 7,
+      // A loja precisa saber que existe retirada, e onde, para oferecer a
+      // opcao no checkout. Endereco e horario de uma loja fisica sao
+      // publicos - ja estao no rodape do site.
+      pickup: config?.pickupEnabled
+        ? {
+            rotulo: config.pickupLabel || "Retirar no balcao",
+            endereco: config.pickupAddress || "",
+            horarios: config.pickupHours || "",
+            observacao: config.pickupNote || "",
+          }
+        : null,
     };
 
     await store.storeSetting.upsert({

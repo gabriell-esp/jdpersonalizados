@@ -89,6 +89,11 @@ model StoreOrder {
   city       String @default("")
   uf         String @default("")
 
+  /// Como o pedido sai: "shipping" (transportadora) ou "pickup" (o cliente
+  /// busca no balcao). Na retirada nao ha frete nem etiqueta, e o endereco
+  /// de entrega deixa de ser obrigatorio.
+  deliveryMethod String @default("shipping")
+
   // Frete escolhido pelo cliente no checkout. O preco e recalculado no
   // servidor antes de gravar - o que vem do navegador diz apenas qual opcao
   // foi escolhida, nunca quanto ela custa.

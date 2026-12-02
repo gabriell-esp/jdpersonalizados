@@ -151,7 +151,7 @@ model Product {
 // Faixas de preco por quantidade (atacado): a partir de minQuantity unidades
 // do mesmo produto, cada unidade sai por unitPrice. Varias faixas por produto.
 /// Indicacao de produto: "quem levou este, costuma levar aquele".
-///
+  ///
 /// A ligacao e de mao unica de proposito. Dizer que a bomba combina com a
 /// cuia nao quer dizer que toda cuia deva anunciar aquela bomba - quem monta
 /// a vitrine decide os dois lados, um de cada vez.
@@ -304,7 +304,7 @@ model Order {
 }
 
 /// Promocao da loja.
-///
+  ///
 /// Existe para o lojista nao ter que abrir produto por produto quando a
 /// promocao e da categoria inteira. O preco promocional digitado no cadastro
 /// de um produto continua existindo e continua valendo: quando os dois se
@@ -468,7 +468,7 @@ model EmailConfig {
 /// um lugar e escondida em outro: o site, o PDV do painel e o modulo do
 /// vendedor externo sao independentes.
 /// Clientes da loja.
-///
+  ///
 /// Guardar o cliente evita redigitar tudo a cada venda: no PDV do painel e no
 /// modulo do vendedor basta buscar pelo documento, telefone ou nome. O
 /// documento e unico quando informado, para o mesmo cliente nao entrar duas
@@ -517,7 +517,7 @@ model Customer {
 }
 
 /// Recuperacao de senha do cliente da loja.
-///
+  ///
 /// Separada da do painel por decisao de seguranca: um token de cliente nunca
 /// pode virar acesso de operador, e vice-versa. Guarda so o hash do token -
 /// quem ler esta tabela nao consegue usar nenhum link.
@@ -563,6 +563,17 @@ model StoreConfig {
   cartRecoveryEnabled Boolean @default(false)
   cartRecoveryMinutes Int     @default(60)
   cartRecoveryMessage String  @default("")
+
+  /// Retirada no balcao, como alternativa ao frete.
+  ///
+  /// Quem mora perto nao quer pagar entrega, e a loja nao quer pagar
+  /// transportadora para algo que o cliente busca a pe. Sem isto, o
+  /// unico caminho do checkout era escolher uma transportadora.
+  pickupEnabled Boolean @default(false)
+  pickupLabel   String  @default("Retirar no balcao")
+  pickupAddress String  @default("")
+  pickupHours   String  @default("")
+  pickupNote    String  @default("")
 
   /// Dias entre fechar um pedido personalizado e ele sair para entrega.
   /// Aparece em destaque na loja: produto gravado nao sai no mesmo dia, e o

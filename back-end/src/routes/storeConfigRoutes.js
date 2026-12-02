@@ -25,6 +25,11 @@ function mapConfig(config) {
     cartRecoveryEnabled: config.cartRecoveryEnabled,
     cartRecoveryMinutes: config.cartRecoveryMinutes,
     cartRecoveryMessage: config.cartRecoveryMessage || MENSAGEM_PADRAO,
+    pickupEnabled: config.pickupEnabled,
+    pickupLabel: config.pickupLabel,
+    pickupAddress: config.pickupAddress,
+    pickupHours: config.pickupHours,
+    pickupNote: config.pickupNote,
     updatedAt: config.updatedAt,
   };
 }
@@ -89,6 +94,35 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
 
     if (req.body?.cartRecoveryMessage !== undefined) {
       dados.cartRecoveryMessage = String(req.body.cartRecoveryMessage).trim().slice(0, 600);
+    }
+
+    if (req.body?.pickupLabel !== undefined) {
+      dados.pickupLabel = String(req.body.pickupLabel).trim().slice(0, 60) || "Retirar no balcao";
+    }
+
+    if (req.body?.pickupAddress !== undefined) {
+      dados.pickupAddress = String(req.body.pickupAddress).trim().slice(0, 300);
+    }
+
+    if (req.body?.pickupHours !== undefined) {
+      dados.pickupHours = String(req.body.pickupHours).trim().slice(0, 200);
+    }
+
+    if (req.body?.pickupNote !== undefined) {
+      dados.pickupNote = String(req.body.pickupNote).trim().slice(0, 300);
+    }
+
+    // Ligar a retirada sem dizer ONDE retirar deixaria o cliente
+    // escolhendo uma opcao que nao explica nada. O endereco e o minimo.
+    if (req.body?.pickupEnabled !== undefined) {
+      const ligando = Boolean(req.body.pickupEnabled);
+      const endereco = dados.pickupAddress ?? atual.pickupAddress;
+
+      if (ligando && !String(endereco || "").trim()) {
+        return res.status(400).json({ message: "Informe o endereco de retirada antes de ligar a opcao." });
+      }
+
+      dados.pickupEnabled = ligando;
     }
 
     const config = await prisma.storeConfig.update({ where: { id: atual.id }, data: dados });

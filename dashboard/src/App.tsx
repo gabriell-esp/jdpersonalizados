@@ -3454,7 +3454,10 @@ function OrderManagement({
                         {order.address && <div>Entrega: {order.address}</div>}
                         {/* Quem prepara o pacote precisa saber por qual
                             transportadora ele sai e o prazo prometido. */}
-                        {order.frete && (
+                        {order.deliveryMethod === 'pickup' && (
+                          <div className="font-bold text-brand-accent">Retirada no balcao</div>
+                        )}
+                        {order.deliveryMethod !== 'pickup' && order.frete && (
                           <div className="flex flex-wrap items-center gap-x-2 text-brand-accent/80">
                             <Truck size={13} aria-hidden="true" />
                             <span className="font-bold">
@@ -8796,6 +8799,12 @@ type StoreConfig = {
   cartRecoveryEnabled: boolean;
   cartRecoveryMinutes: number;
   cartRecoveryMessage: string;
+  /** Retirada no balcao, como alternativa ao frete. */
+  pickupEnabled: boolean;
+  pickupLabel: string;
+  pickupAddress: string;
+  pickupHours: string;
+  pickupNote: string;
 };
 
 /** Liga e desliga as vendas do site, sem apagar o catalogo. */
@@ -8896,6 +8905,119 @@ function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
                   ? 'Suspender as vendas'
                   : 'Liberar as vendas'}
             </AdminButton>
+          </div>
+
+          {/* Quem mora perto nao quer pagar entrega, e a loja nao quer pagar
+              transportadora para algo que o cliente busca a pe. */}
+          <div className="mt-6 space-y-3 rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+            <h3 className={fieldLabelClass}>Retirada no balcao</h3>
+            <p className={`${hintClass} -mt-1`}>
+              Aparece no checkout como alternativa ao frete. Sem frete e sem etiqueta: o cliente busca na
+              loja, e voce avisa quando estiver pronto.
+            </p>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div>
+                <label htmlFor="retirada-rotulo" className={fieldLabelClass}>
+                  Como aparece para o cliente
+                </label>
+                <input
+                  id="retirada-rotulo"
+                  className={`${inputClass} mt-2`}
+                  value={config.pickupLabel}
+                  onChange={(e) => setConfig({ ...config, pickupLabel: e.target.value })}
+                  placeholder="Retirar no balcao"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="retirada-horarios" className={fieldLabelClass}>
+                  Horarios
+                </label>
+                <input
+                  id="retirada-horarios"
+                  className={`${inputClass} mt-2`}
+                  value={config.pickupHours}
+                  onChange={(e) => setConfig({ ...config, pickupHours: e.target.value })}
+                  placeholder="Seg a sex, 9h as 18h"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label htmlFor="retirada-endereco" className={fieldLabelClass}>
+                  Endereco de retirada
+                </label>
+                <input
+                  id="retirada-endereco"
+                  className={`${inputClass} mt-2`}
+                  value={config.pickupAddress}
+                  onChange={(e) => setConfig({ ...config, pickupAddress: e.target.value })}
+                  placeholder="Rua, numero, bairro, cidade"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label htmlFor="retirada-observacao" className={fieldLabelClass}>
+                  Observacao (opcional)
+                </label>
+                <input
+                  id="retirada-observacao"
+                  className={`${inputClass} mt-2`}
+                  value={config.pickupNote}
+                  onChange={(e) => setConfig({ ...config, pickupNote: e.target.value })}
+                  placeholder="Traga um documento com foto"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <AdminButton
+                variant="ghost"
+                className="h-12"
+                disabled={salvando}
+                onClick={() =>
+                  salvar({
+                    pickupLabel: config.pickupLabel,
+                    pickupAddress: config.pickupAddress,
+                    pickupHours: config.pickupHours,
+                    pickupNote: config.pickupNote,
+                  })
+                }
+              >
+                <Save size={16} /> Salvar os dados
+              </AdminButton>
+
+              {/* Ligar sem endereco deixaria o cliente escolhendo uma opcao
+                  que nao explica onde ir. O servidor tambem recusa. */}
+              <AdminButton
+                type="button"
+                variant={config.pickupEnabled ? "outline" : "primary"}
+                className="h-12"
+                disabled={salvando}
+                onClick={() =>
+                  salvar({
+                    pickupAddress: config.pickupAddress,
+                    pickupLabel: config.pickupLabel,
+                    pickupHours: config.pickupHours,
+                    pickupNote: config.pickupNote,
+                    pickupEnabled: !config.pickupEnabled,
+                  })
+                }
+              >
+                {config.pickupEnabled ? "Desligar a retirada" : "Ligar a retirada"}
+              </AdminButton>
+
+              <span
+                className={cn(
+                  'rounded-full border px-4 py-1.5 text-[10px] font-black uppercase tracking-widest',
+                  config.pickupEnabled
+                    ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-white/15 text-white/40',
+                )}
+              >
+                {config.pickupEnabled ? 'Oferecida no site' : 'Desligada'}
+              </span>
+            </div>
           </div>
 
           {/* Produto gravado nao sai no mesmo dia. O cliente precisa saber

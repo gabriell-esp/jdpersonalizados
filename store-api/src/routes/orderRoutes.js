@@ -3,7 +3,7 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const prisma = require("../lib/prisma");
 const { normalizeCustomerDocument } = require("../lib/documents");
-const { exigirVendasAbertas } = require("../lib/storeStatus");
+const { exigirVendasAbertas, storeStatus } = require("../lib/storeStatus");
 const { marcarRecuperado } = require("./cartRoutes");
 
 const router = express.Router();
@@ -39,7 +39,7 @@ function onlyDigits(value) {
  */
 const TETO_DO_FRETE = 9999;
 
-function freteEscolhido(bruto) {
+function freteEscolhido(bruto, retirada = false) {
   const vazio = {
     shippingServiceId: null,
     shippingCompany: "",
@@ -47,6 +47,11 @@ function freteEscolhido(bruto) {
     shippingPrice: 0,
     shippingDeadline: null,
   };
+
+  // Retirada no balcao nao tem frete, e nao adianta o navegador dizer que
+  // tem: quem busca a pe nao paga transportadora. O servidor decide isso,
+  // nao o formulario.
+  if (retirada) return vazio;
 
   if (!bruto || typeof bruto !== "object") return vazio;
 
@@ -224,7 +229,16 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
     }
 
     const { items, subtotal } = await buildItems(body.items);
-    const frete = freteEscolhido(body.shipping);
+    // A retirada so vale se a loja realmente oferece: a opcao vem do
+    // navegador, mas quem diz que ela existe e a configuracao publicada.
+    const pediuRetirada = String(body.deliveryMethod || "").toLowerCase() === "pickup";
+    const retirada = pediuRetirada && Boolean((await storeStatus()).pickup);
+
+    if (pediuRetirada && !retirada) {
+      return res.status(400).json({ message: "A retirada no balcao nao esta disponivel no momento." });
+    }
+
+    const frete = freteEscolhido(body.shipping, retirada);
 
     const order = await criarComReferenciaUnica({
       customerName,
@@ -246,6 +260,7 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
       // de um detalhe de outra camada.
       total: Number((subtotal + frete.shippingPrice).toFixed(2)),
       notes: String(body.notes || "").trim().slice(0, 500),
+      deliveryMethod: retirada ? "pickup" : "shipping",
       ...frete,
     });
 

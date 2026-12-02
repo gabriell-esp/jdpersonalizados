@@ -249,6 +249,8 @@ export interface Order {
   paymentSentTo?: string;
   /** Quem liberou a venda que estava em analise. */
   approvedAt?: string | null;
+  /** Como o pedido sai: entrega ou retirada no balcao. */
+  deliveryMethod?: 'shipping' | 'pickup';
   /** Entrega escolhida no checkout da loja. Nulo em venda de balcao. */
   frete?: {
     empresa: string;

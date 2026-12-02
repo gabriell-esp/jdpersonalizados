@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
-import { Product, CartItem, OfertaDoProduto, ProductVariant } from './types';
+import { Product, CartItem, OfertaDoProduto, ProductVariant, RetiradaNaLoja } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 import {
   CompanyLegal,
@@ -1942,6 +1942,8 @@ type CheckoutFormData = {
   marketingOptIn: boolean;
   /** Aceita um lembrete no WhatsApp se nao concluir a compra. */
   reminderConsent: boolean;
+  /** Como o pedido sai: entrega pela transportadora ou retirada no balcao. */
+  deliveryMethod: 'shipping' | 'pickup';
   /** Frete escolhido. O preco vai junto so para o resumo; quem manda e o servidor. */
   frete?: OpcaoDeFrete | null;
 };
@@ -2152,6 +2154,7 @@ const Checkout = ({
   formasDePagamento,
   cliente,
   prazoDePersonalizacao,
+  retirada,
 }: {
   items: CartItem[];
   onComplete: (formData: CheckoutFormData) => void;
@@ -2166,6 +2169,8 @@ const Checkout = ({
   cliente: ContaDoCliente | null;
   /** Dias de producao de item personalizado, vindos das Configuracoes. */
   prazoDePersonalizacao: number;
+  /** Null quando a loja nao oferece retirada no balcao. */
+  retirada: RetiradaNaLoja | null;
 }) => {
   const temItemPersonalizado = items.some(
     (item) => item.personalization?.text || item.personalization?.imageUrl,
@@ -2191,6 +2196,7 @@ const Checkout = ({
     // acontecer: e um lembrete sobre a compra que a propria pessoa comecou,
     // nao propaganda. Quem nao quiser desmarca aqui mesmo.
     reminderConsent: true,
+    deliveryMethod: 'shipping',
     frete: null,
   }));
 
@@ -2352,6 +2358,70 @@ const Checkout = ({
             </div>
           </fieldset>
 
+            {/* Receber em casa ou buscar na loja. So aparece quando a loja
+                oferece as duas coisas - com uma opcao so, a escolha seria um
+                passo a mais sem decisao nenhuma. */}
+            {retirada && (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                <h3 className="mb-3 text-sm font-bold uppercase tracking-widest text-gray-200">Como voce quer receber</h3>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {([
+                    ['shipping', 'Receber em casa', 'Entrega pela transportadora'],
+                    ['pickup', retirada.rotulo, 'Sem frete: voce busca na loja'],
+                  ] as const).map(([valor, titulo, detalhe]) => {
+                    const escolhido = formData.deliveryMethod === valor;
+
+                    return (
+                      <label
+                        key={valor}
+                        className={cn(
+                          'flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 transition-colors',
+                          escolhido
+                            ? 'border-brand-accent/60 bg-brand-accent/10'
+                            : 'border-white/10 hover:border-white/25',
+                        )}
+                      >
+                        <input
+                          type="radio"
+                          name="entrega"
+                          value={valor}
+                          checked={escolhido}
+                          onChange={() => {
+                            set('deliveryMethod', valor);
+                            // Trocar para retirada descarta o frete escolhido:
+                            // quem busca na loja nao paga transportadora.
+                            if (valor === 'pickup') set('frete', null);
+                          }}
+                          className="mt-1 h-4 w-4 accent-brand-accent"
+                        />
+                        <span className="text-sm">
+                          <span className="block font-bold">{titulo}</span>
+                          <span className="block text-xs text-gray-400">{detalhe}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {formData.deliveryMethod === 'pickup' && (
+                  <div className="mt-4 rounded-xl border border-brand-accent/30 bg-brand-accent/[0.07] p-4 text-sm leading-relaxed">
+                    <p className="font-bold text-brand-accent">Onde retirar</p>
+                    <p className="mt-1 text-gray-200">{retirada.endereco}</p>
+                    {retirada.horarios && <p className="mt-1 text-gray-400">{retirada.horarios}</p>}
+                    {retirada.observacao && <p className="mt-2 text-xs text-gray-400">{retirada.observacao}</p>}
+                    <p className="mt-2 text-xs text-gray-400">
+                      Avisamos quando o pedido estiver pronto para retirada.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+          {/* Endereco de entrega so para quem vai receber em casa. Pedir rua
+              e CEP de quem disse que vai buscar na loja e pedir duas vezes a
+              mesma informacao que a loja ja tem. */}
+          {formData.deliveryMethod !== 'pickup' && (
           <fieldset className="space-y-4">
             <legend className="mb-4 text-lg font-bold uppercase tracking-widest">Endereco de entrega</legend>
 
@@ -2397,7 +2467,7 @@ const Checkout = ({
 
             {/* A cotacao aparece sozinha quando o CEP fica completo. Pedir um
                 clique em "calcular" so adiciona um passo: o CEP ja esta ali. */}
-            {formData.zip.replace(/\D/g, '').length === 8 && (
+            {formData.deliveryMethod !== 'pickup' && formData.zip.replace(/\D/g, '').length === 8 && (
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5" aria-live="polite">
                 <h3 className="mb-3 text-sm font-bold uppercase tracking-widest text-gray-200">Entrega</h3>
 
@@ -2457,6 +2527,7 @@ const Checkout = ({
               </div>
             )}
           </fieldset>
+          )}
 
           <fieldset className="space-y-4">
             <legend className="mb-4 text-lg font-bold uppercase tracking-widest">Pagamento</legend>
@@ -2619,7 +2690,9 @@ const Checkout = ({
               <div className="flex justify-between text-sm text-gray-300">
                 <span>Frete</span>
                 <span className="font-bold text-brand-accent">
-                  {freteSobConsulta.ativo
+                  {formData.deliveryMethod === 'pickup'
+                    ? 'Retirada na loja'
+                    : freteSobConsulta.ativo
                     ? 'Sob consulta'
                     : formData.frete
                     ? `R$ ${formData.frete.preco.toFixed(2)}`
@@ -3232,6 +3305,8 @@ export default function App() {
     closedMessage?: string;
     /** Dias de producao de produto personalizado, vindos do painel. */
     personalizationDays?: number;
+    /** Null quando a loja nao oferece retirada no balcao. */
+    pickup?: RetiradaNaLoja | null;
   }>({ salesEnabled: true });
   const [formasDePagamento, setFormasDePagamento] = useState<string[]>([]);
   const [aparencia, setAparencia] = useState<Aparencia>(APARENCIA_PADRAO);
@@ -3370,13 +3445,21 @@ export default function App() {
     // catalogo e sem checkout
     fetch('/api/catalog/settings/status')
       .then((res) => (res.ok ? res.json() : {}))
-      .then((data: { salesEnabled?: boolean; closedTitle?: string; closedMessage?: string; personalizationDays?: number }) =>
-        setLojaStatus({
-          salesEnabled: data?.salesEnabled !== false,
-          closedTitle: data?.closedTitle,
-          closedMessage: data?.closedMessage,
-          personalizationDays: Number(data?.personalizationDays ?? 0),
-        }),
+      .then(
+        (data: {
+          salesEnabled?: boolean;
+          closedTitle?: string;
+          closedMessage?: string;
+          personalizationDays?: number;
+          pickup?: RetiradaNaLoja | null;
+        }) =>
+          setLojaStatus({
+            salesEnabled: data?.salesEnabled !== false,
+            closedTitle: data?.closedTitle,
+            closedMessage: data?.closedMessage,
+            personalizationDays: Number(data?.personalizationDays ?? 0),
+            pickup: data?.pickup || null,
+          }),
       )
       .catch(() => undefined);
 
@@ -3560,6 +3643,9 @@ export default function App() {
       })),
       acceptedTerms: checkoutData.acceptedTerms,
       marketingOptIn: checkoutData.marketingOptIn,
+      // Receber em casa ou buscar no balcao. A loja confere se a retirada
+      // esta mesmo liberada antes de aceitar.
+      deliveryMethod: checkoutData.deliveryMethod,
       // So qual opcao foi escolhida. O preco vai junto para o registro, mas
       // quem decide quanto custa e o servidor - o que vem do navegador nunca
       // define valor a cobrar.
@@ -3807,6 +3893,7 @@ export default function App() {
               formasDePagamento={formasDePagamento}
               cliente={conta.cliente}
               prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
+              retirada={lojaStatus.pickup || null}
             />
           </motion.div>
         )}

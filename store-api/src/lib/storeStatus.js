@@ -16,6 +16,9 @@ const PADRAO = {
   salesEnabled: true,
   closedTitle: "",
   closedMessage: "",
+  // Null = a loja nao oferece retirada no balcao. A rota de pedido confere
+  // isto antes de aceitar "pickup" vindo do navegador.
+  pickup: null,
 };
 
 async function storeStatus() {

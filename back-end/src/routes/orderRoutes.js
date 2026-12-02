@@ -288,6 +288,9 @@ function mapStoreOrder(order) {
     sellerId: null,
     commissionPercent: 0,
     commissionValue: 0,
+    // Quem prepara o pacote precisa saber se ele sai pela transportadora ou
+    // fica esperando o cliente buscar.
+    deliveryMethod: order.deliveryMethod === "pickup" ? "pickup" : "shipping",
     // Entrega escolhida no checkout. Quem prepara o pacote precisa saber por
     // qual transportadora ele sai e em quanto tempo foi prometido.
     frete: order.shippingServiceId

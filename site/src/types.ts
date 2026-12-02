@@ -46,6 +46,18 @@ export interface OfertaDoProduto {
   enquantoDurarEstoque?: boolean;
 }
 
+/**
+ * Retirada no balcao, publicada pelo painel.
+ *
+ * Quem mora perto nao quer pagar entrega. Null quando a loja nao oferece.
+ */
+export interface RetiradaNaLoja {
+  rotulo: string;
+  endereco: string;
+  horarios: string;
+  observacao: string;
+}
+
 /** Produto indicado na pagina de outro. Vem pronto do catalogo publicado. */
 export interface ProdutoIndicado {
   name: string;
