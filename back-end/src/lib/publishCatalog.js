@@ -345,6 +345,22 @@ async function publishAppearance() {
       heroVideoUrl: config?.heroVideoUrl || "",
       heroMobileUrl: config?.heroMobileUrl || "",
       blocks: Array.isArray(config?.blocks) ? config.blocks : [],
+      // Aviso de promocao na abertura. Null quando esta desligado: a loja
+      // nem precisa saber que o recurso existe.
+      popup: config?.popupEnabled
+        ? {
+            titulo: config.popupTitle || "",
+            mensagem: config.popupMessage || "",
+            imagem: config.popupImageUrl || "",
+            botao: config.popupButtonLabel || "",
+            destino: config.popupTarget || "",
+            dias: config.popupDays ?? 1,
+            // Muda quando o aviso muda. A loja usa isto para mostrar o aviso
+            // NOVO a quem ja tinha fechado o antigo - sem isso, uma campanha
+            // nova so apareceria para quem nunca viu a anterior.
+            versao: String(config.updatedAt?.getTime?.() || config.updatedAt || ""),
+          }
+        : null,
     };
 
     await store.storeSetting.upsert({

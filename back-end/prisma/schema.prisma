@@ -612,6 +612,23 @@ model StoreAppearance {
   heroMobileUrl   String @default("")
   blocks          Json   @default("[]")
 
+  /**
+   * Aviso de promocao na abertura da loja.
+   *
+   * Interrompe quem acabou de chegar, entao tem hora para sair de cena:
+   * `popupDays` guarda quantos dias o visitante fica sem ver de novo
+   * depois de fechar. Zero mostra em toda visita, o que so se justifica
+   * em campanha curta.
+   */
+  popupEnabled     Boolean @default(false)
+  popupTitle       String  @default("")
+  popupMessage     String  @default("")
+  popupImageUrl    String  @default("")
+  popupButtonLabel String  @default("")
+  /** Para onde o botao leva: slug de categoria ou de produto. */
+  popupTarget      String  @default("")
+  popupDays        Int     @default(1)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

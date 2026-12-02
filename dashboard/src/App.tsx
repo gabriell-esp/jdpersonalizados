@@ -9585,6 +9585,14 @@ type AparenciaDaLoja = {
   /** A mesma peca na versao em pe, do celular. Vazio usa a do computador. */
   heroMobileUrl: string;
   blocks: BlocoVitrine[];
+  /** Aviso de promocao na abertura da loja. */
+  popupEnabled: boolean;
+  popupTitle: string;
+  popupMessage: string;
+  popupImageUrl: string;
+  popupButtonLabel: string;
+  popupTarget: string;
+  popupDays: number;
   message?: string;
 };
 
@@ -9713,6 +9721,16 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
   const [videoDoTopo, setVideoDoTopo] = useState('');
   const [videoDoCelular, setVideoDoCelular] = useState('');
   const [blocos, setBlocos] = useState<BlocoVitrine[]>([]);
+  // Aviso de promocao na abertura da loja.
+  const [aviso1, setAviso1] = useState({
+    popupEnabled: false,
+    popupTitle: '',
+    popupMessage: '',
+    popupImageUrl: '',
+    popupButtonLabel: '',
+    popupTarget: '',
+    popupDays: 1,
+  });
   const [categorias, setCategorias] = useState<Category[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -9726,6 +9744,15 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
         setVideoDoTopo(dados.heroVideoUrl || '');
         setVideoDoCelular(dados.heroMobileUrl || '');
         setBlocos(Array.isArray(dados.blocks) ? dados.blocks : []);
+        setAviso1({
+          popupEnabled: Boolean(dados.popupEnabled),
+          popupTitle: dados.popupTitle || '',
+          popupMessage: dados.popupMessage || '',
+          popupImageUrl: dados.popupImageUrl || '',
+          popupButtonLabel: dados.popupButtonLabel || '',
+          popupTarget: dados.popupTarget || '',
+          popupDays: Number(dados.popupDays ?? 1),
+        });
       })
       .catch((e) => setErro(e instanceof Error ? e.message : 'Nao foi possivel carregar a aparencia.'))
       .finally(() => setCarregando(false));
@@ -9782,6 +9809,7 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
           heroVideoUrl: videoDoTopo,
           heroMobileUrl: videoDoCelular,
           blocks: blocos,
+          ...aviso1,
         }),
       });
 
@@ -9791,6 +9819,15 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
       setVideoDoTopo(resposta.heroVideoUrl || '');
       setVideoDoCelular(resposta.heroMobileUrl || '');
       setBlocos(Array.isArray(resposta.blocks) ? resposta.blocks : []);
+      setAviso1({
+        popupEnabled: Boolean(resposta.popupEnabled),
+        popupTitle: resposta.popupTitle || '',
+        popupMessage: resposta.popupMessage || '',
+        popupImageUrl: resposta.popupImageUrl || '',
+        popupButtonLabel: resposta.popupButtonLabel || '',
+        popupTarget: resposta.popupTarget || '',
+        popupDays: Number(resposta.popupDays ?? 1),
+      });
       setAviso(resposta.message || 'Aparencia salva.');
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Nao foi possivel salvar.');
@@ -10111,6 +10148,134 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
               {aviso}
             </div>
           )}
+
+          {/* Aviso de promocao na abertura. Interrompe quem acabou de
+              chegar, entao tem prazo para sair de cena - e sem titulo nem
+              imagem nao liga, para nao abrir uma caixa vazia. */}
+          <div className="mt-8 space-y-4 rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className={fieldLabelClass}>Aviso de promocao na abertura</h3>
+                <p className={`${hintClass} mt-1 max-w-xl`}>
+                  Aparece uma vez para quem entra na loja, logo depois da pagina desenhar. Use com parcimonia:
+                  caixa que interrompe cansa rapido.
+                </p>
+              </div>
+
+              <span
+                className={cn(
+                  'rounded-full border px-4 py-1.5 text-[10px] font-black uppercase tracking-widest',
+                  aviso1.popupEnabled
+                    ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-white/15 text-white/40',
+                )}
+              >
+                {aviso1.popupEnabled ? 'No ar' : 'Desligado'}
+              </span>
+            </div>
+
+            <CampoDeMidia
+              valor={aviso1.popupImageUrl}
+              onChange={(url) => setAviso1({ ...aviso1, popupImageUrl: url })}
+              rotulo="Imagem do aviso"
+              dica="Sugestao: 800x600. Pode ser so a imagem, sem titulo."
+            />
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div>
+                <label htmlFor="aviso-titulo" className={fieldLabelClass}>
+                  Titulo
+                </label>
+                <input
+                  id="aviso-titulo"
+                  className={`${inputClass} mt-2`}
+                  value={aviso1.popupTitle}
+                  onChange={(e) => setAviso1({ ...aviso1, popupTitle: e.target.value })}
+                  placeholder="Semana do chimarrao"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="aviso-botao" className={fieldLabelClass}>
+                  Texto do botao (opcional)
+                </label>
+                <input
+                  id="aviso-botao"
+                  className={`${inputClass} mt-2`}
+                  value={aviso1.popupButtonLabel}
+                  onChange={(e) => setAviso1({ ...aviso1, popupButtonLabel: e.target.value })}
+                  placeholder="Ver as ofertas"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <label htmlFor="aviso-mensagem" className={fieldLabelClass}>
+                  Mensagem
+                </label>
+                <textarea
+                  id="aviso-mensagem"
+                  rows={3}
+                  className={`${textareaClass} mt-2`}
+                  value={aviso1.popupMessage}
+                  onChange={(e) => setAviso1({ ...aviso1, popupMessage: e.target.value })}
+                  placeholder="15% em toda a linha de cuias ate domingo."
+                />
+              </div>
+
+              <div>
+                <label htmlFor="aviso-destino" className={fieldLabelClass}>
+                  Para onde o botao leva
+                </label>
+                <select
+                  id="aviso-destino"
+                  className={`${inputClass} mt-2`}
+                  value={aviso1.popupTarget}
+                  onChange={(e) => setAviso1({ ...aviso1, popupTarget: e.target.value })}
+                >
+                  <option value="">Nao leva a lugar nenhum</option>
+                  {categorias.map((categoria) => (
+                    <option key={categoria.id} value={categoria.slug}>
+                      {categoria.parentName ? `${categoria.parentName} / ` : ''}
+                      {categoria.name}
+                    </option>
+                  ))}
+                </select>
+                <p className={`${hintClass} mt-2`}>Uma categoria da loja. Sem destino, o botao so fecha o aviso.</p>
+              </div>
+
+              <div>
+                <label htmlFor="aviso-dias" className={fieldLabelClass}>
+                  Nao mostrar de novo por
+                </label>
+                <div className="mt-2 flex items-center gap-3">
+                  <input
+                    id="aviso-dias"
+                    type="number"
+                    min={0}
+                    max={90}
+                    className={`${inputClass} w-28`}
+                    value={aviso1.popupDays}
+                    onChange={(e) => setAviso1({ ...aviso1, popupDays: Number(e.target.value) })}
+                  />
+                  <span className="text-xs font-bold uppercase tracking-widest text-white/35">dias</span>
+                </div>
+                <p className={`${hintClass} mt-2`}>
+                  Contados de quando o visitante fecha. Zero mostra em toda visita. Editar o aviso faz ele
+                  aparecer de novo, mesmo para quem ja tinha fechado o anterior.
+                </p>
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-3 text-xs font-bold uppercase tracking-widest text-white/55">
+              <input
+                type="checkbox"
+                checked={aviso1.popupEnabled}
+                onChange={(e) => setAviso1({ ...aviso1, popupEnabled: e.target.checked })}
+                className="h-4 w-4 accent-brand-accent"
+              />
+              Mostrar o aviso no site
+            </label>
+          </div>
 
           {erro && (
             <div className="mt-6 rounded-xl border border-red-400/20 bg-red-500/[0.07] px-4 py-3 text-xs font-bold uppercase leading-relaxed text-red-200">

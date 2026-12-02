@@ -104,6 +104,13 @@ function mapAppearance(config) {
     heroVideoUrl: config.heroVideoUrl || "",
     heroMobileUrl: config.heroMobileUrl || "",
     blocks: Array.isArray(config.blocks) ? config.blocks : [],
+    popupEnabled: config.popupEnabled,
+    popupTitle: config.popupTitle || "",
+    popupMessage: config.popupMessage || "",
+    popupImageUrl: config.popupImageUrl || "",
+    popupButtonLabel: config.popupButtonLabel || "",
+    popupTarget: config.popupTarget || "",
+    popupDays: config.popupDays,
     updatedAt: config.updatedAt,
   };
 }
@@ -138,6 +145,43 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
     if (req.body?.blocks !== undefined) {
       const lista = Array.isArray(req.body.blocks) ? req.body.blocks.slice(0, MAX_BLOCOS) : [];
       dados.blocks = lista.map(limparBloco).filter(Boolean);
+    }
+
+    if (req.body?.popupTitle !== undefined) dados.popupTitle = texto(req.body.popupTitle, 90);
+    if (req.body?.popupMessage !== undefined) dados.popupMessage = texto(req.body.popupMessage, 300);
+    if (req.body?.popupButtonLabel !== undefined) dados.popupButtonLabel = texto(req.body.popupButtonLabel, 40);
+
+    // Mesma conferencia dos blocos: caminho daqui ou https. Um
+    // "javascript:" aqui viraria execucao de codigo na loja.
+    if (req.body?.popupImageUrl !== undefined) dados.popupImageUrl = endereco(req.body.popupImageUrl);
+
+    // Destino so por slug: o botao leva a uma pagina DESTA loja. Aceitar
+    // endereco livre aqui deixaria a propria vitrine mandando o cliente
+    // para fora, e um popup e o lugar mais visivel do site.
+    if (req.body?.popupTarget !== undefined) dados.popupTarget = slug(req.body.popupTarget);
+
+    if (req.body?.popupDays !== undefined) {
+      const dias = Number(req.body.popupDays);
+
+      if (!Number.isFinite(dias) || dias < 0 || dias > 90) {
+        return res.status(400).json({ message: "O intervalo do aviso deve ser de 0 a 90 dias." });
+      }
+
+      dados.popupDays = Math.round(dias);
+    }
+
+    // Ligar sem titulo nem imagem abriria uma caixa vazia na cara de quem
+    // acabou de entrar na loja.
+    if (req.body?.popupEnabled !== undefined) {
+      const ligando = Boolean(req.body.popupEnabled);
+      const titulo = dados.popupTitle ?? atual.popupTitle;
+      const imagem = dados.popupImageUrl ?? atual.popupImageUrl;
+
+      if (ligando && !String(titulo || "").trim() && !String(imagem || "").trim()) {
+        return res.status(400).json({ message: "O aviso precisa de um titulo ou de uma imagem." });
+      }
+
+      dados.popupEnabled = ligando;
     }
 
     const config = await prisma.storeAppearance.update({ where: { id: atual.id }, data: dados });

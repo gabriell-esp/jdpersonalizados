@@ -896,6 +896,24 @@ type Aparencia = {
   /** A mesma peca na versao em pe, para o celular. Vazio usa a do computador. */
   heroMobileUrl: string;
   blocks: BlocoVitrine[];
+  /** Aviso de promocao na abertura. Null quando o lojista nao ligou. */
+  popup?: AvisoDePromocao | null;
+};
+
+/**
+ * Aviso de promocao na abertura da loja.
+ *
+ * Null quando o lojista nao ligou. `versao` muda a cada edicao: e o que
+ * permite mostrar a campanha NOVA para quem ja tinha fechado a anterior.
+ */
+type AvisoDePromocao = {
+  titulo: string;
+  mensagem: string;
+  imagem: string;
+  botao: string;
+  destino: string;
+  dias: number;
+  versao: string;
 };
 
 const APARENCIA_PADRAO: Aparencia = {
@@ -903,6 +921,7 @@ const APARENCIA_PADRAO: Aparencia = {
   heroVideoUrl: '',
   heroMobileUrl: '',
   blocks: [],
+  popup: null,
 };
 
 
@@ -3252,6 +3271,127 @@ function ProdutosRelacionados({
   );
 }
 
+/**
+ * Aviso de promocao na abertura da loja.
+ *
+ * Interrompe quem acabou de chegar, entao tem regra para nao irritar:
+ * espera a loja desenhar antes de aparecer, fecha pelo X, pelo fundo e
+ * pelo Esc, e nao volta pelos dias que o lojista escolheu. Quem fechou uma
+ * campanha ainda ve a proxima, porque a marca guardada leva a versao do
+ * aviso junto.
+ */
+function AvisoDePromocaoModal({
+  aviso,
+  aoAbrirDestino,
+}: {
+  aviso: AvisoDePromocao | null;
+  aoAbrirDestino: (slug: string) => void;
+}) {
+  const [aberto, setAberto] = useState(false);
+
+  const chave = aviso ? `jd_aviso_${aviso.versao}` : '';
+
+  useEffect(() => {
+    if (!aviso) return;
+
+    let guardado = null as string | null;
+    try {
+      guardado = localStorage.getItem(chave);
+    } catch {
+      // Navegador sem armazenamento: mostra, e nao volta nesta visita.
+    }
+
+    if (guardado && Number(guardado) > Date.now()) return;
+
+    // Um instante depois da loja desenhar. Abrir junto com a pagina pega o
+    // visitante antes de ele ver onde caiu.
+    const relogio = window.setTimeout(() => setAberto(true), 1200);
+    return () => window.clearTimeout(relogio);
+  }, [aviso, chave]);
+
+  const fechar = () => {
+    setAberto(false);
+
+    if (!aviso) return;
+
+    try {
+      // Zero dias = volta na proxima visita; so se guarda quando ha prazo.
+      if (aviso.dias > 0) {
+        localStorage.setItem(chave, String(Date.now() + aviso.dias * 24 * 60 * 60 * 1000));
+      }
+    } catch {
+      // Sem armazenamento, volta na proxima visita. Nada a fazer.
+    }
+  };
+
+  useEffect(() => {
+    if (!aberto) return;
+
+    const aoTeclar = (e: KeyboardEvent) => { if (e.key === 'Escape') fechar(); };
+    window.addEventListener('keydown', aoTeclar);
+    return () => window.removeEventListener('keydown', aoTeclar);
+  }, [aberto]);
+
+  if (!aviso || !aberto) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={aviso.titulo || "Promocao"}
+      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      onClick={fechar}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] border border-brand-accent/30 bg-brand-bg shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
+      >
+        <button
+          type="button"
+          onClick={fechar}
+          aria-label="Fechar o aviso"
+          className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-white/80 transition hover:bg-black/80 hover:text-white"
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+
+        {aviso.imagem && (
+          <img src={aviso.imagem} alt="" className="max-h-72 w-full object-cover" />
+        )}
+
+        <div className="p-6 text-center">
+          {aviso.titulo && <h2 className="text-2xl font-bold leading-tight">{aviso.titulo}</h2>}
+          {aviso.mensagem && (
+            <p className="mt-3 text-sm leading-relaxed text-gray-300">{aviso.mensagem}</p>
+          )}
+
+          <div className="mt-6 space-y-2">
+            {aviso.botao && (
+              <Button
+                className="w-full"
+                onClick={() => {
+                  fechar();
+                  if (aviso.destino) aoAbrirDestino(aviso.destino);
+                }}
+              >
+                {aviso.botao}
+              </Button>
+            )}
+
+            <button
+              type="button"
+              onClick={fechar}
+              className="w-full py-2 text-xs font-bold uppercase tracking-widest text-white/40 transition hover:text-white"
+            >
+              Continuar na loja
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // --- Main App ---
 
 export default function App() {
@@ -3472,6 +3612,7 @@ export default function App() {
           heroVideoUrl: data?.heroVideoUrl || '',
           heroMobileUrl: data?.heroMobileUrl || '',
           blocks: Array.isArray(data?.blocks) ? data.blocks : [],
+          popup: data?.popup || null,
         }),
       )
       .catch(() => undefined);
@@ -3714,6 +3855,30 @@ export default function App() {
       <FacebookPixel allowed={Boolean(consent?.marketing)} />
 
       {askConsent && <CookieBanner onDecide={decidirCookies} onOpenPolicy={abrirLegal} />}
+
+      {/* Aviso de promocao. Espera a escolha de cookies: duas caixas na cara
+          de quem acabou de chegar e uma a mais do que qualquer um aguenta. */}
+      {!askConsent && !legalPage && (
+        <AvisoDePromocaoModal
+          aviso={aparencia.popup || null}
+          aoAbrirDestino={(slug) => {
+            // O destino pode ser uma categoria ou um produto. Tenta a
+            // categoria primeiro; nao sendo, abre como produto.
+            const categoria =
+              categories.find((c) => c.slug === slug) ||
+              categories.flatMap((c) => c.children || []).find((f) => f.slug === slug);
+
+            if (categoria) {
+              setActiveCategory(slug);
+              irParaVitrine();
+              document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
+              return;
+            }
+
+            abrirProdutoPorSlug(slug);
+          }}
+        />
+      )}
 
       <Navbar
         cartCount={cart.length}
