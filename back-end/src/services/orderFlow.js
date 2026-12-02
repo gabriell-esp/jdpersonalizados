@@ -1,6 +1,6 @@
 const prisma = require("../lib/prisma");
 const { storeDb } = require("../lib/storeDb");
-const { createCharge } = require("../lib/asaas");
+const { gerarCobranca } = require("../lib/cobranca");
 const melhorEnvio = require("../lib/melhorEnvio");
 const { emitirNota } = require("../lib/notaFiscal");
 const { confirmationEmail, invoiceEmail, paymentEmail, sendEmail } = require("../lib/mailer");
@@ -115,12 +115,16 @@ async function preparePayment(order) {
 
   if (!atualizado.paymentId) {
     try {
-      const cobranca = await createCharge(atualizado);
+      // Quem cobra e o provedor ativo em Integracoes. A escolha mora em
+      // lib/cobranca; aqui so se usa o que ela devolve.
+      const cobranca = await gerarCobranca(atualizado);
+
       atualizado = await store.storeOrder.update({
         where: { id: atualizado.id },
         data: {
           paymentId: cobranca.paymentId,
-          paymentUrl: cobranca.paymentUrl,
+          // PIX nao tem pagina: vale o copia-e-cola.
+          paymentUrl: cobranca.paymentUrl || cobranca.copiaECola || "",
           paymentStatus: "awaiting",
         },
       });

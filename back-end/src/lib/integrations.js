@@ -108,6 +108,88 @@ const PROVIDERS = {
   // integracao que nunca poderia funcionar so atrapalha quem configura. Quem
   // emite agora e a Spedy, logo abaixo.
 
+  /**
+   * Cielo e-Commerce (API 3.0).
+   *
+   * Duas credenciais: o MerchantId identifica a loja e o MerchantKey
+   * autentica. So o segundo e segredo - o primeiro vai em `settings`, como
+   * a public key do Mercado Pago, porque sozinho ele nao abre nada.
+   *
+   * A Cielo usa DOIS enderecos: um para criar/capturar/cancelar e outro,
+   * so de leitura, para consultar. Dai o `queryUrl` ao lado do `baseUrl`.
+   */
+  cielo_payments: {
+    label: "Cielo - Pagamentos",
+    description: "Cobranca por boleto e PIX pela API e-Commerce 3.0.",
+    secretLabel: "MerchantKey (40 caracteres)",
+    docsUrl: "https://docs.cielo.com.br/ecommerce-cielo/reference/sobre-a-api",
+    fields: [
+      { key: "merchantId", label: "MerchantId (GUID de 36 caracteres)", type: "text" },
+      { key: "softDescriptor", label: "Nome na fatura (ate 13 letras, opcional)", type: "text" },
+      { key: "boletoProvider", label: "Banco do boleto (Bradesco2 ou BancoDoBrasil3)", type: "text" },
+      { key: "assignor", label: "Cedente do boleto (nome da empresa)", type: "text" },
+      { key: "webhookToken", label: "Token do webhook (cabecalho x-jd-token, opcional)", type: "text" },
+    ],
+    baseUrl: (environment) =>
+      environment === "production"
+        ? "https://api.cieloecommerce.cielo.com.br"
+        : "https://apisandbox.cieloecommerce.cielo.com.br",
+    queryUrl: (environment) =>
+      environment === "production"
+        ? "https://apiquery.cieloecommerce.cielo.com.br"
+        : "https://apiquerysandbox.cieloecommerce.cielo.com.br",
+    check: async ({ secret, settings, environment }) => {
+      const merchantId = String(settings?.merchantId || "").trim();
+      if (!merchantId) throw new Error("Informe o MerchantId.");
+
+      // A Cielo nao tem rota de "quem sou eu". O jeito de conferir a
+      // credencial sem criar nada e consultar uma transacao que não existe:
+      // credencial boa responde "nao encontrei", credencial ruim responde
+      // "nao autorizado". Nenhuma cobranca e gerada.
+      const base =
+        environment === "production"
+          ? "https://apiquery.cieloecommerce.cielo.com.br"
+          : "https://apiquerysandbox.cieloecommerce.cielo.com.br";
+
+      const inexistente = "00000000-0000-0000-0000-000000000000";
+
+      const response = await fetch(`${base}/1/sales/${inexistente}`, {
+        headers: {
+          MerchantId: merchantId,
+          MerchantKey: secret,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        throw new Error("MerchantId ou MerchantKey recusados pela Cielo.");
+      }
+
+      if (response.status === 404) {
+        return `Credenciais aceitas (${environment === "production" ? "producao" : "sandbox"}).`;
+      }
+
+      const corpo = await response.json().catch(() => ({}));
+      const primeiro = Array.isArray(corpo) ? corpo[0] : corpo;
+      const codigo = String(primeiro?.Code || "");
+
+      // 120 = o IP deste servidor nao esta na lista de confianca da conta.
+      // E o erro mais comum na primeira configuracao e nao tem nada a ver
+      // com a credencial, entao merece recado proprio.
+      if (codigo === "120") {
+        throw new Error("A Cielo recusou o IP deste servidor. Libere o IP da VPS no painel da Cielo.");
+      }
+
+      if (!response.ok) {
+        throw new Error(primeiro?.Message || `Cielo respondeu HTTP ${response.status}`);
+      }
+
+      return "Credenciais aceitas.";
+    },
+  },
+
   mercado_pago: {
     label: "Mercado Pago - Pagamentos",
     description: "Cobranca por PIX, boleto e cartao pelo Checkout Pro.",

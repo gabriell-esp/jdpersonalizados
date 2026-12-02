@@ -173,6 +173,9 @@ router.post("/:provider/test", async (req, res) => {
       secret,
       baseUrl: definition.baseUrl(environment),
       settings: row?.settings || {},
+      // Alguns provedores tem endereco de leitura separado do de escrita (a
+      // Cielo tem), entao o teste precisa saber em qual ambiente esta.
+      environment,
     });
   } catch (error) {
     status = "error";

@@ -466,6 +466,99 @@ dá para escolher PIX, boleto ou cartão. A cobrança sai pela **Asaas**,
 configurada em Integrações — sem ela, o botão aprova e avisa que a conta de
 pagamentos não está configurada.
 
+## Pagamentos (Cielo e Asaas)
+
+Quem cobra é o provedor que o suporte deixou **ativo** em Integrações. Havendo
+os dois, vale a ordem de `back-end/src/lib/cobranca.js` — hoje Cielo, depois
+Asaas. Sem nenhum ativo, a cobrança não é gerada e a mensagem diz exatamente
+isso. Nenhum palpite, nenhum `if` escondido no meio do fluxo do pedido.
+
+### Cielo e-Commerce (API 3.0)
+
+| | |
+|---|---|
+| Credenciais | `MerchantKey` (segredo) + `MerchantId` (em settings, como a public key do Mercado Pago) |
+| Autenticação | cabeçalhos `MerchantId` e `MerchantKey`. Não há OAuth. |
+| Transação (POST/PUT) | `api.cieloecommerce.cielo.com.br` / sandbox `apisandbox...` |
+| Consulta (GET) | `apiquery.cieloecommerce.cielo.com.br` / sandbox `apiquerysandbox...` |
+
+**São dois endereços.** Criar, capturar e cancelar vão para o transacional;
+consultar vai para o de consulta. Mandar a consulta para o host errado responde
+erro sem explicar por quê — por isso `request()` tem o sinalizador `leitura`.
+
+**O valor vai em centavos, inteiro.** A conversão acontece num lugar só
+(`emCentavos`), nunca espalhada: um real a mais aqui é cobrança errada no
+cartão de alguém. `1.99` vira `199` sem o arredondamento torto do ponto
+flutuante.
+
+**`MerchantOrderId` só aceita letra e dígito, até 20 caracteres.** Acima disso
+a Cielo troca por um id dela e a conciliação pelo nosso número para de
+funcionar.
+
+**Boleto exige endereço do comprador** (`Customer Address is required`, código
+221 — confirmado no sandbox). Numa venda de balcão o vendedor nem sempre
+pergunta, então o endereço vem da ficha do cliente; faltando, a mensagem diz
+para completar a ficha em vez de repetir o erro da Cielo.
+
+O banco do boleto é configurado em Integrações: `Bradesco2` ou
+`BancoDoBrasil3`.
+
+### Cartão de crédito: deliberadamente de fora
+
+Receber número de cartão no nosso servidor coloca a loja inteira no escopo do
+**PCI-DSS**. O caminho certo é o **Cartão Protegido / Silent Order Post** da
+própria Cielo, em que o dado vai do navegador direto para eles e o servidor só
+recebe um token. Enquanto isso não existir, a loja cobra por **boleto e PIX**,
+que são servidor-a-servidor e não tocam em dado de cartão.
+
+### Notificação (webhook)
+
+`POST /webhooks/cielo`. O corpo que a Cielo manda **não diz o status** — vem só
+`PaymentId` e `ChangeType`. Quem quer saber o que houve pergunta à API, e é o
+que a rota faz.
+
+Isso também resolve a autenticidade: a Cielo **não assina** a notificação. Como
+nada do corpo é aproveitado além do identificador, um aviso forjado consegue no
+máximo fazer o sistema perguntar à própria Cielo sobre um pagamento — que
+responde a verdade, ou que aquele id não existe. Preenchendo `webhookToken` em
+Integrações, o cabeçalho `x-jd-token` também passa a ser exigido, barrando o
+ruído antes de gastar uma consulta.
+
+Configure a URL no site da Cielo em **E-commerce → Gestão API E-commerce →
+Configurações → URL de notificações** (HTTPS, porta 443, até 255 caracteres);
+para o sandbox é preciso pedir por e-mail a `cieloecommerce@cielo.com.br`.
+
+### Sandbox
+
+Transacional `apisandbox.cieloecommerce.cielo.com.br`, consulta
+`apiquerysandbox...`. PIX no sandbox fica sempre pendente (status 12) — a
+Cielo não simula o pagamento. O *Testar conexão* do painel consulta uma
+transação inexistente: credencial boa responde "não encontrei", credencial ruim
+responde "não autorizado", e **nada é cobrado**. Erro 120 é IP não liberado,
+não credencial errada — por isso tem recado próprio.
+
+## Retirada no balcao
+
+Configurada em **Configuracoes > Vendas**: endereco, horarios e observacao.
+Ligar sem endereco e recusado nos dois lados - uma opcao que nao diz onde ir
+nao serve.
+
+No checkout a escolha vem ANTES do endereco, e escolher a retirada esconde o
+bloco de endereco inteiro. Quem decide se vale e o servidor: a store-api
+confere na configuracao publicada, e mesmo que o navegador mande um frete,
+a retirada zera.
+
+## Aviso de promocao na abertura
+
+Em **Configuracoes > Aparencia da loja**: imagem, titulo, mensagem e para qual
+categoria o botao leva. Aparece uma vez, logo depois da pagina desenhar, e so
+depois da escolha de cookies.
+
+A marca guardada no navegador leva a **versao** do aviso: editar faz ele valer
+de novo para quem ja tinha fechado o anterior. O destino e so slug de
+categoria desta loja - um popup e o lugar mais visivel do site, e aceitar URL
+livre ali deixaria a vitrine mandando o cliente para fora.
+
 ## Teste de carga
 
 O script fica em `scripts/carga/vitrine.js` e roda com o

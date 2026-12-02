@@ -11,7 +11,7 @@
 // cobranca para o mesmo pedido - duas dividas para o mesmo cliente.
 
 const prisma = require("../lib/prisma");
-const { createCharge } = require("../lib/asaas");
+const { gerarCobranca: cobrarNoProvedor } = require("../lib/cobranca");
 const { sendEmail, cobrancaDaVenda } = require("../lib/mailer");
 const whatsapp = require("../lib/whatsapp");
 
@@ -41,26 +41,41 @@ function ehBoleto(order) {
 async function gerarCobranca(order, { diasParaVencer = 5 } = {}) {
   if (order.paymentUrl) return { ok: true, order, jaExistia: true };
 
-  const email = await emailDoComprador(order);
+  const ficha = await fichaDoComprador(order);
 
   try {
-    const cobranca = await createCharge(
+    // Quem cobra e o provedor ativo em Integracoes (Cielo ou Asaas). Esta
+    // funcao nao escolhe nem sabe qual e: a escolha mora em lib/cobranca.
+    const cobranca = await cobrarNoProvedor(
       {
         reference: referenciaDaVenda(order),
         customerName: order.customerName,
         document: order.customerDocument,
-        customerEmail: email,
+        customerEmail: ficha.email || "",
         phone: order.phone,
         total: order.total,
+        // Em partes porque e assim que a Cielo pede. Vindo vazio, quem
+        // recusa e ela, com o motivo - nao inventamos um endereco.
+        postalCode: ficha.cep || "",
+        street: ficha.address || "",
+        number: ficha.number || "",
+        complement: ficha.complement || "",
+        district: ficha.district || "",
+        city: ficha.city || "",
+        uf: ficha.uf || "",
       },
-      { billingType: ehBoleto(order) ? "BOLETO" : "UNDEFINED", diasParaVencer },
+      { forma: ehBoleto(order) ? "boleto" : "", diasParaVencer },
     );
+
+    // PIX nao tem pagina: o que o cliente usa e o copia-e-cola. Sem isto,
+    // a venda ficaria com cobranca gerada e nada para mandar ao comprador.
+    const paraOComprador = cobranca.paymentUrl || cobranca.copiaECola || "";
 
     const atualizado = await prisma.order.update({
       where: { id: order.id },
       data: {
         paymentId: cobranca.paymentId,
-        paymentUrl: cobranca.paymentUrl,
+        paymentUrl: paraOComprador,
         paymentStatus: "pending",
       },
     });
@@ -74,21 +89,44 @@ async function gerarCobranca(order, { diasParaVencer = 5 } = {}) {
       order,
       motivo: erro.notConfigured
         ? "A conta de pagamentos nao esta configurada em Integracoes."
-        : erro.message,
+        : /address is required/i.test(erro.message)
+          ? "O banco exige o endereco do comprador no boleto. Complete o endereco na ficha do cliente."
+          : erro.message,
     };
   }
 }
 
-/** O email fica na ficha do cliente, nao no pedido. */
-async function emailDoComprador(order) {
-  if (!order.customerDocument) return "";
+/**
+ * Email e endereco ficam na ficha do cliente, nao no pedido.
+ *
+ * O endereco nao e capricho: a Cielo RECUSA boleto sem endereco do
+ * comprador ("Customer Address is required"). Numa venda de balcao o
+ * vendedor nem sempre pergunta, entao o endereco vem de onde existe - do
+ * cadastro do cliente.
+ */
+async function fichaDoComprador(order) {
+  if (!order.customerDocument) return {};
 
   const cliente = await prisma.customer
-    .findUnique({ where: { document: order.customerDocument }, select: { email: true } })
+    .findUnique({
+      where: { document: order.customerDocument },
+      select: {
+        email: true,
+        cep: true,
+        address: true,
+        number: true,
+        complement: true,
+        district: true,
+        city: true,
+        uf: true,
+      },
+    })
     .catch(() => null);
 
-  return cliente?.email || "";
+  return cliente || {};
 }
+
+const emailDoComprador = async (order) => (await fichaDoComprador(order)).email || "";
 
 function textoDaCobranca(order, link) {
   const nome = String(order.customerName || "").trim().split(/\s+/)[0] || "tudo bem";
