@@ -2,6 +2,7 @@ const express = require("express");
 const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
+const { publishCompany } = require("../lib/publishCatalog");
 
 const router = express.Router();
 
@@ -119,9 +120,17 @@ router.put("/", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
       ? await prisma.companyConfig.update({ where: { id: current.id }, data })
       : await prisma.companyConfig.create({ data });
 
+    // Leva razao social, CNPJ e endereco para o banco da loja na hora. Sem
+    // isto o rodape do site so mudaria na proxima republicacao do catalogo, e
+    // os gateways de pagamento exigem o CNPJ visivel na loja.
+    const publicado = await publishCompany();
+
     return res.json({
-      message: "Informacoes da empresa salvas com sucesso.",
+      message: publicado?.published
+        ? "Informacoes da empresa salvas e publicadas no site."
+        : "Informacoes da empresa salvas com sucesso.",
       config: sanitize(config),
+      publicado: Boolean(publicado?.published),
     });
   } catch (error) {
     console.error(error);

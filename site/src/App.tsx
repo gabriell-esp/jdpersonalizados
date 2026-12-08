@@ -3183,10 +3183,16 @@ const Footer = ({
         {/* Identificacao do fornecedor: obrigatoria no comercio eletronico
             (Decreto 7.962/2013, art. 2o, I) */}
         <div className="border-t border-white/5 pt-8 text-xs leading-relaxed text-gray-400">
-          {company.legalName && (
+          {/* O CNPJ sai sozinho quando a razao social nao estiver preenchida:
+              os gateways de pagamento cobram o CNPJ visivel na loja. */}
+          {(company.legalName || company.cnpj) && (
             <p>
-              <span className="text-gray-300">{company.legalName}</span>
-              {company.cnpj && ` — CNPJ ${formatCnpj(company.cnpj)}`}
+              {company.legalName && <span className="text-gray-300">{company.legalName}</span>}
+              {company.cnpj && (
+                <span>
+                  {company.legalName ? ' — ' : ''}CNPJ {formatCnpj(company.cnpj)}
+                </span>
+              )}
             </p>
           )}
           {endereco && <p className="mt-1">{endereco}</p>}

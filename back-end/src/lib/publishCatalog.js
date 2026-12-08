@@ -291,34 +291,7 @@ async function publishSettings() {
       create: { key: "marketing", value },
     });
 
-    // Dados legais da empresa: o e-commerce e obrigado a exibi-los (razao
-    // social, CNPJ e endereco). Nada aqui e sigiloso - tudo ja precisa estar
-    // visivel no site.
-    const empresa = await prisma.companyConfig.findFirst({ orderBy: { createdAt: "desc" } });
-
-    if (empresa) {
-      const legal = {
-        legalName: empresa.legalName,
-        tradeName: empresa.tradeName,
-        cnpj: empresa.cnpj,
-        stateRegistration: empresa.stateRegistration,
-        email: empresa.email,
-        phone: empresa.phone,
-        cep: empresa.cep,
-        address: empresa.address,
-        number: empresa.number,
-        complement: empresa.complement,
-        district: empresa.district,
-        city: empresa.city,
-        uf: empresa.uf,
-      };
-
-      await store.storeSetting.upsert({
-        where: { key: "company" },
-        update: { value: legal },
-        create: { key: "company", value: legal },
-      });
-    }
+    await publishCompany();
 
     return { published: true };
   } catch (error) {
@@ -372,6 +345,52 @@ async function publishAppearance() {
     return { published: true, blocks: value.blocks.length };
   } catch (error) {
     console.error("Falha ao publicar a aparencia da loja.", error.message);
+    return { published: false };
+  }
+}
+
+/**
+ * Publica os dados legais da empresa no banco da loja.
+ *
+ * Razao social, CNPJ e endereco sao de exibicao obrigatoria no comercio
+ * eletronico (Decreto 7.962/2013, art. 2o, I) e os gateways de pagamento
+ * cobram o CNPJ visivel na propria loja. Nada aqui e sigiloso: tudo ja
+ * precisa aparecer no rodape do site. Os tokens de IBPT e Cosmos ficam de
+ * fora de proposito - sao credenciais e o site nao tem o que fazer com elas.
+ */
+async function publishCompany() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  try {
+    const empresa = await prisma.companyConfig.findFirst({ orderBy: { createdAt: "desc" } });
+    if (!empresa) return { skipped: true, reason: "Empresa ainda nao cadastrada." };
+
+    const value = {
+      legalName: empresa.legalName,
+      tradeName: empresa.tradeName,
+      cnpj: empresa.cnpj,
+      stateRegistration: empresa.stateRegistration,
+      email: empresa.email,
+      phone: empresa.phone,
+      cep: empresa.cep,
+      address: empresa.address,
+      number: empresa.number,
+      complement: empresa.complement,
+      district: empresa.district,
+      city: empresa.city,
+      uf: empresa.uf,
+    };
+
+    await store.storeSetting.upsert({
+      where: { key: "company" },
+      update: { value },
+      create: { key: "company", value },
+    });
+
+    return { published: true, cnpj: value.cnpj || "" };
+  } catch (error) {
+    console.error("Falha ao publicar os dados da empresa.", error.message);
     return { published: false };
   }
 }
@@ -518,6 +537,7 @@ module.exports = {
   isStoreConfigured,
   publishAll,
   publishCategories,
+  publishCompany,
   publishPaymentMethods,
   publishProduct,
   publishSettings,
