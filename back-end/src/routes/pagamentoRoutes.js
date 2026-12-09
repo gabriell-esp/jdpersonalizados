@@ -20,6 +20,7 @@ const rateLimit = require("express-rate-limit");
 const { storeDb } = require("../lib/storeDb");
 const { consultarCobranca, gerarCobranca, provedorAtivo } = require("../lib/cobranca");
 const cielo = require("../lib/cielo");
+const { confirmPayment, issueInvoice } = require("../services/orderFlow");
 
 const router = express.Router();
 
@@ -85,6 +86,30 @@ function cobrancaNaTela(pedido) {
     linhaDigitavel: detalhes.linhaDigitavel || "",
     codigoDeBarras: detalhes.codigoDeBarras || "",
   };
+}
+
+/**
+ * Fecha o pagamento pelo mesmo caminho do webhook.
+ *
+ * Marcar paymentStatus na mao aqui deixaria o pedido pago sem confirmacao
+ * por e-mail e sem nota fiscal - o webhook e quem fazia isso, e pagando na
+ * loja ele pode nem chegar (no cartao a resposta ja vem pronta). Entao o
+ * caminho e um so, e os dois lados passam por ele.
+ *
+ * Reentrante de proposito: o webhook costuma chegar depois e passar por aqui
+ * de novo. O envio de e-mail e marcado no pedido, entao nao sai duas vezes.
+ */
+async function registrarPagamento(pedido) {
+  const confirmado = await confirmPayment(pedido);
+  if (!confirmado.ok) return pedido;
+
+  // A nota nao pode derrubar a resposta: o dinheiro ja entrou, e emitir de
+  // novo depois e trivial perto de dizer ao cliente que deu errado.
+  issueInvoice(confirmado.order).catch((erro) =>
+    console.error("[pagamento] nota fiscal:", erro.message)
+  );
+
+  return confirmado.order;
 }
 
 /**
@@ -244,10 +269,7 @@ router.get("/situacao", limiteDeConsulta, async (req, res) => {
       const situacao = await consultarCobranca(pedido.paymentProvider, pedido.paymentId);
 
       if (situacao.status === "paid" && pedido.paymentStatus !== "paid") {
-        atual = await loja.storeOrder.update({
-          where: { id: pedido.id },
-          data: { paymentStatus: "paid", paidAt: new Date() },
-        });
+        atual = await registrarPagamento(pedido);
       }
     } catch (erro) {
       // O provedor fora do ar nao pode derrubar a tela do cliente: ele ainda
@@ -340,7 +362,7 @@ router.post("/cartao", limite, async (req, res) => {
 
     const negado = resultado.status === "failed";
 
-    const atualizado = await loja.storeOrder.update({
+    let atualizado = await loja.storeOrder.update({
       where: { id: pedido.id },
       data: {
         paymentId: resultado.paymentId || null,
@@ -348,11 +370,14 @@ router.post("/cartao", limite, async (req, res) => {
         paymentMethod: "cartao",
         // Negado nao vira "pending": deixaria o pedido parecendo que ha uma
         // cobranca viva esperando pagamento, e nao ha.
-        paymentStatus: resultado.status === "paid" ? "paid" : negado ? "failed" : "pending",
-        paidAt: resultado.status === "paid" ? new Date() : null,
+        paymentStatus: negado ? "failed" : "pending",
         paymentDetails: { parcelas: resultado.parcelas, retorno: resultado.retorno },
       },
     });
+
+    // Capturado na hora: segue pelo mesmo caminho do webhook, que e quem
+    // manda a confirmacao e emite a nota.
+    if (resultado.status === "paid") atualizado = await registrarPagamento(atualizado);
 
     if (negado) {
       return res.status(402).json({
