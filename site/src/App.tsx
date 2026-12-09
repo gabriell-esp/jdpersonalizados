@@ -2939,6 +2939,260 @@ function BotaoCopiar({ texto, rotulo }: { texto: string; rotulo: string }) {
 }
 
 /**
+ * Pagamento com cartao de credito, pelo Silent Order Post da Cielo.
+ *
+ * O numero do cartao NUNCA passa pelo servidor da loja. O script da propria
+ * Cielo le os campos aqui no navegador, manda os dados direto para eles e
+ * devolve um token de uso unico; so esse token volta para o nosso lado, que
+ * autoriza a venda com ele. E por isso que a loja nao entra no escopo pesado
+ * do PCI-DSS - e por isso que os campos nao tem `value` controlado pelo
+ * React: quem le o conteudo deles e o script da Cielo, nao nos.
+ *
+ * As classes bp-sop-* sao o contrato com esse script: e por elas que ele
+ * encontra cada campo. O CVV leva as duas grafias porque a documentacao da
+ * Cielo e o exemplo oficial deles discordam de qual e a certa.
+ */
+function CartaoDeCredito({
+  reference,
+  phone,
+  total,
+  onPago,
+}: {
+  reference: string;
+  phone: string;
+  total: number;
+  onPago: () => void;
+}) {
+  const [sessao, setSessao] = useState<{ accessToken: string; ambiente: string; script: string } | null>(null);
+  const [erro, setErro] = useState('');
+  const [avisos, setAvisos] = useState<string[]>([]);
+  const [enviando, setEnviando] = useState(false);
+  const [parcelas, setParcelas] = useState(1);
+  const [carregando, setCarregando] = useState(true);
+
+  // Em quantas vezes da para dividir sem cair abaixo do minimo que vale a
+  // pena cobrar. Parcela de cinco reais e tarifa maior que a parcela.
+  const maximoDeParcelas = Math.max(1, Math.min(12, Math.floor(total / 20)));
+
+  useEffect(() => {
+    let vivo = true;
+
+    fetch('/pagamento/cartao/sessao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference, phone }),
+    })
+      .then(async (res) => {
+        const dados = await res.json().catch(() => ({}));
+        if (!vivo) return;
+
+        if (!res.ok) {
+          setErro(dados.message || 'Nao foi possivel abrir o pagamento com cartao.');
+          return;
+        }
+
+        // O script e carregado so agora e so uma vez: antes disso nao ha o
+        // que tokenizar, e duas copias registram o mesmo handler duas vezes.
+        if (!document.querySelector(`script[src="${dados.script}"]`)) {
+          const tag = document.createElement('script');
+          tag.src = dados.script;
+          tag.async = true;
+          tag.onerror = () => setErro('Nao foi possivel carregar o formulario seguro de cartao.');
+          document.body.appendChild(tag);
+        }
+
+        setSessao(dados);
+      })
+      .catch(() => {
+        if (vivo) setErro('Falha de conexao ao abrir o pagamento com cartao.');
+      })
+      .finally(() => {
+        if (vivo) setCarregando(false);
+      });
+
+    return () => {
+      vivo = false;
+    };
+  }, [reference, phone]);
+
+  const cobrar = (paymentToken: string, bandeira: string) => {
+    fetch('/pagamento/cartao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference, phone, paymentToken, parcelas, bandeira }),
+    })
+      .then(async (res) => {
+        const dados = await res.json().catch(() => ({}));
+
+        if (res.ok && (dados.cobranca?.situacao === 'paid' || dados.jaPago)) {
+          onPago();
+          return;
+        }
+
+        // Recusa do emissor nao e erro da loja: o cliente tenta outro cartao
+        // na mesma tela, sem refazer o pedido.
+        setErro(dados.message || 'O cartao foi recusado. Tente outro.');
+        setEnviando(false);
+      })
+      .catch(() => {
+        setErro('Falha de conexao ao cobrar o cartao.');
+        setEnviando(false);
+      });
+  };
+
+  const enviar = () => {
+    const sop = (window as unknown as { bpSop_silentOrderPost?: (opcoes: unknown) => void })
+      .bpSop_silentOrderPost;
+
+    if (!sessao || typeof sop !== 'function') {
+      setErro('O formulario seguro ainda esta carregando. Tente de novo em instantes.');
+      return;
+    }
+
+    setErro('');
+    setAvisos([]);
+    setEnviando(true);
+
+    sop({
+      accessToken: sessao.accessToken,
+      environment: sessao.ambiente,
+      language: 'PT',
+      enableBinQuery: true,
+      cvvRequired: true,
+      cvvrequired: true,
+      onSuccess: (resposta: { PaymentToken?: string; Brand?: string }) => {
+        if (!resposta?.PaymentToken) {
+          setErro('Nao foi possivel validar o cartao. Confira os dados.');
+          setEnviando(false);
+          return;
+        }
+
+        cobrar(resposta.PaymentToken, resposta.Brand || '');
+      },
+      onError: (resposta: { Code?: string; Message?: string }) => {
+        setErro(resposta?.Message || 'Nao foi possivel validar o cartao. Confira os dados.');
+        setEnviando(false);
+      },
+      onInvalid: (invalidos: Array<{ Field?: string; Message?: string }>) => {
+        setAvisos((invalidos || []).map((item) => item?.Message || '').filter(Boolean));
+        setEnviando(false);
+      },
+    });
+  };
+
+  if (carregando) {
+    return <div className="glass rounded-2xl p-6 text-center text-sm text-gray-300">Abrindo o pagamento seguro...</div>;
+  }
+
+  const campo =
+    'w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-white placeholder:text-white/30 focus:border-brand-accent/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent';
+
+  return (
+    <div className="glass rounded-2xl p-6 text-left">
+      <p className="mb-4 text-sm font-bold uppercase tracking-widest text-brand-accent">Cartao de credito</p>
+
+      <div className="space-y-3">
+        <div>
+          <label htmlFor="cartao-nome" className="mb-1 block text-xs uppercase tracking-widest text-gray-400">
+            Nome impresso no cartao
+          </label>
+          <input id="cartao-nome" className={`${campo} bp-sop-cardholdername`} autoComplete="cc-name" />
+        </div>
+
+        <div>
+          <label htmlFor="cartao-numero" className="mb-1 block text-xs uppercase tracking-widest text-gray-400">
+            Numero do cartao
+          </label>
+          <input
+            id="cartao-numero"
+            inputMode="numeric"
+            autoComplete="cc-number"
+            className={`${campo} bp-sop-cardnumber`}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="cartao-validade" className="mb-1 block text-xs uppercase tracking-widest text-gray-400">
+              Validade (MM/AAAA)
+            </label>
+            <input
+              id="cartao-validade"
+              placeholder="12/2030"
+              inputMode="numeric"
+              autoComplete="cc-exp"
+              className={`${campo} bp-sop-cardexpirationdate`}
+            />
+          </div>
+          <div>
+            <label htmlFor="cartao-cvv" className="mb-1 block text-xs uppercase tracking-widest text-gray-400">
+              Codigo de seguranca
+            </label>
+            <input
+              id="cartao-cvv"
+              inputMode="numeric"
+              autoComplete="cc-csc"
+              className={`${campo} bp-sop-cardcvv bp-sop-cardcvvc`}
+            />
+          </div>
+        </div>
+
+        {/* O script le o tipo por aqui. Fica escondido: nao e escolha do
+            cliente, a loja so aceita credito. */}
+        <input type="hidden" className="bp-sop-cardtype" value="CreditCard" readOnly />
+
+        {maximoDeParcelas > 1 && (
+          <div>
+            <label htmlFor="cartao-parcelas" className="mb-1 block text-xs uppercase tracking-widest text-gray-400">
+              Parcelas
+            </label>
+            <select
+              id="cartao-parcelas"
+              className={campo}
+              value={parcelas}
+              onChange={(e) => setParcelas(Number(e.target.value))}
+            >
+              {Array.from({ length: maximoDeParcelas }, (_, i) => i + 1).map((vezes) => (
+                <option key={vezes} value={vezes}>
+                  {vezes}x de {moeda.format(total / vezes)} sem juros
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {avisos.length > 0 && (
+        <ul className="mt-4 space-y-1 text-sm text-amber-200">
+          {avisos.map((aviso) => (
+            <li key={aviso}>{aviso}</li>
+          ))}
+        </ul>
+      )}
+
+      {erro && (
+        <p role="alert" className="mt-4 text-sm text-amber-200">
+          {erro}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={enviar}
+        disabled={enviando}
+        className="mt-5 w-full rounded-xl bg-brand-accent px-5 py-3 font-bold text-[#001529] transition-opacity hover:opacity-90 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+      >
+        {enviando ? 'Processando...' : `Pagar ${moeda.format(total)}`}
+      </button>
+
+      <p className="mt-3 text-xs text-gray-400">
+        Os dados do cartao vao direto para a operadora, em conexao propria. Esta loja nao os recebe nem os guarda.
+      </p>
+    </div>
+  );
+}
+
+/**
  * Tela de pagamento do pedido.
  *
  * Ate aqui a loja registrava o pedido e prometia um link por e-mail. Quem
@@ -2956,21 +3210,30 @@ function PagamentoDoPedido({
   reference,
   phone,
   meio,
+  total,
   onPago,
 }: {
   reference: string;
   phone: string;
   meio: MeioDePagamento;
+  total: number;
   onPago: () => void;
 }) {
   const [cobranca, setCobranca] = useState<CobrancaNaTela | null>(null);
   const [erro, setErro] = useState('');
-  const [carregando, setCarregando] = useState(true);
+  const [carregando, setCarregando] = useState(meio !== 'cartao');
+  const [cartaoPago, setCartaoPago] = useState(false);
 
-  const pago = cobranca?.situacao === 'paid';
+  const pago = cobranca?.situacao === 'paid' || cartaoPago;
 
-  // Gera a cobranca uma vez, ao abrir a tela.
+  const marcarCartaoPago = useCallback(() => setCartaoPago(true), []);
+
+  // Gera a cobranca uma vez, ao abrir a tela. O cartao nao passa por aqui:
+  // nele a cobranca so existe depois que o cliente digita o cartao, e quem
+  // conduz isso e o CartaoDeCredito.
   useEffect(() => {
+    if (meio === 'cartao') return;
+
     let vivo = true;
 
     fetch('/pagamento/cobrar', {
@@ -3005,7 +3268,7 @@ function PagamentoDoPedido({
   // segundos e o cliente esta olhando a tela: esperar o e-mail seria pior.
   // Para sozinho depois de meia hora - passou disso, ninguem esta mais ali.
   useEffect(() => {
-    if (!cobranca || pago) return;
+    if (!cobranca || pago || meio === 'cartao') return;
 
     const comecou = Date.now();
     const timer = window.setInterval(() => {
@@ -3023,11 +3286,25 @@ function PagamentoDoPedido({
     }, 6000);
 
     return () => window.clearInterval(timer);
-  }, [cobranca, pago, reference, phone]);
+  }, [cobranca, pago, reference, phone, meio]);
 
   useEffect(() => {
     if (pago) onPago();
   }, [pago, onPago]);
+
+  if (pago) {
+    return (
+      <div className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-6 text-center">
+        <CheckCircle2 size={40} className="mx-auto mb-3 text-emerald-300" aria-hidden="true" />
+        <p className="text-lg font-bold text-emerald-200">Pagamento confirmado</p>
+        <p className="mt-1 text-sm text-gray-200">Ja estamos preparando seu pedido.</p>
+      </div>
+    );
+  }
+
+  if (meio === 'cartao') {
+    return <CartaoDeCredito reference={reference} phone={phone} total={total} onPago={marcarCartaoPago} />;
+  }
 
   if (carregando) {
     return (
@@ -3049,16 +3326,6 @@ function PagamentoDoPedido({
   }
 
   if (!cobranca) return null;
-
-  if (pago) {
-    return (
-      <div className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-6 text-center">
-        <CheckCircle2 size={40} className="mx-auto mb-3 text-emerald-300" aria-hidden="true" />
-        <p className="text-lg font-bold text-emerald-200">Pagamento confirmado</p>
-        <p className="mt-1 text-sm text-gray-200">Ja estamos preparando seu pedido.</p>
-      </div>
-    );
-  }
 
   return (
     <div className="glass rounded-2xl p-6 text-left">
@@ -3196,6 +3463,7 @@ const PedidoConfirmado = ({
               reference={pedido.reference}
               phone={pedido.phone}
               meio={pedido.meio}
+              total={pedido.total}
               onPago={marcarPago}
             />
           </div>

@@ -150,6 +150,14 @@ export interface Integration {
   environment: 'sandbox' | 'production';
   hasSecret: boolean;
   secretHint: string;
+  /**
+   * Segunda credencial, quando o provedor exige um par separado do principal.
+   * Hoje so a Cielo usa: o ClientSecret do Silent Order Post, que liga o
+   * cartao de credito. Null nos demais, e o campo nem aparece.
+   */
+  extraSecretLabel?: string | null;
+  hasExtraSecret?: boolean;
+  extraSecretHint?: string;
   settings: Record<string, string>;
   notes: string;
   lastCheckedAt?: string | null;

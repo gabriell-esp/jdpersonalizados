@@ -19,6 +19,7 @@ const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { storeDb } = require("../lib/storeDb");
 const { consultarCobranca, gerarCobranca, provedorAtivo } = require("../lib/cobranca");
+const cielo = require("../lib/cielo");
 
 const router = express.Router();
 
@@ -102,7 +103,14 @@ router.get("/meios", limiteDeConsulta, async (_req, res) => {
     // A Cielo da API 3.0 entrega cada meio por uma chamada propria. A Asaas
     // entrega uma pagina onde o proprio cliente escolhe - para a loja isso e
     // um meio so, "link".
-    const meios = provedor === "cielo_payments" ? ["pix", "boleto"] : ["link"];
+    //
+    // O cartao so entra quando o Silent Order Post esta configurado: ele
+    // exige um segundo par de chaves, e quem nao gerou esse par na Cielo
+    // ainda nao tem cartao para oferecer.
+    const meios =
+      provedor === "cielo_payments"
+        ? ["pix", "boleto", ...((await cielo.cartaoConfigurado()) ? ["cartao"] : [])]
+        : ["link"];
 
     return res.json({ disponivel: true, provedor, meios });
   } catch (error) {
@@ -237,6 +245,119 @@ router.get("/situacao", limiteDeConsulta, async (req, res) => {
 
     console.error("[pagamento] situacao:", error.message);
     return res.status(500).json({ message: "Nao foi possivel consultar o pagamento." });
+  }
+});
+
+/**
+ * Abre a sessao para o navegador tokenizar o cartao.
+ *
+ * Devolve um AccessToken curto, de uso unico, e o endereco do script da
+ * Cielo. O ClientSecret que gerou esse token NAO sai daqui - sozinho, o
+ * AccessToken so permite guardar um cartao na Cielo, nunca cobrar.
+ */
+router.post("/cartao/sessao", limite, async (req, res) => {
+  const loja = storeDb();
+  if (!loja) return res.status(503).json({ message: "A loja nao esta configurada." });
+
+  try {
+    const pedido = await pedidoDoCliente(loja, req.body?.reference, req.body?.phone);
+
+    if (pedido.paymentStatus === "paid") {
+      return res.status(409).json({ message: "Este pedido ja esta pago." });
+    }
+
+    return res.json(await cielo.sopAccessToken());
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+
+    if (error.notConfigured) {
+      return res.status(503).json({ message: "O pagamento com cartao nao esta disponivel." });
+    }
+
+    console.error("[pagamento] sessao do cartao:", error.message);
+    return res.status(502).json({ message: "Nao foi possivel abrir o pagamento com cartao." });
+  }
+});
+
+/**
+ * Cobra no cartao com o token que o navegador trouxe.
+ *
+ * O numero do cartao nunca passou por aqui: o que chega e um PaymentToken de
+ * uso unico que a Cielo entregou direto ao navegador do cliente.
+ */
+router.post("/cartao", limite, async (req, res) => {
+  const loja = storeDb();
+  if (!loja) return res.status(503).json({ message: "A loja nao esta configurada." });
+
+  try {
+    const pedido = await pedidoDoCliente(loja, req.body?.reference, req.body?.phone);
+
+    if (pedido.paymentStatus === "paid") {
+      return res.json({ jaPago: true, cobranca: cobrancaNaTela(pedido) });
+    }
+
+    const paymentToken = String(req.body?.paymentToken || "").trim();
+    if (!paymentToken) return res.status(400).json({ message: "Faltou o cartao." });
+
+    const resultado = await cielo.criarCartao(
+      {
+        reference: pedido.reference,
+        customerName: pedido.customerName,
+        customerEmail: pedido.customerEmail,
+        document: pedido.document,
+        documentType: pedido.documentType,
+        total: Number(pedido.total),
+        postalCode: pedido.postalCode,
+        street: pedido.street,
+        number: pedido.number,
+        complement: pedido.complement,
+        district: pedido.district,
+        city: pedido.city,
+        uf: pedido.uf,
+      },
+      {
+        paymentToken,
+        parcelas: req.body?.parcelas,
+        bandeira: String(req.body?.bandeira || "").trim(),
+      }
+    );
+
+    const negado = resultado.status === "failed";
+
+    const atualizado = await loja.storeOrder.update({
+      where: { id: pedido.id },
+      data: {
+        paymentId: resultado.paymentId || null,
+        paymentProvider: "cielo_payments",
+        paymentMethod: "cartao",
+        // Negado nao vira "pending": deixaria o pedido parecendo que ha uma
+        // cobranca viva esperando pagamento, e nao ha.
+        paymentStatus: resultado.status === "paid" ? "paid" : negado ? "failed" : "pending",
+        paidAt: resultado.status === "paid" ? new Date() : null,
+        paymentDetails: { parcelas: resultado.parcelas, retorno: resultado.retorno },
+      },
+    });
+
+    if (negado) {
+      return res.status(402).json({
+        negado: true,
+        // O motivo vem do emissor do cartao. E a unica coisa util para quem
+        // esta na tela: "tente outro cartao" sem motivo nenhum nao ajuda.
+        message: resultado.retorno || "O cartao foi recusado pelo emissor.",
+      });
+    }
+
+    return res.json({ cobranca: cobrancaNaTela(atualizado) });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    if (error.pedidoRuim) return res.status(400).json({ message: error.message });
+
+    if (error.notConfigured) {
+      return res.status(503).json({ message: "O pagamento com cartao nao esta disponivel." });
+    }
+
+    console.error("[pagamento] cartao:", error.message);
+    return res.status(502).json({ message: "Nao foi possivel cobrar no cartao agora." });
   }
 });
 

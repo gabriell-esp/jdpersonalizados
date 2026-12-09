@@ -120,14 +120,20 @@ const PROVIDERS = {
    */
   cielo_payments: {
     label: "Cielo - Pagamentos",
-    description: "Cobranca por boleto e PIX pela API e-Commerce 3.0.",
+    description: "Cobranca por boleto, PIX e cartao de credito pela API e-Commerce 3.0.",
     secretLabel: "MerchantKey (40 caracteres)",
+    // Segunda credencial, so para o cartao. E outro par de chaves, gerado no
+    // Site Cielo em E-commerce > Gestao API > Microsservicos > Silent Order
+    // Post. Sem ele o PIX e o boleto funcionam igual e o cartao fica
+    // desligado na loja.
+    extraSecretLabel: "ClientSecret do Silent Order Post (so para cartao)",
     docsUrl: "https://docs.cielo.com.br/ecommerce-cielo/reference/sobre-a-api",
     fields: [
       { key: "merchantId", label: "MerchantId (GUID de 36 caracteres)", type: "text" },
       { key: "softDescriptor", label: "Nome na fatura (ate 13 letras, opcional)", type: "text" },
       { key: "boletoProvider", label: "Banco do boleto (Bradesco2 ou BancoDoBrasil3)", type: "text" },
       { key: "assignor", label: "Cedente do boleto (nome da empresa)", type: "text" },
+      { key: "sopClientId", label: "ClientId do Silent Order Post (so para cartao)", type: "text" },
       { key: "webhookToken", label: "Token do webhook (cabecalho x-jd-token, opcional)", type: "text" },
     ],
     baseUrl: (environment) =>
@@ -500,6 +506,11 @@ function mapIntegration(provider, row) {
     environment: row?.environment || "sandbox",
     hasSecret: Boolean(row?.secret),
     secretHint: maskSecret(row?.secret),
+    // A segunda credencial segue a mesma regra: a tela ve se existe e o
+    // final dela, nunca o valor.
+    extraSecretLabel: definition.extraSecretLabel || null,
+    hasExtraSecret: Boolean(row?.extraSecret),
+    extraSecretHint: maskSecret(row?.extraSecret),
     settings: row?.settings || {},
     notes: row?.notes || "",
     lastCheckedAt: row?.lastCheckedAt || null,

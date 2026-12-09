@@ -3616,6 +3616,7 @@ type IntegrationDraft = {
   isActive: boolean;
   environment: Integration['environment'];
   secret: string;
+  extraSecret: string;
   settings: Record<string, string>;
   notes: string;
 };
@@ -3624,6 +3625,7 @@ const draftFrom = (integration: Integration): IntegrationDraft => ({
   isActive: integration.isActive,
   environment: integration.environment,
   secret: '',
+  extraSecret: '',
   settings: { ...(integration.settings || {}) },
   notes: integration.notes || '',
 });
@@ -4121,6 +4123,33 @@ function IntegrationManagement() {
                           </p>
                         )}
                       </label>
+
+                      {/* Segunda credencial. So a Cielo tem uma hoje, para o
+                          cartao; deixar em branco mantem PIX e boleto
+                          funcionando e o cartao desligado. */}
+                      {integration.extraSecretLabel && (
+                        <label className="space-y-2 lg:col-span-12">
+                          <span className={fieldLabelClass}>{integration.extraSecretLabel}</span>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            value={draft.extraSecret}
+                            onChange={(event) =>
+                              updateDraft(integration.provider, { extraSecret: event.target.value })
+                            }
+                            className={inputClass}
+                            placeholder={
+                              integration.hasExtraSecret
+                                ? `Salva: ${integration.extraSecretHint} - preencha so para trocar`
+                                : 'Deixe em branco se nao for aceitar cartao'
+                            }
+                          />
+                          <p className={hintClass}>
+                            Gere o par no Site Cielo, em E-commerce &gt; Gestao API &gt; Microsservicos &gt; Silent
+                            Order Post. O ClientId vai no campo abaixo. Sem os dois, a loja oferece so PIX e boleto.
+                          </p>
+                        </label>
+                      )}
                     </>
                   )}
 

@@ -80,6 +80,16 @@ const STORE_ROUTES = ['/api'];
 // so o que o visitante digitou.
 const UPLOAD_ROUTES = ['/uploads', '/frete', '/conta', '/pagamento'];
 
+// Hosts do Silent Order Post da Cielo, usados pelo pagamento com cartao.
+// Quem decide qual deles o navegador carrega e o sistema interno, que conhece
+// o ambiente; a CSP precisa conhecer todos, porque e montada uma vez so.
+const CIELO_SOP = [
+  'https://transactionsandbox.pagador.com.br',
+  'https://transaction.pagador.com.br',
+  'https://transactionscus.pagador.com.br',
+  'https://www.pagador.com.br',
+];
+
 /**
  * Dominio do servidor de arquivos, quando o suporte liga o SFTP no painel.
  *
@@ -223,8 +233,19 @@ async function startServer() {
       return helmet.contentSecurityPolicy({
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'", 'https://connect.facebook.net'],
-          connectSrc: ["'self'", 'https://connect.facebook.net', 'https://www.facebook.com'],
+          // O pagamento com cartao carrega o script da propria Cielo: e ele
+          // que leva o numero do cartao do navegador direto para la, sem
+          // passar por este servidor. Sem estes enderecos liberados o campo
+          // de cartao simplesmente nao funciona. Sao quatro hosts porque a
+          // Cielo usa um para sandbox, um para producao, e a documentacao
+          // deles e o exemplo oficial divergem no de producao.
+          scriptSrc: ["'self'", 'https://connect.facebook.net', ...CIELO_SOP],
+          connectSrc: [
+            "'self'",
+            'https://connect.facebook.net',
+            'https://www.facebook.com',
+            ...CIELO_SOP,
+          ],
           // As logos das transportadoras vem do Melhor Envio e aparecem no
           // checkout, ao lado de cada opcao de entrega. Sem este endereco na
           // lista, o navegador do cliente bloquearia todas elas - e o back-end

@@ -89,6 +89,11 @@ async function configuracao() {
     merchantKey: secret,
     base: definicao.baseUrl(ambiente),
     query: definicao.queryUrl(ambiente),
+    // Par do Silent Order Post (cartao). E OUTRO par de chaves, separado do
+    // MerchantId/MerchantKey, gerado no microsservico do Site Cielo. Quem
+    // so usa PIX e boleto nunca preenche isto, e o cartao fica desligado.
+    sopClientId: String(settings.sopClientId || "").trim(),
+    sopClientSecret: decryptSecret(row?.extraSecret),
     settings,
     ambiente,
   };
@@ -239,6 +244,156 @@ async function criarPix(pedido) {
   };
 }
 
+// --- Cartao de credito, pelo Silent Order Post ---
+//
+// O numero do cartao NUNCA chega aqui. O caminho e:
+//
+//   1. este lado pede um AccessToken curto a Cielo (as duas chamadas abaixo);
+//   2. o navegador do cliente manda o cartao direto para a Cielo com esse
+//      token e recebe de volta um PaymentToken de uso unico;
+//   3. este lado autoriza a venda com o PaymentToken.
+//
+// Nada de PAN, validade ou CVV passa pelo nosso servidor em momento algum, e
+// e por isso que a loja nao entra no escopo pesado do PCI-DSS.
+
+/** Enderecos do SOP. Nao sao os mesmos da API de vendas. */
+const SOP = {
+  oauth: (ambiente) =>
+    ambiente === "production"
+      ? "https://auth.braspag.com.br/oauth2/token"
+      : "https://authsandbox.braspag.com.br/oauth2/token",
+  accessToken: (ambiente) =>
+    ambiente === "production"
+      ? "https://transaction.pagador.com.br/post/api/public/v2/accesstoken"
+      : "https://transactionsandbox.pagador.com.br/post/api/public/v2/accesstoken",
+  // O script que o navegador carrega. Vem daqui, e nao fixo no site, porque
+  // depende do ambiente e porque a documentacao da Cielo e o exemplo oficial
+  // deles divergem no endereco de producao: mudando, muda num lugar so.
+  script: (ambiente) =>
+    ambiente === "production"
+      ? "https://www.pagador.com.br/post/scripts/silentorderpost-1.0.min.js"
+      : "https://transactionsandbox.pagador.com.br/post/Scripts/silentorderpost-1.0.min.js",
+};
+
+/**
+ * AccessToken para o navegador tokenizar o cartao.
+ *
+ * Dura cerca de 20 minutos e serve para UM cartao. Nao e credencial de
+ * verdade: sozinho, ele so permite guardar um cartao na Cielo, nunca cobrar.
+ * Por isso pode ir para o navegador - o que nao pode ir e o ClientSecret,
+ * que fica deste lado.
+ */
+async function sopAccessToken() {
+  const config = await configuracao();
+  if (!config.ready) throw Object.assign(new Error(config.reason), { notConfigured: true });
+
+  if (!config.sopClientId || !config.sopClientSecret) {
+    throw Object.assign(new Error("O pagamento com cartao nao esta configurado."), { notConfigured: true });
+  }
+
+  const basico = Buffer.from(`${config.sopClientId}:${config.sopClientSecret}`).toString("base64");
+
+  const oauth = await fetch(SOP.oauth(config.ambiente), {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${basico}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: "grant_type=client_credentials",
+    signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+  });
+
+  const credencial = await oauth.json().catch(() => ({}));
+
+  if (!oauth.ok || !credencial.access_token) {
+    throw new Error("A Cielo recusou as credenciais do cartao (Silent Order Post).");
+  }
+
+  const resposta = await fetch(SOP.accessToken(config.ambiente), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${credencial.access_token}`,
+      MerchantId: config.merchantId,
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+    signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+  });
+
+  const dados = await resposta.json().catch(() => ({}));
+
+  if (!resposta.ok || !dados.AccessToken) {
+    throw new Error("Nao foi possivel preparar o formulario de cartao.");
+  }
+
+  return {
+    accessToken: dados.AccessToken,
+    expiraEm: dados.ExpiresIn || "",
+    ambiente: config.ambiente === "production" ? "production" : "sandbox",
+    script: SOP.script(config.ambiente),
+  };
+}
+
+/** O cartao esta configurado? Usado para a loja saber se pode oferecer. */
+async function cartaoConfigurado() {
+  const config = await configuracao();
+
+  return Boolean(config.ready && config.sopClientId && config.sopClientSecret);
+}
+
+/**
+ * Autoriza e captura uma venda no cartao, usando o PaymentToken.
+ *
+ * Captura junto (`Capture: true`): produto personalizado entra em producao
+ * assim que o pedido e aceito, e autorizar sem capturar deixaria o dinheiro
+ * presente mas nao recebido, com prazo para cair sozinho.
+ */
+async function criarCartao(pedido, { paymentToken, parcelas = 1, bandeira = "" } = {}) {
+  const config = await configuracao();
+  if (!config.ready) throw Object.assign(new Error(config.reason), { notConfigured: true });
+
+  if (!paymentToken) throw Object.assign(new Error("Faltou o cartao."), { pedidoRuim: true });
+
+  const vezes = Math.min(Math.max(Number(parcelas) || 1, 1), 12);
+
+  const dados = await request("/1/sales/", {
+    metodo: "POST",
+    corpo: {
+      MerchantOrderId: referenciaLimpa(pedido.reference),
+      Customer: compradorDoPedido(pedido),
+      Payment: {
+        Type: "CreditCard",
+        Amount: emCentavos(pedido.total),
+        Installments: vezes,
+        // Parcelado sem juros para quem compra: o custo e da loja. Mudar
+        // para "ByIssuer" joga os juros para o cliente.
+        Interest: vezes > 1 ? "ByMerchant" : undefined,
+        Capture: true,
+        SoftDescriptor: nomeLimpo(config.settings.softDescriptor).replace(/ /g, "").slice(0, 13) || undefined,
+        CreditCard: {
+          PaymentToken: paymentToken,
+          // A bandeira vem da consulta de BIN que o proprio script faz no
+          // navegador. Nao e dado de cartao: e so o nome do arranjo.
+          Brand: bandeira || undefined,
+        },
+      },
+    },
+  });
+
+  const pagamento = dados?.Payment || {};
+
+  return {
+    paymentId: pagamento.PaymentId || "",
+    paymentUrl: "",
+    status: SITUACOES[pagamento.Status] || "pending",
+    statusCielo: pagamento.Status,
+    // Quando nega, o motivo do emissor e a unica coisa util para o cliente.
+    retorno: pagamento.ReturnMessage || "",
+    codigoDeRetorno: pagamento.ReturnCode || "",
+    parcelas: vezes,
+  };
+}
+
 /** Situacao de uma cobranca. Vai para o host de CONSULTA. */
 async function consultar(paymentId) {
   const dados = await request(`/1/sales/${encodeURIComponent(paymentId)}`, { leitura: true });
@@ -273,8 +428,11 @@ module.exports = {
   configurada,
   configuracao,
   consultar,
+  cartaoConfigurado,
   criarBoleto,
+  criarCartao,
   criarPix,
+  sopAccessToken,
   emCentavos,
   referenciaLimpa,
 };

@@ -427,6 +427,11 @@ model Integration {
   isActive         Boolean   @default(false)
   environment      String    @default("sandbox")
   secret           String    @default("")
+  /// Segunda credencial cifrada, quando o provedor exige um par separado do
+  /// principal. Hoje so a Cielo usa: o ClientSecret do Silent Order Post,
+  /// que e outro par de chaves, diferente do MerchantKey. Nao pode morar em
+  /// settings - settings vai inteiro para o navegador do suporte.
+  extraSecret      String    @default("")
   settings         Json?
   notes            String    @default("")
   lastCheckedAt    DateTime?

@@ -100,10 +100,21 @@ router.put("/:provider", async (req, res) => {
       return res.status(400).json({ message: "Informe a credencial antes de ativar a integracao." });
     }
 
+    // Segunda credencial, quando o provedor declara uma. Mesma regra do
+    // secret: em branco mantem a que ja esta salva, e ela nunca volta para a
+    // tela - so a mascara, pelo /integracoes.
+    const informedExtra = String(body.extraSecret || "").trim();
+    const extraSecret = PROVIDERS[provider].extraSecretLabel
+      ? informedExtra
+        ? encryptSecret(informedExtra)
+        : existing?.extraSecret || ""
+      : "";
+
     const data = {
       isActive: Boolean(body.isActive),
       environment,
       secret,
+      extraSecret,
       settings,
       notes: String(body.notes || "").trim(),
     };
