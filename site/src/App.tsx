@@ -54,6 +54,8 @@ const assetUrl = (url?: string | null) => {
   return url.startsWith('http') || url.startsWith('data:') ? url : url;
 };
 
+const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
 // Preco unitario pela mesma regra do servidor (store-api): promocao vence o
 // preco cheio, faixa por quantidade vence a promocao se for menor, e a
 // variacao escolhida soma seu acrescimo. Assim a vitrine nunca anuncia um
@@ -853,9 +855,10 @@ const ProductCard: React.FC<{
                 da fonte muda por variante de cartao e por largura de tela, e
                 numero fixo ficaria errado na metade dos casos. */}
             <h3 className={cn('line-clamp-2 h-[2lh] font-bold', estilo.nome)}>{product.name}</h3>
-            <span className={cn('shrink-0 font-bold text-brand-accent', estilo.preco)}>
-              R$ {unitPrice(product).toFixed(2)}
-            </span>
+            <PrecoDoProduto
+              produto={product}
+              className={cn('shrink-0 font-bold text-brand-accent', estilo.preco)}
+            />
           </div>
           {/* Sempre renderizado, mesmo sem resumo: o espaco reservado e o que
               mantem todos os cartoes terminando na mesma altura. */}
@@ -1150,22 +1153,71 @@ const WhatsAppFlutuante = ({ company, produto }: { company: CompanyLegal; produt
  * "Semana do Chimarrao" e ate quando vale, o desconto vira motivo para
  * comprar agora - que e o que uma promocao com prazo deveria fazer.
  */
-function SeloDaOferta({ oferta, precoCheio }: { oferta?: OfertaDoProduto | null; precoCheio: number }) {
+/**
+ * Preco do produto, com o preco cheio riscado quando ha desconto.
+ *
+ * O cliente so enxerga o tamanho do desconto se os dois valores aparecerem
+ * juntos, e o preco anunciado tem de ser claro (CDC art. 6, III). O riscado
+ * so sai quando o cadastro tem mesmo um preco cheio maior que o cobrado -
+ * sem isso, o "de/por" seria invencao, que e propaganda enganosa.
+ *
+ * Vale para os dois caminhos de desconto: a campanha com nome e prazo e o
+ * preco promocional digitado direto no cadastro do produto. O segundo nao
+ * tem selo nenhum para anunciar, e era justamente o que passava despercebido.
+ */
+function PrecoDoProduto({
+  produto,
+  variante,
+  quantidade = 1,
+  className,
+  classeDoCheio,
+}: {
+  produto: Product;
+  variante?: ProductVariant | null;
+  quantidade?: number;
+  className?: string;
+  classeDoCheio?: string;
+}) {
+  const atual = unitPrice(produto, quantidade, variante);
+  const cheio = Number(produto.price) + Number(variante?.priceDelta || 0);
+  const comDesconto = Number.isFinite(cheio) && cheio > atual;
+
+  return (
+    <span className={cn('inline-flex items-baseline gap-2', className)}>
+      {comDesconto && (
+        <span className={cn('text-[0.7em] font-medium text-white/45 line-through', classeDoCheio)}>
+          <span className="sr-only">De </span>
+          {moeda.format(cheio)}
+        </span>
+      )}
+      <span>
+        <span className="sr-only">{comDesconto ? 'por ' : ''}</span>
+        {moeda.format(atual)}
+      </span>
+    </span>
+  );
+}
+
+function SeloDaOferta({ oferta }: { oferta?: OfertaDoProduto | null }) {
   if (!oferta?.nome) return null;
 
   const termina = oferta.terminaEm ? new Date(oferta.terminaEm) : null;
   const prazoValido = termina && !Number.isNaN(termina.getTime()) && termina > new Date();
+
+  // O preco cheio riscado saiu daqui: quem mostra os dois valores agora e o
+  // PrecoDoProduto, que funciona tambem no desconto sem campanha. Aqui fica
+  // so o que e da campanha - o nome e o prazo que dao pressa.
+  const prazo = [
+    prazoValido ? `termina em ${termina!.toLocaleDateString('pt-BR')}` : '',
+    oferta.enquantoDurarEstoque ? 'enquanto durar o estoque' : '',
+  ].filter(Boolean);
 
   return (
     <div className="mt-2 space-y-1">
       <p className="inline-flex items-center gap-2 rounded-lg bg-brand-accent px-3 py-1 text-[10px] font-black uppercase tracking-widest text-[#001529]">
         {oferta.nome}
       </p>
-      <p className="text-xs text-white/50">
-        De <span className="line-through">R$ {precoCheio.toFixed(2)}</span>
-        {prazoValido ? ` · termina em ${termina!.toLocaleDateString('pt-BR')}` : ''}
-        {oferta.enquantoDurarEstoque ? ' · enquanto durar o estoque' : ''}
-      </p>
+      {prazo.length > 0 && <p className="text-xs text-white/50">{prazo.join(' · ')}</p>}
     </div>
   );
 }
@@ -1373,8 +1425,12 @@ const Personalizer = ({
             <h1 className="text-3xl font-black uppercase leading-tight mb-2">{product.name}</h1>
             <div className="flex justify-between items-end">
                <div className="text-[10px] uppercase font-bold text-white/65">Preço Total</div>
-               <div className="text-3xl font-black">R$ {unitPrice(product, 1, variantSelecionada).toFixed(2)}</div>
-               <SeloDaOferta oferta={product.promotion} precoCheio={Number(product.price)} />
+               <PrecoDoProduto
+                 produto={product}
+                 variante={variantSelecionada}
+                 className="text-3xl font-black"
+               />
+               <SeloDaOferta oferta={product.promotion} />
             </div>
           </div>
 
@@ -3265,8 +3321,14 @@ function ProdutosRelacionados({
                     do line-clamp guarda a altura do texto inteiro e os cartoes
                     da linha saem de tamanhos diferentes. */}
                 <p className="h-[2lh] overflow-hidden text-sm font-bold leading-snug">{indicado.name}</p>
-                <p className="mt-2 font-bold text-brand-accent">
-                  {valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                <p className="mt-2 inline-flex items-baseline gap-2 font-bold text-brand-accent">
+                  {valor < Number(indicado.price) && (
+                    <span className="text-[0.7em] font-medium text-white/45 line-through">
+                      <span className="sr-only">De </span>
+                      {moeda.format(Number(indicado.price))}
+                    </span>
+                  )}
+                  {moeda.format(valor)}
                 </p>
               </div>
             </button>
