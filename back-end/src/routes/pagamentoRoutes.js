@@ -150,6 +150,22 @@ router.post("/cobrar", limite, async (req, res) => {
       return res.json({ cobranca: cobrancaNaTela(pedido) });
     }
 
+    // Uma cobranca viva por pedido.
+    //
+    // Trocar de meio com cobranca aberta exigiria matar a anterior primeiro:
+    // duas vivas e o erro que so aparece quando o cliente paga as duas, e aí
+    // o dinheiro ja saiu. So que a Cielo nao cancela PIX nem boleto
+    // pendente - conferido contra o sandbox, que responde "Transaction not
+    // available to void".
+    //
+    // Entao a regra e simples: existindo cobranca, e ela que volta. O
+    // cliente ve o que pode pagar, em vez de um erro, e nada em aberto se
+    // duplica. Na pratica isto quase nao acontece: o meio e escolhido no
+    // checkout, antes de o pedido existir.
+    if (pedido.paymentId) {
+      return res.json({ cobranca: cobrancaNaTela(pedido), jaExistia: true });
+    }
+
     const resultado = await gerarCobranca(
       {
         reference: pedido.reference,

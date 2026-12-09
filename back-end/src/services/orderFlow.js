@@ -126,6 +126,16 @@ async function preparePayment(order) {
           // PIX nao tem pagina: vale o copia-e-cola.
           paymentUrl: cobranca.paymentUrl || cobranca.copiaECola || "",
           paymentStatus: "awaiting",
+          // Sem gravar isto, a tela do cliente nao reconheceria a cobranca
+          // como dela e geraria outra.
+          paymentProvider: cobranca.provedor || "",
+          paymentMethod: cobranca.provedor === "cielo_payments" ? "boleto" : "link",
+          paymentDetails: {
+            copiaECola: cobranca.copiaECola || "",
+            qrCodeBase64: cobranca.qrCodeBase64 || "",
+            linhaDigitavel: cobranca.linhaDigitavel || "",
+            codigoDeBarras: cobranca.codigoDeBarras || "",
+          },
         },
       });
     } catch (error) {
@@ -220,8 +230,21 @@ async function processPendingOrders() {
   const store = storeDb();
   if (!store) return { skipped: true };
 
+  // Carencia antes de cobrar por fora.
+  //
+  // O cliente agora paga no proprio checkout, e a cobranca nasce la. Esta
+  // fila virou a REDE para quem fechou o pedido e saiu sem pagar. Varrer
+  // pedido recem-criado faria duas cobrancas do mesmo pedido correrem juntas
+  // - uma na tela do cliente, outra no e-mail - e duas cobrancas abertas e o
+  // tipo de erro que so aparece quando alguem paga as duas.
+  const carencia = Number(process.env.PEDIDO_CARENCIA_MINUTOS || 20);
+
   const pendentes = await store.storeOrder.findMany({
-    where: { paymentId: null, status: { notIn: ["cancelled"] } },
+    where: {
+      paymentId: null,
+      status: { notIn: ["cancelled"] },
+      createdAt: { lt: new Date(Date.now() - carencia * 60 * 1000) },
+    },
     orderBy: { createdAt: "asc" },
     take: 20,
   });
