@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
@@ -1788,7 +1788,7 @@ const CartItemRow: React.FC<{
               onChange={(q) => onUpdateQuantity(index, q)}
               max={estoqueDisponivel(item) || undefined}
             />
-            <div className="font-bold">R$ {itemTotal(item).toFixed(2)}</div>
+            <div className="font-bold">{moeda.format(itemTotal(item))}</div>
           </div>
         </div>
       </div>
@@ -1987,7 +1987,7 @@ const Cart = ({
 
         <div className="flex items-center justify-between text-xl font-bold">
           <span>Total</span>
-          <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
+          <span className="text-brand-accent">{moeda.format(total)}</span>
         </div>
 
         <Button className="h-14 w-full" disabled={items.length === 0} onClick={onCheckout}>
@@ -2021,6 +2021,32 @@ type CheckoutFormData = {
   deliveryMethod: 'shipping' | 'pickup';
   /** Frete escolhido. O preco vai junto so para o resumo; quem manda e o servidor. */
   frete?: OpcaoDeFrete | null;
+  /** Como vai pagar. Vazio quando a loja nao tem pagamento online ligado. */
+  meioDePagamento: MeioDePagamento | '';
+};
+
+/**
+ * Como o cliente paga.
+ *
+ * "link" e a pagina hospedada do provedor (Asaas), onde ele mesmo escolhe.
+ * Na Cielo cada meio e uma chamada propria, entao "pix" e "boleto" sao
+ * tratados um a um e a loja desenha a tela de cada um.
+ */
+type MeioDePagamento = 'pix' | 'boleto' | 'cartao' | 'link';
+
+/** A cobranca, do jeito que a tela precisa dela. */
+type CobrancaNaTela = {
+  reference: string;
+  total: number;
+  meio: string;
+  situacao: string;
+  pagoEm: string | null;
+  vence: string | null;
+  url: string;
+  copiaECola: string;
+  qrCodeBase64: string;
+  linhaDigitavel: string;
+  codigoDeBarras: string;
 };
 
 /** Uma opcao de entrega devolvida pela cotacao. */
@@ -2273,6 +2299,7 @@ const Checkout = ({
     reminderConsent: true,
     deliveryMethod: 'shipping',
     frete: null,
+    meioDePagamento: '',
   }));
 
   const {
@@ -2324,6 +2351,43 @@ const Checkout = ({
   const subtotal = cartTotal(items);
   const total = subtotal + (formData.frete?.preco || 0);
   const isCnpj = formData.documentType === 'cnpj';
+
+  // Quais meios a conta de pagamentos realmente entrega. Perguntar antes de
+  // desenhar evita oferecer PIX numa conta que so faz boleto - o cliente so
+  // descobriria depois de fechar o pedido.
+  const [meiosDisponiveis, setMeiosDisponiveis] = useState<MeioDePagamento[]>([]);
+  const [meiosCarregando, setMeiosCarregando] = useState(true);
+
+  useEffect(() => {
+    let vivo = true;
+
+    fetch('/pagamento/meios')
+      .then((res) => (res.ok ? res.json() : { meios: [] }))
+      .then((dados) => {
+        if (!vivo) return;
+        setMeiosDisponiveis(Array.isArray(dados?.meios) ? dados.meios : []);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (vivo) setMeiosCarregando(false);
+      });
+
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  // Escolhe o primeiro assim que a lista chega: o cliente nao deveria ter de
+  // marcar nada quando so ha um caminho, e deixar sem marcar trava o botao.
+  useEffect(() => {
+    if (meiosDisponiveis.length === 0) return;
+
+    setFormData((atual) =>
+      atual.meioDePagamento && meiosDisponiveis.includes(atual.meioDePagamento as MeioDePagamento)
+        ? atual
+        : { ...atual, meioDePagamento: meiosDisponiveis[0] },
+    );
+  }, [meiosDisponiveis]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -2593,7 +2657,7 @@ const Checkout = ({
                             ) : null}
                           </span>
 
-                          <span className="font-bold text-brand-accent">R$ {opcao.preco.toFixed(2)}</span>
+                          <span className="font-bold text-brand-accent">{moeda.format(opcao.preco)}</span>
                         </label>
                       );
                     })}
@@ -2606,18 +2670,70 @@ const Checkout = ({
 
           <fieldset className="space-y-4">
             <legend className="mb-4 text-lg font-bold uppercase tracking-widest">Pagamento</legend>
-            <div className="glass rounded-2xl border-brand-accent/30 bg-brand-accent/5 p-6">
-              <div className="mb-2 flex items-center gap-3 text-brand-accent">
-                <CreditCard size={20} aria-hidden="true" />
-                <span className="font-bold">
-                  {formasDePagamento.length > 0 ? formasDePagamento.join(' · ') : 'Cartao ou PIX'}
-                </span>
+
+            {meiosCarregando && (
+              <div className="glass rounded-2xl p-6 text-sm text-gray-400">Carregando as formas de pagamento...</div>
+            )}
+
+            {/* Sem pagamento online ligado a loja nao pode fingir que tem:
+                o pedido entra do mesmo jeito e a cobranca vai por fora. */}
+            {!meiosCarregando && meiosDisponiveis.length === 0 && (
+              <div className="glass rounded-2xl border-brand-accent/30 bg-brand-accent/5 p-6">
+                <div className="mb-2 flex items-center gap-3 text-brand-accent">
+                  <CreditCard size={20} aria-hidden="true" />
+                  <span className="font-bold">
+                    {formasDePagamento.length > 0 ? formasDePagamento.join(' · ') : 'Combinado com a loja'}
+                  </span>
+                </div>
+                <p className="text-sm text-gray-300">
+                  Depois de confirmar, a loja entra em contato para combinar o pagamento. Nenhum dado de cartao passa
+                  por esta loja.
+                </p>
               </div>
-              <p className="text-sm text-gray-300">
-                Depois de confirmar, enviamos por e-mail o link de pagamento em ambiente seguro. Nenhum dado de cartao
-                passa por esta loja.
-              </p>
-            </div>
+            )}
+
+            {!meiosCarregando && meiosDisponiveis.length > 0 && (
+              <div className="space-y-2">
+                {meiosDisponiveis.map((meio) => {
+                  const escolhido = formData.meioDePagamento === meio;
+                  const textos: Record<MeioDePagamento, { titulo: string; detalhe: string }> = {
+                    pix: { titulo: 'PIX', detalhe: 'O codigo aparece na proxima tela. Costuma cair na hora.' },
+                    boleto: { titulo: 'Boleto', detalhe: 'Vence em 5 dias. A producao comeca depois da compensacao.' },
+                    cartao: { titulo: 'Cartao de credito', detalhe: 'Os dados vao direto para a operadora, nunca para esta loja.' },
+                    link: { titulo: 'Pagina de pagamento', detalhe: 'Voce escolhe a forma na pagina segura da operadora.' },
+                  };
+                  const texto = textos[meio];
+
+                  return (
+                    <label
+                      key={meio}
+                      className={cn(
+                        'flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 transition-colors',
+                        escolhido ? 'border-brand-accent/60 bg-brand-accent/10' : 'border-white/10 hover:border-white/25',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="meioDePagamento"
+                        value={meio}
+                        required
+                        checked={escolhido}
+                        onChange={() => set('meioDePagamento', meio)}
+                        className="mt-1 h-4 w-4 accent-brand-accent"
+                      />
+                      <span className="flex-1 text-sm">
+                        <span className="font-bold">{texto.titulo}</span>
+                        <span className="block text-xs text-gray-400">{texto.detalhe}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+
+                <p className="pt-1 text-xs text-gray-400">
+                  Voce paga na proxima tela, sem sair da loja. Nenhum dado de cartao passa por aqui.
+                </p>
+              </div>
+            )}
           </fieldset>
 
           {/* Transparencia no tratamento dos dados: LGPD art. 9 */}
@@ -2753,14 +2869,14 @@ const Checkout = ({
                   <span className="text-gray-300">
                     {item.quantity}x {item.name}
                   </span>
-                  <span className="font-bold">R$ {itemTotal(item).toFixed(2)}</span>
+                  <span className="font-bold">{moeda.format(itemTotal(item))}</span>
                 </li>
               ))}
             </ul>
             <div className="space-y-2 border-t border-white/10 pt-6">
               <div className="flex justify-between text-sm text-gray-300">
                 <span>Produtos</span>
-                <span className="font-bold">R$ {subtotal.toFixed(2)}</span>
+                <span className="font-bold">{moeda.format(subtotal)}</span>
               </div>
               <div className="flex justify-between text-sm text-gray-300">
                 <span>Frete</span>
@@ -2770,7 +2886,7 @@ const Checkout = ({
                     : freteSobConsulta.ativo
                     ? 'Sob consulta'
                     : formData.frete
-                    ? `R$ ${formData.frete.preco.toFixed(2)}`
+                    ? moeda.format(formData.frete.preco)
                     : cotandoFrete
                       ? 'Calculando...'
                       : 'Informe o CEP'}
@@ -2783,10 +2899,10 @@ const Checkout = ({
               )}
               <div className="flex justify-between pt-2 text-2xl font-bold">
                 <span>Total</span>
-                <span className="text-brand-accent">R$ {total.toFixed(2)}</span>
+                <span className="text-brand-accent">{moeda.format(total)}</span>
               </div>
               <p className="pt-2 text-xs text-gray-400">
-                O valor do frete e confirmado junto com o link de pagamento, antes de qualquer cobranca.
+                Este e o valor final, frete incluido. Nada e cobrado alem do que esta aqui.
               </p>
             </div>
           </div>
@@ -2796,6 +2912,248 @@ const Checkout = ({
   );
 };
 
+/** Botao de copiar com resposta visivel: sem ela ninguem sabe se copiou. */
+function BotaoCopiar({ texto, rotulo }: { texto: string; rotulo: string }) {
+  const [copiado, setCopiado] = useState(false);
+
+  useEffect(() => {
+    if (!copiado) return;
+    const t = window.setTimeout(() => setCopiado(false), 2500);
+    return () => window.clearTimeout(t);
+  }, [copiado]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        navigator.clipboard
+          ?.writeText(texto)
+          .then(() => setCopiado(true))
+          .catch(() => undefined);
+      }}
+      className="rounded-xl border border-brand-accent/50 bg-brand-accent/10 px-4 py-2 text-sm font-bold text-brand-accent transition-colors hover:bg-brand-accent/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+    >
+      {copiado ? 'Copiado!' : rotulo}
+    </button>
+  );
+}
+
+/**
+ * Tela de pagamento do pedido.
+ *
+ * Ate aqui a loja registrava o pedido e prometia um link por e-mail. Quem
+ * saiu do site sem pagar em boa parte nao volta, entao a cobranca passa a
+ * nascer no mesmo instante e o cliente paga sem sair da pagina.
+ *
+ * O pedido ja esta gravado antes desta tela abrir, de proposito: se o
+ * provedor estiver fora do ar, a venda nao se perde - ela aparece no painel
+ * sem cobranca, e a loja combina o pagamento por fora.
+ *
+ * A cobranca e gerada UMA vez. Recarregar devolve a mesma, porque o servidor
+ * guarda o que foi criado; duas chamadas nao viram dois boletos.
+ */
+function PagamentoDoPedido({
+  reference,
+  phone,
+  meio,
+  onPago,
+}: {
+  reference: string;
+  phone: string;
+  meio: MeioDePagamento;
+  onPago: () => void;
+}) {
+  const [cobranca, setCobranca] = useState<CobrancaNaTela | null>(null);
+  const [erro, setErro] = useState('');
+  const [carregando, setCarregando] = useState(true);
+
+  const pago = cobranca?.situacao === 'paid';
+
+  // Gera a cobranca uma vez, ao abrir a tela.
+  useEffect(() => {
+    let vivo = true;
+
+    fetch('/pagamento/cobrar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reference, phone, meio }),
+    })
+      .then(async (res) => {
+        const dados = await res.json().catch(() => ({}));
+        if (!vivo) return;
+
+        if (!res.ok) {
+          setErro(dados.message || 'Nao foi possivel gerar a cobranca.');
+          return;
+        }
+
+        setCobranca(dados.cobranca || null);
+      })
+      .catch(() => {
+        if (vivo) setErro('Falha de conexao ao gerar a cobranca.');
+      })
+      .finally(() => {
+        if (vivo) setCarregando(false);
+      });
+
+    return () => {
+      vivo = false;
+    };
+  }, [reference, phone, meio]);
+
+  // Enquanto nao pagou, pergunta de tempos em tempos. O PIX costuma cair em
+  // segundos e o cliente esta olhando a tela: esperar o e-mail seria pior.
+  // Para sozinho depois de meia hora - passou disso, ninguem esta mais ali.
+  useEffect(() => {
+    if (!cobranca || pago) return;
+
+    const comecou = Date.now();
+    const timer = window.setInterval(() => {
+      if (Date.now() - comecou > 30 * 60 * 1000) {
+        window.clearInterval(timer);
+        return;
+      }
+
+      fetch(`/pagamento/situacao?reference=${encodeURIComponent(reference)}&phone=${encodeURIComponent(phone)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((dados) => {
+          if (dados?.cobranca) setCobranca(dados.cobranca);
+        })
+        .catch(() => undefined);
+    }, 6000);
+
+    return () => window.clearInterval(timer);
+  }, [cobranca, pago, reference, phone]);
+
+  useEffect(() => {
+    if (pago) onPago();
+  }, [pago, onPago]);
+
+  if (carregando) {
+    return (
+      <div className="glass rounded-2xl p-6 text-center text-sm text-gray-300">Gerando a cobranca...</div>
+    );
+  }
+
+  if (erro) {
+    return (
+      <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-6 text-left">
+        <p className="text-sm font-bold text-amber-200">Pagamento online indisponivel</p>
+        <p className="mt-1 text-sm leading-relaxed text-gray-200">{erro}</p>
+        <p className="mt-2 text-sm leading-relaxed text-gray-300">
+          Seu pedido <span className="font-mono font-bold text-brand-accent">{reference}</span> esta registrado. A loja
+          entra em contato para combinar o pagamento.
+        </p>
+      </div>
+    );
+  }
+
+  if (!cobranca) return null;
+
+  if (pago) {
+    return (
+      <div className="rounded-2xl border border-emerald-400/40 bg-emerald-400/10 p-6 text-center">
+        <CheckCircle2 size={40} className="mx-auto mb-3 text-emerald-300" aria-hidden="true" />
+        <p className="text-lg font-bold text-emerald-200">Pagamento confirmado</p>
+        <p className="mt-1 text-sm text-gray-200">Ja estamos preparando seu pedido.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="glass rounded-2xl p-6 text-left">
+      {/* Mantem o leitor de tela a par: a confirmacao chega sozinha, sem
+          recarregar, e sem aviso ela passaria em silencio. */}
+      <p aria-live="polite" className="sr-only">
+        Aguardando a confirmacao do pagamento.
+      </p>
+
+      {cobranca.meio === 'pix' && (
+        <div className="space-y-4">
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Pague com PIX</p>
+
+          {cobranca.qrCodeBase64 && (
+            <img
+              src={`data:image/png;base64,${cobranca.qrCodeBase64}`}
+              alt="QR Code do PIX para pagamento"
+              className="mx-auto h-56 w-56 rounded-xl bg-white p-2"
+            />
+          )}
+
+          <div>
+            <p className="mb-2 text-xs uppercase tracking-widest text-gray-400">Ou use o copia-e-cola</p>
+            <p className="break-all rounded-xl border border-white/10 bg-white/[0.03] p-3 font-mono text-xs text-gray-300">
+              {cobranca.copiaECola}
+            </p>
+          </div>
+
+          <BotaoCopiar texto={cobranca.copiaECola} rotulo="Copiar codigo PIX" />
+
+          <p className="text-xs text-gray-400">
+            Assim que o banco confirmar, esta tela muda sozinha. Pode deixar aberta.
+          </p>
+        </div>
+      )}
+
+      {cobranca.meio === 'boleto' && (
+        <div className="space-y-4">
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Boleto gerado</p>
+
+          {cobranca.linhaDigitavel && (
+            <div>
+              <p className="mb-2 text-xs uppercase tracking-widest text-gray-400">Linha digitavel</p>
+              <p className="break-all rounded-xl border border-white/10 bg-white/[0.03] p-3 font-mono text-sm text-gray-200">
+                {cobranca.linhaDigitavel}
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            {cobranca.linhaDigitavel && <BotaoCopiar texto={cobranca.linhaDigitavel} rotulo="Copiar linha digitavel" />}
+            {cobranca.url && (
+              <a
+                href={cobranca.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-xl bg-brand-accent px-4 py-2 text-sm font-bold text-[#001529] transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+              >
+                Abrir o boleto
+              </a>
+            )}
+          </div>
+
+          {cobranca.vence && (
+            <p className="text-xs text-gray-400">
+              Vence em {new Date(cobranca.vence).toLocaleDateString('pt-BR')}. A producao comeca depois da compensacao,
+              que leva ate tres dias uteis.
+            </p>
+          )}
+        </div>
+      )}
+
+      {cobranca.meio === 'link' && (
+        <div className="space-y-4">
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Finalize o pagamento</p>
+          <p className="text-sm text-gray-300">
+            O pagamento acontece na pagina segura da operadora, onde voce escolhe a forma.
+          </p>
+          {cobranca.url && (
+            <a
+              href={cobranca.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block rounded-xl bg-brand-accent px-5 py-3 text-sm font-bold text-[#001529] transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+            >
+              Ir para o pagamento
+            </a>
+          )}
+          <p className="text-xs text-gray-400">Depois de pagar, esta tela se atualiza sozinha.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // --- Pedido confirmado ---
 
 const PedidoConfirmado = ({
@@ -2803,24 +3161,45 @@ const PedidoConfirmado = ({
   company,
   onVoltar,
 }: {
-  pedido: { reference: string; total: number };
+  pedido: { reference: string; total: number; phone: string; meio: MeioDePagamento | '' };
   company: CompanyLegal;
   onVoltar: () => void;
 }) => {
+  const [pago, setPago] = useState(false);
+
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, []);
+
+  // Estavel: o PagamentoDoPedido chama isto de dentro de um efeito, e uma
+  // funcao nova a cada render faria o efeito rodar em loop.
+  const marcarPago = useCallback(() => setPago(true), []);
 
   return (
     <main id="conteudo" className="container mx-auto min-h-screen max-w-2xl px-6 pb-20 pt-32">
       <div className="glass rounded-[2rem] p-8 text-center md:p-12">
         <CheckCircle2 size={56} className="mx-auto mb-6 text-brand-accent" aria-hidden="true" />
 
-        <h1 className="text-3xl font-bold md:text-4xl">Pedido registrado</h1>
+        <h1 className="text-3xl font-bold md:text-4xl">{pago ? 'Pedido confirmado' : 'Pedido registrado'}</h1>
         <p className="mt-4 leading-relaxed text-gray-300">
-          Recebemos seu pedido. Em instantes enviamos ao seu e-mail o link de pagamento em ambiente seguro. A nota
-          fiscal chega por e-mail depois da confirmacao do pagamento.
+          {pago
+            ? 'Pagamento confirmado e pedido em producao. A nota fiscal chega por e-mail.'
+            : pedido.meio
+            ? 'Falta so o pagamento, logo abaixo. A nota fiscal chega por e-mail depois da confirmacao.'
+            : 'Recebemos seu pedido. A loja entra em contato para combinar o pagamento. A nota fiscal chega por e-mail depois da confirmacao.'}
         </p>
+
+        {/* O pagamento vem antes dos dados do pedido: e o que falta fazer. */}
+        {pedido.meio && (
+          <div className="mt-8">
+            <PagamentoDoPedido
+              reference={pedido.reference}
+              phone={pedido.phone}
+              meio={pedido.meio}
+              onPago={marcarPago}
+            />
+          </div>
+        )}
 
         <dl className="mt-8 space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-left">
           <div className="flex items-center justify-between gap-4">
@@ -2829,7 +3208,7 @@ const PedidoConfirmado = ({
           </div>
           <div className="flex items-center justify-between gap-4">
             <dt className="text-sm text-gray-400">Total dos produtos</dt>
-            <dd className="font-bold">R$ {pedido.total.toFixed(2)}</dd>
+            <dd className="font-bold">{moeda.format(pedido.total)}</dd>
           </div>
         </dl>
 
@@ -3524,7 +3903,12 @@ export default function App() {
   const [askConsent, setAskConsent] = useState(() => readConsent() === null);
   const [enviandoPedido, setEnviandoPedido] = useState(false);
   const [erroPedido, setErroPedido] = useState('');
-  const [pedidoConfirmado, setPedidoConfirmado] = useState<{ reference: string; total: number } | null>(null);
+  const [pedidoConfirmado, setPedidoConfirmado] = useState<{
+    reference: string;
+    total: number;
+    phone: string;
+    meio: MeioDePagamento | '';
+  } | null>(null);
 
   /** A escolhida, seja ela uma categoria de cima ou uma subcategoria. */
   const categoriaAtual =
@@ -3897,7 +4281,14 @@ export default function App() {
         .catch(() => undefined);
 
       setCart([]);
-      setPedidoConfirmado({ reference: dados.reference, total: Number(dados.total) || 0 });
+      setPedidoConfirmado({
+        reference: dados.reference,
+        total: Number(dados.total) || 0,
+        // Telefone e meio seguem junto: a tela de pagamento prova com eles
+        // que o pedido e de quem esta olhando, e sabe o que desenhar.
+        phone: checkoutData.phone,
+        meio: checkoutData.meioDePagamento,
+      });
       setCurrentPage('pedido-confirmado');
     } catch {
       setErroPedido('Falha de conexao. Confira sua internet e tente novamente.');

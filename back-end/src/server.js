@@ -32,6 +32,7 @@ const integrationRoutes = require("./routes/integrationRoutes");
 const systemRoutes = require("./routes/systemRoutes");
 const shippingRoutes = require("./routes/shippingRoutes");
 const freteRoutes = require("./routes/freteRoutes");
+const pagamentoRoutes = require("./routes/pagamentoRoutes");
 const webhookRoutes = require("./routes/webhookRoutes");
 const storageRoutes = require("./routes/storageRoutes");
 const whatsappRoutes = require("./routes/whatsappRoutes");
@@ -202,6 +203,12 @@ app.use("/api/whatsapp", whatsappRoutes);
 // mora aqui e nao atravessa para o lado exposto. Tem limite proprio, mais
 // apertado, porque cada cotacao e uma chamada paga a um terceiro.
 app.use("/frete", freteRoutes);
+
+// Pagamento do pedido da loja. Publica pelo mesmo motivo do frete: as
+// credenciais da Cielo e da Asaas moram aqui, cifradas, e nao atravessam.
+// Quem pede prova ser dono do pedido com referencia + telefone, o mesmo par
+// do acompanhamento. Limites proprios ficam dentro do arquivo.
+app.use("/pagamento", pagamentoRoutes);
 
 // Conta do cliente da loja. Publica como o frete, e pelo mesmo motivo: o
 // cadastro do cliente mora deste lado, e e o mesmo que o PDV usa - duas

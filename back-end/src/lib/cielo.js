@@ -230,7 +230,10 @@ async function criarPix(pedido) {
     // O PIX nao tem pagina: o que o cliente usa e o copia-e-cola e a imagem.
     paymentUrl: "",
     copiaECola: pagamento.QrCodeString || "",
-    qrCodeBase64: pagamento.QrcodeBase64Image || "",
+    // QrCodeBase64Image, com C maiusculo em "Code": a documentacao escreve
+    // "QrcodeBase64Image" e o campo nunca chegava. Conferido contra a
+    // resposta real do sandbox.
+    qrCodeBase64: pagamento.QrCodeBase64Image || "",
     status: SITUACOES[pagamento.Status] || "pending",
     statusCielo: pagamento.Status,
   };

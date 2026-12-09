@@ -71,13 +71,14 @@ const UPLOADS_URL = process.env.UPLOADS_URL || 'http://127.0.0.1:3333';
 
 // Rotas do backend expostas atraves deste servidor (API e imagens de produtos).
 const STORE_ROUTES = ['/api'];
-// As imagens, a cotacao de frete e a conta do cliente vem do sistema interno,
-// nao da loja. O frete porque e la que mora o token do Melhor Envio, e ele nao
-// atravessa para este lado; a conta porque o cadastro do cliente e o mesmo que
-// o balcao usa - duas fichas fariam quem compra na loja fisica nao encontrar a
-// compra na propria conta. O que passa por aqui continua sendo so o que o
-// visitante digitou.
-const UPLOAD_ROUTES = ['/uploads', '/frete', '/conta'];
+// As imagens, a cotacao de frete, a conta do cliente e o pagamento vem do
+// sistema interno, nao da loja. O frete porque e la que mora o token do Melhor
+// Envio, e ele nao atravessa para este lado; o pagamento pelo mesmo motivo,
+// com as credenciais da Cielo e da Asaas; a conta porque o cadastro do cliente
+// e o mesmo que o balcao usa - duas fichas fariam quem compra na loja fisica
+// nao encontrar a compra na propria conta. O que passa por aqui continua sendo
+// so o que o visitante digitou.
+const UPLOAD_ROUTES = ['/uploads', '/frete', '/conta', '/pagamento'];
 
 /**
  * Dominio do servidor de arquivos, quando o suporte liga o SFTP no painel.

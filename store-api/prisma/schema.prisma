@@ -113,6 +113,20 @@ model StoreOrder {
   paymentUrl    String?
   paymentStatus String    @default("pending")
   paidAt        DateTime?
+
+  /// Qual provedor gerou a cobranca ("cielo_payments", "asaas_payments") e
+  /// por qual meio ("pix", "boleto", "cartao"). Sem gravar isto, consultar
+  /// ou cancelar depois vira adivinhacao assim que houver mais de um
+  /// provedor ativo - e o estorno iria para a conta errada.
+  paymentProvider String @default("")
+  paymentMethod   String @default("")
+
+  /// O que o cliente precisa ver para pagar: copia-e-cola e QR do PIX,
+  /// linha digitavel e codigo de barras do boleto. Fica gravado porque a
+  /// cobranca e gerada uma vez so - recarregar a pagina nao pode criar
+  /// outra, nem deixar o cliente sem o codigo.
+  paymentDetails   Json?
+  paymentExpiresAt DateTime?
   invoiceId     String?
   invoiceUrl    String?
   invoiceStatus String    @default("none")

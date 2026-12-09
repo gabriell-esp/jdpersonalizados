@@ -1,0 +1,243 @@
+// Pagamento do pedido da loja, feito na hora do checkout.
+//
+// Esta e a segunda rota publica do sistema interno, pelo mesmo motivo da
+// cotacao de frete: as credenciais da Cielo e da Asaas moram AQUI, cifradas
+// em Integracoes, e nao podem atravessar para o lado exposto. A loja manda a
+// referencia do pedido; quem fala com o provedor e este lado.
+//
+// Como se prova que o pedido e de quem esta pedindo:
+//
+//   referencia + telefone, o mesmo par que o acompanhamento do pedido ja
+//   usa. So a referencia nao bastaria - ela e curta e sequencial o bastante
+//   para alguem tentar na sorte, e a cobranca de um estranho apareceria na
+//   tela dele com nome e valor.
+//
+// O que o navegador NUNCA decide: o valor. Ele vem do pedido gravado. Aceitar
+// o total do navegador seria deixar qualquer um comprar por um real.
+
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const { storeDb } = require("../lib/storeDb");
+const { consultarCobranca, gerarCobranca, provedorAtivo } = require("../lib/cobranca");
+
+const router = express.Router();
+
+const soDigitos = (valor) => String(valor || "").replace(/\D/g, "");
+
+// Gerar cobranca custa uma chamada ao provedor e cria documento de verdade.
+// Limite curto, por IP: nao e uma rota para se martelar.
+const limite = rateLimit({
+  windowMs: 60 * 1000,
+  limit: Number(process.env.PAGAMENTO_LIMITE_POR_MINUTO || 12),
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Muitas tentativas seguidas. Aguarde um instante." },
+});
+
+// Consultar e barato e o navegador repete enquanto a tela do PIX esta aberta.
+const limiteDeConsulta = rateLimit({
+  windowMs: 60 * 1000,
+  limit: Number(process.env.PAGAMENTO_CONSULTA_POR_MINUTO || 120),
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Muitas consultas seguidas." },
+});
+
+/**
+ * Acha o pedido conferindo referencia + telefone.
+ *
+ * Devolve sempre o mesmo recado quando nao bate, seja porque a referencia nao
+ * existe ou porque o telefone e outro: dizer qual dos dois errou entrega a
+ * quem esta tentando adivinhar a informacao de que a referencia existe.
+ */
+async function pedidoDoCliente(loja, reference, phone) {
+  const referencia = String(reference || "").trim().toUpperCase();
+  const telefone = soDigitos(phone);
+
+  if (!referencia || telefone.length < 10) {
+    throw Object.assign(new Error("Informe o codigo do pedido e o telefone."), { status: 400 });
+  }
+
+  const pedido = await loja.storeOrder.findUnique({ where: { reference: referencia } });
+
+  if (!pedido || soDigitos(pedido.phone) !== telefone) {
+    throw Object.assign(new Error("Pedido nao encontrado."), { status: 404 });
+  }
+
+  return pedido;
+}
+
+/** O que a loja mostra na tela, a partir do que esta gravado no pedido. */
+function cobrancaNaTela(pedido) {
+  const detalhes = pedido.paymentDetails || {};
+
+  return {
+    reference: pedido.reference,
+    total: Number(pedido.total),
+    meio: pedido.paymentMethod || "",
+    situacao: pedido.paymentStatus || "pending",
+    pagoEm: pedido.paidAt,
+    vence: pedido.paymentExpiresAt,
+    url: pedido.paymentUrl || "",
+    copiaECola: detalhes.copiaECola || "",
+    qrCodeBase64: detalhes.qrCodeBase64 || "",
+    linhaDigitavel: detalhes.linhaDigitavel || "",
+    codigoDeBarras: detalhes.codigoDeBarras || "",
+  };
+}
+
+/**
+ * Meios que o provedor ativo realmente entrega.
+ *
+ * A loja pergunta antes de desenhar o checkout: oferecer PIX numa conta que
+ * so faz boleto e prometer o que nao existe, e o cliente so descobre depois
+ * de fechar o pedido.
+ */
+router.get("/meios", limiteDeConsulta, async (_req, res) => {
+  try {
+    const provedor = await provedorAtivo();
+
+    if (!provedor) return res.json({ disponivel: false, meios: [] });
+
+    // A Cielo da API 3.0 entrega cada meio por uma chamada propria. A Asaas
+    // entrega uma pagina onde o proprio cliente escolhe - para a loja isso e
+    // um meio so, "link".
+    const meios = provedor === "cielo_payments" ? ["pix", "boleto"] : ["link"];
+
+    return res.json({ disponivel: true, provedor, meios });
+  } catch (error) {
+    console.error("[pagamento] meios:", error.message);
+    return res.status(500).json({ message: "Nao foi possivel consultar as formas de pagamento." });
+  }
+});
+
+/**
+ * Gera (ou devolve) a cobranca do pedido.
+ *
+ * Idempotente de proposito: recarregar a pagina do PIX nao pode criar uma
+ * segunda cobranca. Havendo cobranca do mesmo meio ainda viva, ela volta como
+ * esta; so um meio diferente gera outra.
+ */
+router.post("/cobrar", limite, async (req, res) => {
+  const loja = storeDb();
+  if (!loja) return res.status(503).json({ message: "A loja nao esta configurada." });
+
+  try {
+    const pedido = await pedidoDoCliente(loja, req.body?.reference, req.body?.phone);
+
+    if (pedido.paymentStatus === "paid") {
+      return res.json({ jaPago: true, cobranca: cobrancaNaTela(pedido) });
+    }
+
+    const meio = String(req.body?.meio || "").toLowerCase();
+    const meioValido = ["pix", "boleto", "link"].includes(meio) ? meio : "";
+
+    if (!meioValido) {
+      return res.status(400).json({ message: "Escolha como quer pagar." });
+    }
+
+    // Ja existe cobranca deste mesmo meio: devolve a que esta la. Gerar outra
+    // deixaria dois boletos do mesmo pedido circulando.
+    if (pedido.paymentId && pedido.paymentMethod === meioValido) {
+      return res.json({ cobranca: cobrancaNaTela(pedido) });
+    }
+
+    const resultado = await gerarCobranca(
+      {
+        reference: pedido.reference,
+        customerName: pedido.customerName,
+        customerEmail: pedido.customerEmail,
+        document: pedido.document,
+        documentType: pedido.documentType,
+        phone: pedido.phone,
+        total: Number(pedido.total),
+        postalCode: pedido.postalCode,
+        street: pedido.street,
+        number: pedido.number,
+        complement: pedido.complement,
+        district: pedido.district,
+        city: pedido.city,
+        uf: pedido.uf,
+      },
+      { forma: meioValido === "link" ? "" : meioValido }
+    );
+
+    const atualizado = await loja.storeOrder.update({
+      where: { id: pedido.id },
+      data: {
+        paymentId: resultado.paymentId || null,
+        paymentUrl: resultado.paymentUrl || "",
+        paymentProvider: resultado.provedor || "",
+        paymentMethod: meioValido,
+        paymentStatus: resultado.status === "paid" ? "paid" : "pending",
+        paymentExpiresAt: resultado.vencimento ? new Date(resultado.vencimento) : null,
+        paymentDetails: {
+          copiaECola: resultado.copiaECola || "",
+          qrCodeBase64: resultado.qrCodeBase64 || "",
+          linhaDigitavel: resultado.linhaDigitavel || "",
+          codigoDeBarras: resultado.codigoDeBarras || "",
+        },
+      },
+    });
+
+    return res.json({ cobranca: cobrancaNaTela(atualizado) });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+
+    if (error.notConfigured) {
+      console.error("[pagamento] sem provedor:", error.message);
+      return res.status(503).json({
+        message: "O pagamento online esta indisponivel no momento. Fale com a loja para combinar.",
+      });
+    }
+
+    console.error("[pagamento] cobrar:", error.message);
+    return res.status(502).json({ message: "Nao foi possivel gerar a cobranca agora." });
+  }
+});
+
+/**
+ * Situacao da cobranca.
+ *
+ * Le do pedido, que o webhook mantem em dia. Quando o webhook ainda nao
+ * chegou - e com PIX o cliente costuma olhar a tela antes disso - pergunta ao
+ * provedor e grava a resposta.
+ */
+router.get("/situacao", limiteDeConsulta, async (req, res) => {
+  const loja = storeDb();
+  if (!loja) return res.status(503).json({ message: "A loja nao esta configurada." });
+
+  try {
+    const pedido = await pedidoDoCliente(loja, req.query?.reference, req.query?.phone);
+
+    if (pedido.paymentStatus === "paid" || !pedido.paymentId) {
+      return res.json({ cobranca: cobrancaNaTela(pedido) });
+    }
+
+    let atual = pedido;
+
+    try {
+      const situacao = await consultarCobranca(pedido.paymentProvider, pedido.paymentId);
+
+      if (situacao.status === "paid" && pedido.paymentStatus !== "paid") {
+        atual = await loja.storeOrder.update({
+          where: { id: pedido.id },
+          data: { paymentStatus: "paid", paidAt: new Date() },
+        });
+      }
+    } catch (erro) {
+      // O provedor fora do ar nao pode derrubar a tela do cliente: ele ainda
+      // tem o codigo do PIX na mao e o webhook continua vindo.
+      console.error("[pagamento] consulta ao provedor:", erro.message);
+    }
+
+    return res.json({ cobranca: cobrancaNaTela(atual) });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+
+    console.error("[pagamento] situacao:", error.message);
+    return res.status(500).json({ message: "Nao foi possivel consultar o pagamento." });
+  }
+});
+
+module.exports = router;
