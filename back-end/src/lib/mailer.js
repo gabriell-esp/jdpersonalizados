@@ -189,12 +189,35 @@ function recuperacaoDeSenhaDoCliente(nome, link, minutos) {
   return layout("Redefinir sua senha", corpo);
 }
 
+/**
+ * Recuperacao de senha de quem trabalha no painel.
+ *
+ * Separado do e-mail do cliente de proposito: quem recebe este aqui tem acesso
+ * a pedidos, precos e dados de cliente, entao o texto avisa o que fazer quando
+ * o pedido nao partiu da pessoa - no da loja isso seria alarme falso.
+ */
+function recuperacaoDeSenhaDoPainel(nome, link, minutos) {
+  const corpo = `
+    <p>Ola, ${escapeHtml(nome)}!</p>
+    <p>Recebemos um pedido para redefinir a sua senha do painel da JD Personalizacoes. Se foi voce, e so clicar no botao abaixo:</p>
+    ${botao(link, "Criar uma senha nova")}
+    <p style="color:#6b7a8c;font-size:13px">
+      O link vale ${escapeHtml(minutos)} minutos e so pode ser usado uma vez.
+      Se nao foi voce quem pediu, ignore esta mensagem: sua senha atual continua
+      valendo. Mas avise o responsavel pelo sistema, porque alguem digitou o seu
+      e-mail na tela de acesso.
+    </p>`;
+
+  return layout("Redefinir sua senha do painel", corpo);
+}
+
 module.exports = {
   cobrancaDaVenda,
   confirmationEmail,
   invoiceEmail,
   paymentEmail,
   recuperacaoDeSenhaDoCliente,
+  recuperacaoDeSenhaDoPainel,
   sendEmail,
   verificarSmtp,
 };

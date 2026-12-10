@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const prisma = require("../lib/prisma");
+const { sendEmail, recuperacaoDeSenhaDoPainel } = require("../lib/mailer");
 
 const RESET_WINDOW_MINUTES = 60;
 const MIN_PASSWORD_LENGTH = 8;
@@ -22,6 +23,31 @@ function validatePassword(password) {
 }
 
 /**
+ * Cria o pedido de redefinicao e devolve o link. Nao responde nada sozinha:
+ * quem chama decide o que fazer com o link, e e ai que mora a diferenca entre
+ * mandar por e-mail e mostrar na tela.
+ */
+async function gerarLink(user) {
+  // Um pedido novo invalida os anteriores
+  await prisma.passwordReset.updateMany({
+    where: { userId: user.id, usedAt: null },
+    data: { usedAt: new Date() },
+  });
+
+  const token = crypto.randomBytes(32).toString("hex");
+
+  await prisma.passwordReset.create({
+    data: {
+      userId: user.id,
+      tokenHash: hashToken(token),
+      expiresAt: new Date(Date.now() + RESET_WINDOW_MINUTES * 60 * 1000),
+    },
+  });
+
+  return `${dashboardBaseUrl()}/recuperar-senha?token=${token}`;
+}
+
+/**
  * Pede a redefinicao. A resposta e sempre a mesma, exista o usuario ou nao:
  * assim a tela nao vira um descobridor de e-mails cadastrados.
  */
@@ -38,42 +64,75 @@ async function requestReset(req, res) {
 
     if (!user || !user.isActive) return res.json(genericResponse);
 
-    // Um pedido novo invalida os anteriores
-    await prisma.passwordReset.updateMany({
-      where: { userId: user.id, usedAt: null },
-      data: { usedAt: new Date() },
+    const resetLink = await gerarLink(user);
+
+    // O link sai daqui so pela caixa de e-mail do dono da conta.
+    //
+    // Esta rota e publica: qualquer um na internet digita um e-mail alheio
+    // nela. Devolver o link na resposta - como se fazia aqui ate agora quando
+    // nao havia SMTP - entregava o painel inteiro a quem soubesse o e-mail do
+    // administrador. Quem precisa do link na mao e o suporte, e para ele existe
+    // a rota autenticada (gerarLinkParaUsuario).
+    const envio = await sendEmail({
+      to: user.email,
+      subject: "Redefinicao de senha do painel",
+      html: recuperacaoDeSenhaDoPainel(user.name || user.email, resetLink, RESET_WINDOW_MINUTES),
     });
 
-    const token = crypto.randomBytes(32).toString("hex");
-    await prisma.passwordReset.create({
-      data: {
-        userId: user.id,
-        tokenHash: hashToken(token),
-        expiresAt: new Date(Date.now() + RESET_WINDOW_MINUTES * 60 * 1000),
-      },
-    });
-
-    const resetLink = `${dashboardBaseUrl()}/recuperar-senha?token=${token}`;
-
-    // Sem SMTP configurado o link volta para quem pediu pelo painel do suporte.
-    // Em producao, com e-mail ligado, ele vai apenas para a caixa do usuario.
-    const emailConfig = await prisma.emailConfig.findFirst().catch(() => null);
-    const canSendEmail = Boolean(emailConfig?.smtpHost && emailConfig?.smtpUser);
-
-    if (canSendEmail) {
-      console.log(`[senha] link de redefinicao gerado para ${email} (envio por e-mail pendente de implementacao)`);
-      return res.json(genericResponse);
+    // Falha de envio tambem nao muda a resposta: dizer "nao consegui enviar"
+    // ja confirmaria que o e-mail existe. Fica no log do servidor, que e onde
+    // alguem com acesso a maquina pode agir.
+    if (!envio.sent) {
+      console.error(`[senha] recuperacao de ${email} nao saiu: ${envio.reason}`);
     }
 
-    return res.json({
-      ...genericResponse,
-      resetLink,
-      warning:
-        "Servidor de e-mail nao configurado: entregue este link ao usuario por um canal seguro. Ele vale 1 hora e so pode ser usado uma vez.",
-    });
+    return res.json(genericResponse);
   } catch (error) {
     console.error(error);
     return res.json(genericResponse);
+  }
+}
+
+/**
+ * Link de redefinicao gerado pelo suporte, para entregar a pessoa por um canal
+ * de confianca.
+ *
+ * E a porta de saida para quando o e-mail nao resolve: SMTP fora do ar, caixa
+ * errada no cadastro, ou alguem que perdeu o acesso ao proprio e-mail. Aqui
+ * devolver o link e seguro porque quem pede ja entrou no painel e tem a
+ * permissao de mexer em usuarios - exatamente o que faltava na rota publica.
+ */
+async function gerarLinkParaUsuario(req, res) {
+  try {
+    const id = String(req.params.id || "").trim();
+    if (!id) return res.status(400).json({ message: "Usuario invalido." });
+
+    const user = await prisma.user.findUnique({ where: { id } });
+    if (!user) return res.status(404).json({ message: "Usuario nao encontrado." });
+
+    if (!user.isActive) {
+      return res.status(400).json({
+        message: "Usuario desativado. Reative a conta antes de redefinir a senha.",
+      });
+    }
+
+    const resetLink = await gerarLink(user);
+
+    console.log(
+      `[senha] ${req.user.email || req.user.username || "suporte"} gerou link de redefinicao para ${user.email}`,
+    );
+
+    return res.json({
+      message: `Link gerado para ${user.name || user.email}.`,
+      resetLink,
+      expiraEmMinutos: RESET_WINDOW_MINUTES,
+      aviso:
+        "Entregue este link a pessoa por um canal seguro. Ele vale " +
+        `${RESET_WINDOW_MINUTES} minutos e so pode ser usado uma vez.`,
+    });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "Erro interno ao gerar o link." });
   }
 }
 
@@ -157,4 +216,4 @@ async function changePassword(req, res) {
   }
 }
 
-module.exports = { applyReset, changePassword, checkReset, requestReset };
+module.exports = { applyReset, changePassword, checkReset, gerarLinkParaUsuario, requestReset };

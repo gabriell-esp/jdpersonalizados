@@ -1,4 +1,5 @@
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const { SUPPORT_MASTER_USER, acceptInvite, getInvite, login } = require("../controllers/authController");
 const {
   applyReset,
@@ -72,9 +73,22 @@ router.get("/invite/:token", getInvite);
 router.post("/invite/:token/accept", acceptInvite);
 
 // Recuperacao de senha
-router.post("/password/forgot", requestReset);
-router.get("/password/reset/:token", checkReset);
-router.post("/password/reset/:token", applyReset);
+//
+// Teto de tentativas: estas tres sao as unicas rotas de senha abertas na
+// internet. Sem ele, "esqueci minha senha" vira uma metralhadora de e-mail na
+// caixa de quem trabalha aqui, e a tela do token aceita chute atras de chute
+// ate acertar um link valido.
+const limiteDeSenha = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.SENHA_LIMITE_POR_QUARTO_DE_HORA || 10),
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Muitas tentativas. Espere alguns minutos e tente de novo." },
+});
+
+router.post("/password/forgot", limiteDeSenha, requestReset);
+router.get("/password/reset/:token", limiteDeSenha, checkReset);
+router.post("/password/reset/:token", limiteDeSenha, applyReset);
 router.post("/password/change", authMiddleware, changePassword);
 
 module.exports = router;

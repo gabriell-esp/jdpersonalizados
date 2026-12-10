@@ -5,6 +5,7 @@ const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const permissionMiddleware = require("../middlewares/permissionMiddleware");
 const { normalizePercent } = require("./roleRoutes");
+const { gerarLinkParaUsuario } = require("../controllers/passwordController");
 
 const router = express.Router();
 const INTERNAL_ROLES = ["admin", "seller"];
@@ -222,6 +223,17 @@ router.delete("/invites/:id", authMiddleware, permissionMiddleware("users.manage
  * Deixar a comissao em branco faz valer a do cargo, para o lojista ajustar
  * a equipe inteira de uma vez e so abrir excecao para quem precisa.
  */
+// Destravar quem perdeu a senha e nao consegue pelo e-mail.
+//
+// Fica aqui, e nao em authRoutes, porque e trabalho de quem administra
+// usuarios: exige login e a mesma permissao de criar e mexer em conta.
+router.post(
+  "/:id/senha/link",
+  authMiddleware,
+  permissionMiddleware("users.manage"),
+  gerarLinkParaUsuario,
+);
+
 router.patch("/:id/cargo", authMiddleware, permissionMiddleware("users.manage"), async (req, res) => {
   try {
     const { id } = req.params;

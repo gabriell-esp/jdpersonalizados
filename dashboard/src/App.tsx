@@ -8314,6 +8314,39 @@ function UserManagement({
     }
   };
 
+  /**
+   * Destrava quem perdeu a senha e nao consegue pelo e-mail.
+   *
+   * O link sai na area de transferencia, nao na tela, para nao ficar exposto
+   * no monitor do balcao enquanto a pessoa e atendida.
+   */
+  const gerarLinkDeSenha = async (usuario: AdminUser) => {
+    if (!window.confirm(`Gerar um link de nova senha para ${usuario.name}? O link vale 1 hora e so pode ser usado uma vez.`)) {
+      return;
+    }
+
+    setMessage('');
+
+    try {
+      const dados = (await apiCargos(`/users/${usuario.id}/senha/link`, { method: 'POST' })) as {
+        resetLink?: string;
+        aviso?: string;
+      };
+
+      if (!dados.resetLink) throw new Error('O servidor nao devolveu o link.');
+
+      try {
+        await navigator.clipboard.writeText(dados.resetLink);
+        setCopyToast('Link de nova senha copiado. Entregue a pessoa por um canal seguro.');
+      } catch {
+        setInviteLink(dados.resetLink);
+        setMessage(dados.aviso || 'Copie o link abaixo e entregue a pessoa.');
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Nao foi possivel gerar o link.');
+    }
+  };
+
   const cancelarConvite = async (convite: AdminUser) => {
     if (!convite.inviteId) return;
     if (!window.confirm('Cancelar este convite? O link deixa de funcionar.')) return;
@@ -8609,14 +8642,25 @@ function UserManagement({
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => openUserEditor(user)}
-                        className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-accent/20 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10 md:justify-self-end"
-                        aria-label={`Editar ${user.name}`}
-                      >
-                        <Pencil size={16} />
-                      </button>
+                      <div className="flex gap-2 md:justify-self-end">
+                        <button
+                          type="button"
+                          onClick={() => gerarLinkDeSenha(user)}
+                          className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 text-white/50 transition hover:border-brand-accent/60 hover:text-brand-accent"
+                          aria-label={`Gerar link de nova senha para ${user.name}`}
+                          title="Gerar link de nova senha"
+                        >
+                          <KeyRound size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openUserEditor(user)}
+                          className="flex h-10 w-10 items-center justify-center rounded-xl border border-brand-accent/20 text-brand-accent transition hover:border-brand-accent hover:bg-brand-accent/10"
+                          aria-label={`Editar ${user.name}`}
+                        >
+                          <Pencil size={16} />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -14580,6 +14624,268 @@ function InviteAcceptPage() {
   );
 }
 
+/**
+ * Recuperacao de senha de quem trabalha no painel.
+ *
+ * Uma tela para os dois momentos, porque e a mesma jornada: sem token na URL
+ * ela pede o e-mail; com token, ela cria a senha nova. Separar em duas rotas
+ * so daria mais um caminho para alguem se perder no meio.
+ */
+function RecuperarSenhaPage() {
+  const token = new URLSearchParams(window.location.search).get('token') || '';
+
+  const [email, setEmail] = useState('');
+  const [senha, setSenha] = useState('');
+  const [confirmacao, setConfirmacao] = useState('');
+  const [mostrarSenha, setMostrarSenha] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [conferindoLink, setConferindoLink] = useState(Boolean(token));
+  const [linkValido, setLinkValido] = useState(false);
+  const [mensagem, setMensagem] = useState('');
+  const [deuCerto, setDeuCerto] = useState(false);
+
+  // Conferir antes de mostrar o formulario evita a pior cena: a pessoa digita
+  // a senha nova duas vezes para so entao descobrir que o link venceu.
+  useEffect(() => {
+    if (!token) return;
+
+    fetch(`/auth/password/reset/${token}`)
+      .then(async (resposta) => {
+        const dados = (await resposta.json().catch(() => ({}))) as { message?: string };
+        if (!resposta.ok) throw new Error(dados.message || 'Link invalido ou expirado.');
+        setLinkValido(true);
+      })
+      .catch((erro) => {
+        setMensagem(erro instanceof Error ? erro.message : 'Link invalido ou expirado.');
+      })
+      .finally(() => setConferindoLink(false));
+  }, [token]);
+
+  const pedirLink = async (evento: React.FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+    setEnviando(true);
+    setMensagem('');
+
+    try {
+      const resposta = await fetch('/auth/password/forgot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+
+      const dados = (await resposta.json().catch(() => ({}))) as { message?: string };
+      if (!resposta.ok) throw new Error(dados.message || 'Nao foi possivel enviar o e-mail.');
+
+      setDeuCerto(true);
+      setMensagem(dados.message || 'Se o e-mail estiver cadastrado, enviaremos as instrucoes.');
+    } catch (erro) {
+      setMensagem(erro instanceof Error ? erro.message : 'Nao foi possivel enviar o e-mail.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  const salvarSenha = async (evento: React.FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+    setMensagem('');
+
+    if (senha.length < 8) {
+      setMensagem('A senha deve ter pelo menos 8 caracteres.');
+      return;
+    }
+
+    if (senha !== confirmacao) {
+      setMensagem('As senhas informadas nao conferem.');
+      return;
+    }
+
+    setEnviando(true);
+
+    try {
+      const resposta = await fetch(`/auth/password/reset/${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: senha }),
+      });
+
+      const dados = (await resposta.json().catch(() => ({}))) as { message?: string };
+      if (!resposta.ok) throw new Error(dados.message || 'Nao foi possivel redefinir a senha.');
+
+      setDeuCerto(true);
+      setMensagem(dados.message || 'Senha redefinida.');
+      window.setTimeout(() => {
+        window.location.href = '/';
+      }, 1800);
+    } catch (erro) {
+      setMensagem(erro instanceof Error ? erro.message : 'Nao foi possivel redefinir a senha.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  const criandoSenha = Boolean(token);
+
+  return (
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#050505] px-6 py-10 font-sans text-white">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,194,0,0.12),transparent_30%),radial-gradient(circle_at_80%_10%,rgba(0,255,204,0.08),transparent_24%),linear-gradient(135deg,rgba(0,21,41,0.96),rgba(0,0,0,0.92))]" />
+      <div className="absolute inset-x-0 bottom-0 h-px bg-brand-accent/30" />
+
+      <motion.section
+        initial={{ opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="glass relative z-10 w-full max-w-md overflow-hidden rounded-[2.5rem] p-6 sm:p-10"
+      >
+        <img src={companyLogo} alt="JD Personalizacoes" className="mb-6 h-16 w-auto object-contain" />
+
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-accent/15 text-brand-accent">
+          <KeyRound size={24} />
+        </div>
+
+        <div className="mb-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">Acesso ao painel</div>
+        <h2 className="text-3xl font-black uppercase tracking-tight">
+          {criandoSenha ? 'Nova senha' : 'Recuperar senha'}
+        </h2>
+
+        {!criandoSenha && (
+          <form onSubmit={pedirLink} noValidate className="mt-6 space-y-5">
+            <p className="text-sm leading-relaxed text-white/45">
+              Informe o e-mail da sua conta. Enviaremos um link para voce criar uma senha nova.
+            </p>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">E-mail</span>
+              <div className="relative">
+                <Mail className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                <input
+                  required
+                  type="email"
+                  value={email}
+                  onChange={(evento) => setEmail(evento.target.value)}
+                  disabled={deuCerto}
+                  className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent disabled:opacity-50"
+                  placeholder="seu@email.com"
+                />
+              </div>
+            </label>
+
+            <AdminButton type="submit" disabled={enviando || deuCerto} className="h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
+              {deuCerto ? <CheckCircle2 size={16} /> : <Mail size={16} />}
+              {enviando ? 'Enviando' : deuCerto ? 'E-mail enviado' : 'Enviar link'}
+            </AdminButton>
+
+            {deuCerto && (
+              <p className="text-xs leading-relaxed text-white/40">
+                O link vale 1 hora e so pode ser usado uma vez. Nao chegou? Confira a caixa
+                de spam, ou peca para o responsavel pelo sistema gerar um link para voce.
+              </p>
+            )}
+          </form>
+        )}
+
+        {criandoSenha && (
+          <form onSubmit={salvarSenha} noValidate className="mt-6 space-y-5">
+            <p className="text-sm leading-relaxed text-white/45">
+              {conferindoLink
+                ? 'Conferindo o link...'
+                : linkValido
+                  ? 'Escolha a senha que voce vai usar daqui em diante.'
+                  : 'Este link nao vale mais. Peca um novo na tela de recuperacao.'}
+            </p>
+
+            {linkValido && !deuCerto && (
+              <>
+                <label className="block space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Nova senha</span>
+                  <div className="relative">
+                    <LockKeyhole className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                    <input
+                      required
+                      type={mostrarSenha ? 'text' : 'password'}
+                      value={senha}
+                      onChange={(evento) => setSenha(evento.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-12 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                      placeholder="Pelo menos 8 caracteres"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMostrarSenha((atual) => !atual)}
+                      className="absolute right-3 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-white/35 transition hover:bg-white/5 hover:text-white"
+                      aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
+                    >
+                      {mostrarSenha ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                </label>
+
+                <label className="block space-y-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white/40">Confirmar senha</span>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-white/30" size={18} />
+                    <input
+                      required
+                      type={mostrarSenha ? 'text' : 'password'}
+                      value={confirmacao}
+                      onChange={(evento) => setConfirmacao(evento.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 pl-12 pr-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                      placeholder="Repita a senha"
+                    />
+                  </div>
+                </label>
+              </>
+            )}
+
+            <AdminButton
+              type="submit"
+              disabled={enviando || deuCerto || conferindoLink || !linkValido}
+              className="h-12 w-full disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {deuCerto ? <CheckCircle2 size={16} /> : <ShieldCheck size={16} />}
+              {enviando ? 'Salvando' : deuCerto ? 'Senha trocada' : 'Salvar senha'}
+            </AdminButton>
+          </form>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            window.location.href = '/';
+          }}
+          className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/10 text-xs font-black uppercase text-white/50 transition hover:border-white/25 hover:text-white"
+        >
+          <ArrowLeft size={15} />
+          Voltar ao login
+        </button>
+      </motion.section>
+
+      <Presence>
+        {mensagem && (
+          <motion.div
+            initial={{ opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            className={cn(
+              'fixed bottom-6 right-6 z-50 flex max-w-sm items-start gap-3 rounded-2xl p-4 pr-5 shadow-[0_20px_70px_rgba(0,0,0,0.25)] backdrop-blur-xl',
+              deuCerto
+                ? 'border border-green-400/25 bg-green-500/15 text-green-100'
+                : 'border border-red-400/25 bg-red-500/15 text-red-100',
+            )}
+          >
+            <div className={cn('mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-white', deuCerto ? 'bg-green-500' : 'bg-red-500')}>
+              {deuCerto ? <CheckCircle2 size={16} /> : <LockKeyhole size={16} />}
+            </div>
+            <div>
+              <div className={cn('text-[10px] font-black uppercase tracking-[0.2em]', deuCerto ? 'text-green-200/70' : 'text-red-200/70')}>
+                {deuCerto ? 'Tudo certo' : 'Aviso'}
+              </div>
+              <div className="mt-1 text-sm font-bold leading-relaxed">{mensagem}</div>
+            </div>
+          </motion.div>
+        )}
+      </Presence>
+    </div>
+  );
+}
+
 function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -14725,6 +15031,16 @@ function LoginPage({ onLogin }: { onLogin: (token: string, user?: AdminUser) => 
             {isSubmitting ? 'Entrando' : 'Acessar painel'}
           </AdminButton>
 
+          <button
+            type="button"
+            onClick={() => {
+              window.location.href = '/recuperar-senha';
+            }}
+            className="w-full text-center text-[11px] font-black uppercase tracking-widest text-white/35 transition hover:text-brand-accent"
+          >
+            Esqueci minha senha
+          </button>
+
         </form>
       </motion.section>
 
@@ -14859,6 +15175,7 @@ const TelaDeAtualizacaoDoPainel = ({ estado }: { estado: AtualizacaoEmCurso }) =
 
 export default function App() {
   const isInviteRoute = window.location.pathname === '/invite';
+  const isRecuperarSenhaRoute = window.location.pathname === '/recuperar-senha';
   const atualizacao = useAtualizacaoDoSistema();
   const [mostrarLoginNaAtualizacao, setMostrarLoginNaAtualizacao] = useState(false);
   const [authToken, setAuthToken] = useState(() => getAuthToken());
@@ -14876,7 +15193,7 @@ export default function App() {
   const [query, setQuery] = useState('');
 
   useEffect(() => {
-    if (isInviteRoute) return;
+    if (isInviteRoute || isRecuperarSenhaRoute) return;
 
     if (!authToken) {
       clearStoredAuthToken();
@@ -14947,7 +15264,7 @@ export default function App() {
     return () => {
       isCurrent = false;
     };
-  }, [authToken, isInviteRoute]);
+  }, [authToken, isInviteRoute, isRecuperarSenhaRoute]);
 
   useEffect(() => {
     if (!authToken || isCheckingAuth) return;
@@ -15099,6 +15416,10 @@ export default function App() {
 
   if (isInviteRoute) {
     return <InviteAcceptPage />;
+  }
+
+  if (isRecuperarSenhaRoute) {
+    return <RecuperarSenhaPage />;
   }
 
   // Quem ainda nao entrou veria o login falhar sem explicacao, porque o
