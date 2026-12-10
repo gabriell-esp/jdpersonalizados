@@ -138,8 +138,35 @@ async function request(caminho, { metodo = "GET", corpo, leitura = false } = {})
   return dados;
 }
 
+/**
+ * Endereco da loja, para quando o pedido nao tem um.
+ *
+ * Retirada no balcao nao pede endereco ao cliente - e o boleto da Cielo exige
+ * um, senao recusa a cobranca inteira. O endereco do cadastro da empresa
+ * resolve: num pedido de retirada, a loja e mesmo onde a compra acontece.
+ */
+async function enderecoDaLoja() {
+  const empresa = await prisma.companyConfig
+    .findFirst({ orderBy: { createdAt: "desc" } })
+    .catch(() => null);
+
+  if (!empresa?.cep || !empresa?.address) return null;
+
+  return {
+    Street: String(empresa.address).slice(0, 255),
+    // Endereco sem numero e comum, e o boleto nao pode cair por isso.
+    Number: String(empresa.number || "S/N").slice(0, 15),
+    Complement: String(empresa.complement || "").slice(0, 50),
+    ZipCode: soDigitos(empresa.cep).slice(0, 8),
+    District: String(empresa.district || "").slice(0, 50),
+    City: String(empresa.city || "").slice(0, 50),
+    State: String(empresa.uf || "").slice(0, 2),
+    Country: "BRA",
+  };
+}
+
 /** O bloco Customer, montado do pedido. A Cielo recusa sem ele. */
-function compradorDoPedido(pedido) {
+function compradorDoPedido(pedido, { reserva = null } = {}) {
   const documento = soDigitos(pedido.document);
 
   const comprador = {
@@ -162,6 +189,8 @@ function compradorDoPedido(pedido) {
       State: String(pedido.uf || "").slice(0, 2),
       Country: "BRA",
     };
+  } else if (reserva) {
+    comprador.Address = reserva;
   }
 
   return comprador;
@@ -181,11 +210,20 @@ async function criarBoleto(pedido, { diasParaVencer = 5 } = {}) {
     .toISOString()
     .slice(0, 10);
 
+  // Sem endereco nenhum a Cielo responde "Customer Address is required", que
+  // nao diz ao lojista o que fazer. Melhor dizer aqui.
+  const reserva = await enderecoDaLoja();
+  if (!pedido.postalCode && !reserva) {
+    throw new Error(
+      "O boleto precisa de um endereco. Preencha o endereco da empresa no cadastro para cobrir os pedidos de retirada na loja.",
+    );
+  }
+
   const dados = await request("/1/sales/", {
     metodo: "POST",
     corpo: {
       MerchantOrderId: referenciaLimpa(pedido.reference),
-      Customer: compradorDoPedido(pedido),
+      Customer: compradorDoPedido(pedido, { reserva }),
       Payment: {
         Type: "Boleto",
         Amount: emCentavos(pedido.total),
@@ -219,11 +257,14 @@ async function criarBoleto(pedido, { diasParaVencer = 5 } = {}) {
  * sempre pendente (12): a Cielo nao simula o pagamento de PIX.
  */
 async function criarPix(pedido) {
+  // Mesma rede do boleto. Nao esta provado que o PIX exige endereco - o
+  // sandbox estava fora na hora de conferir -, mas se exigir, a retirada no
+  // balcao cairia igual, e mandar o endereco da loja nao custa nada.
   const dados = await request("/1/sales/", {
     metodo: "POST",
     corpo: {
       MerchantOrderId: referenciaLimpa(pedido.reference),
-      Customer: compradorDoPedido(pedido),
+      Customer: compradorDoPedido(pedido, { reserva: await enderecoDaLoja() }),
       Payment: { Type: "Pix", Amount: emCentavos(pedido.total) },
     },
   });
