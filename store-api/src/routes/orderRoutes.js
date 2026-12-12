@@ -48,19 +48,35 @@ function onlyDigits(value) {
  * _fbp e _fbc sao os cookies do proprio pixel, e so existem se o visitante
  * aceitou os cookies de marketing: quem recusou chega aqui sem eles, e e
  * assim que tem de ser.
+ *
+ * marketingConsent e o que decide se a venda pode ser avisada a Meta pelo
+ * servidor. Ele tem de ser gravado aqui porque quem confirma o pagamento
+ * depois e um webhook, que nao sabe nada do navegador - e sem isso gravado
+ * o envio aconteceria para quem recusou os cookies. Nao confundir com
+ * marketingOptIn, que e outra coisa: aquele e o "quero receber novidades",
+ * sobre e-mail e WhatsApp, e nao sobre rastreamento.
  */
 function contextoDoNavegador(req, body) {
   const texto = (valor, limite) => String(valor || "").trim().slice(0, limite);
 
+  const consentiu = body.marketingConsent === true;
+
   const contexto = {
+    // So estritamente true conta como sim: ausente, nulo ou qualquer outra
+    // coisa e nao. Consentimento nao se presume.
+    marketingConsent: consentiu,
     userAgent: texto(req.headers["user-agent"], 500),
     sourceUrl: texto(body.sourceUrl || req.headers.referer, 500),
     fbp: texto(body.fbp, 200),
     fbc: texto(body.fbc, 200),
   };
 
-  // Nada util: melhor NULL do que um objeto de campos vazios no banco.
-  return Object.values(contexto).some(Boolean) ? contexto : undefined;
+  // Sem consentimento nada disto serve para o que foi coletado, entao nao
+  // fica gravado: guardar o user agent de quem recusou rastreamento seria
+  // justamente o que ele recusou.
+  if (!consentiu) return { marketingConsent: false };
+
+  return contexto;
 }
 
 const TETO_DO_FRETE = 9999;

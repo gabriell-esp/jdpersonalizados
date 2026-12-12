@@ -64,6 +64,25 @@ async function configuracao() {
  * evento como o mesmo que o navegador mandou e nao contar a venda duas vezes.
  */
 async function enviarCompra(pedido) {
+  // O mesmo consentimento que liga o pixel no navegador decide aqui.
+  //
+  // Sem este portao a Conversions API seria uma volta por fora do banner de
+  // cookies: o visitante clica em "recusar", o pixel nao carrega, ele ve que
+  // nao esta sendo rastreado - e o servidor manda o e-mail e o telefone dele
+  // para a Meta assim que o pagamento entra. Hash nao resolve isso: o
+  // proposito do hash e justamente a Meta reconhecer a pessoa.
+  //
+  // Vale so o true gravado no checkout. Pedido sem o campo (os de antes
+  // desta mudanca) nao conta como sim: consentimento nao se presume, e sem
+  // contexto a Meta recusaria o evento de qualquer forma.
+  const contexto = pedido.trackingContext || {};
+
+  if (contexto.marketingConsent !== true) {
+    return { enviado: false, motivo: "Cliente nao aceitou cookies de marketing." };
+  }
+
+  // Depois do portao, de proposito: sem consentimento nem o banco e
+  // consultado, e a regra fica testavel sem subir nada.
   const config = await configuracao();
   if (!config) return { enviado: false, motivo: "Conversions API nao configurada." };
 
@@ -74,13 +93,8 @@ async function enviarCompra(pedido) {
   if (email) usuario.em = [email];
   if (telefone) usuario.ph = [telefone];
 
-  // Guardado no checkout, que e a unica hora em que existe: quem confirma o
-  // pagamento depois e um webhook, sem navegador do outro lado.
-  //
-  // Nada daqui vai cifrado, e isso e exigencia da Meta: user agent, fbp e
-  // fbc entram em claro. Sao os unicos campos assim.
-  const contexto = pedido.trackingContext || {};
-
+  // Nada do contexto vai cifrado, e isso e exigencia da Meta: user agent,
+  // fbp e fbc entram em claro. Sao os unicos campos assim.
   if (contexto.userAgent) usuario.client_user_agent = contexto.userAgent;
   if (contexto.fbp) usuario.fbp = contexto.fbp;
   if (contexto.fbc) usuario.fbc = contexto.fbc;

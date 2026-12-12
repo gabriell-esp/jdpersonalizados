@@ -4826,9 +4826,12 @@ export default function App() {
       marketingOptIn: checkoutData.marketingOptIn,
       // Recado do cliente. O servidor corta em 500 e e ele quem manda.
       notes: checkoutData.observacoes,
-      // Para o aviso de venda que o servidor manda a Meta. Os cookies so
-      // existem se a pessoa aceitou os cookies de marketing; quem recusou
-      // manda vazio, e e assim que tem de ser.
+      // Para o aviso de venda que o servidor manda a Meta. O mesmo
+      // consentimento que liga o pixel aqui no navegador decide se o
+      // servidor pode avisar: sem ele nada sai daqui para a Meta, nem o
+      // e-mail cifrado. Os cookies _fbp/_fbc, alias, so existem se a pessoa
+      // aceitou - quem recusou manda vazio de qualquer jeito.
+      marketingConsent: Boolean(consent?.marketing),
       sourceUrl: window.location.href,
       fbp: lerCookie('_fbp'),
       fbc: lerCookie('_fbc'),
