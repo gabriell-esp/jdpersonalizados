@@ -220,6 +220,26 @@ async function buildItems(rawItems) {
     const lineTotal = Number((unitPrice * quantity).toFixed(2));
     subtotal += lineTotal;
 
+    // Peca gravada e peca unica: uma personalizacao para cada uma.
+    //
+    // Com quantidade maior que um numa linha gravada, o pedido diz "duas
+    // facas" e guarda um nome so. Quem produz nao tem como saber se sao duas
+    // iguais ou se o segundo nome se perdeu no caminho - e isso so aparece
+    // depois da peca gravada, quando nao tem mais volta. A loja ja manda uma
+    // linha por peca; isto aqui e para valer mesmo que nao mande.
+    const gravado = Boolean(
+      (raw.personalization && String(raw.personalization).trim()) ||
+        (raw.artworkUrl && String(raw.artworkUrl).trim())
+    );
+
+    if (gravado && quantity > 1) {
+      const erro = new Error(
+        `${product.name}: peca personalizada vai uma por linha, para cada uma ter a sua gravacao.`
+      );
+      erro.statusCode = 400;
+      throw erro;
+    }
+
     items.push({
       productId: product.id,
       sku: product.sku,

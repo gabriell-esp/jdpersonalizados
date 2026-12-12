@@ -68,7 +68,19 @@ const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
  * que nao sao iguais. Mas duas entradas identicas viradas duas linhas
  * parecem erro da loja, entao essas somam.
  */
+const temGravacao = (item: { personalization?: CartItem['personalization'] }) =>
+  Boolean(
+    item.personalization?.text?.trim() ||
+      item.personalization?.artworkPath ||
+      item.personalization?.predefinedArtName
+  );
+
 const mesmaLinhaDoCarrinho = (a: CartItem, b: CartItem) =>
+  // Peca gravada nunca se junta com outra, nem com uma gravacao identica:
+  // cada peca tem a sua, e somar quantidade apagaria a diferenca entre
+  // "duas iguais" e "a segunda gravacao se perdeu".
+  !temGravacao(a) &&
+  !temGravacao(b) &&
   a.id === b.id &&
   (a.variantId || null) === (b.variantId || null) &&
   (a.personalization?.text || '') === (b.personalization?.text || '') &&
@@ -2003,11 +2015,21 @@ const CartItemRow: React.FC<{
           )}
 
           <div className="mt-3 flex items-center justify-between gap-2">
-            <QuantidadeCampo
-              valor={item.quantity}
-              onChange={(q) => onUpdateQuantity(index, q)}
-              max={estoqueDisponivel(item) || undefined}
-            />
+            {/* Peca gravada vai uma por linha. Aumentar a quantidade aqui
+                multiplicaria a MESMA gravacao, e o pedido chegaria dizendo
+                "duas facas" com um nome so - quem produz nao teria como
+                saber se sao duas iguais ou se o segundo nome se perdeu. */}
+            {temGravacao(item) ? (
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/50">
+                1 peça gravada
+              </span>
+            ) : (
+              <QuantidadeCampo
+                valor={item.quantity}
+                onChange={(q) => onUpdateQuantity(index, q)}
+                max={estoqueDisponivel(item) || undefined}
+              />
+            )}
             <div className="font-bold">{moeda.format(itemTotal(item))}</div>
           </div>
         </div>
@@ -4865,7 +4887,24 @@ export default function App() {
   // viaja no pedido continua sendo so o caminho da arte no servidor; a previa
   // fica aqui para o cliente ver o que escolheu.
   const updatePersonalization = (index: number, dados: CartItem['personalization']) => {
-    setCart((atual) => atual.map((item, i) => (i === index ? { ...item, personalization: dados } : item)));
+    setCart((atual) =>
+      atual.flatMap((item, i) => {
+        if (i !== index) return [item];
+
+        const gravado = { ...item, personalization: dados };
+
+        // Linha com varias pecas que acabou de ganhar gravacao: ela se
+        // reparte, uma peca por linha. O cliente pediu tres e continua com
+        // tres, mas agora pode dar um nome diferente a cada uma - que e o
+        // que ele ia querer ao gravar. Deixar as tres juntas mandaria para
+        // a producao "tres facas, um nome so".
+        if (item.quantity > 1 && temGravacao(gravado)) {
+          return Array.from({ length: item.quantity }, () => ({ ...gravado, quantity: 1 }));
+        }
+
+        return [gravado];
+      })
+    );
   };
 
   const handleCheckoutComplete = async (checkoutData: CheckoutFormData) => {
