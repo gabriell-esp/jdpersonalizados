@@ -223,10 +223,15 @@ router.post("/cobrar", limite, async (req, res) => {
     // cadastrada e o caso comum) ou quando o ambiente esta em sandbox com o
     // servico fora. Nos tres casos o certo e nao gravar nada e dizer que nao
     // deu, para a loja combinar o pagamento por fora.
+    //
+    // Cobranca que ja nasce paga passa direto: nao ha codigo para mostrar
+    // porque nao ha mais o que pagar, e barrar aqui recusaria um pedido que
+    // deu certo.
     const inutil =
-      (meioValido === "pix" && !resultado.copiaECola) ||
-      (meioValido === "boleto" && !resultado.linhaDigitavel && !resultado.paymentUrl) ||
-      (meioValido === "link" && !resultado.paymentUrl);
+      resultado.status !== "paid" &&
+      ((meioValido === "pix" && !resultado.copiaECola) ||
+        (meioValido === "boleto" && !resultado.linhaDigitavel && !resultado.paymentUrl) ||
+        (meioValido === "link" && !resultado.paymentUrl));
 
     if (inutil) {
       console.error(
