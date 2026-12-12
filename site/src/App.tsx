@@ -60,6 +60,21 @@ const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 // preco cheio, faixa por quantidade vence a promocao se for menor, e a
 // variacao escolhida soma seu acrescimo. Assim a vitrine nunca anuncia um
 // valor diferente do que sera cobrado (CDC art. 30).
+/**
+ * Duas entradas do carrinho sao a MESMA linha?
+ *
+ * Mesmo produto nao basta: variacao diferente e outro produto na pratica, e
+ * gravacao diferente e outra peca - somar quantidade ali juntaria encomendas
+ * que nao sao iguais. Mas duas entradas identicas viradas duas linhas
+ * parecem erro da loja, entao essas somam.
+ */
+const mesmaLinhaDoCarrinho = (a: CartItem, b: CartItem) =>
+  a.id === b.id &&
+  (a.variantId || null) === (b.variantId || null) &&
+  (a.personalization?.text || '') === (b.personalization?.text || '') &&
+  (a.personalization?.artworkPath || '') === (b.personalization?.artworkPath || '') &&
+  (a.personalization?.predefinedArtName || '') === (b.personalization?.predefinedArtName || '');
+
 // Cookie do pixel (_fbp / _fbc). Sem o pixel carregado nao existe, e entao
 // a compra e avisada a Meta so com o que o pedido ja tem.
 const lerCookie = (nome: string) => {
@@ -1431,11 +1446,13 @@ function PrazoDePersonalizacao({ dias, compacto = false }: { dias: number; compa
 const Personalizer = ({
   product,
   onAddToCart,
+  onAdicionarSemSair,
   onBack,
   prazoDePersonalizacao,
 }: {
   product: Product;
   onAddToCart: (item: CartItem) => void;
+  onAdicionarSemSair: (item: CartItem) => void;
   onBack: () => void;
   /** Dias de producao, vindos das Configuracoes. */
   prazoDePersonalizacao: number;
@@ -1505,8 +1522,8 @@ const Personalizer = ({
     }
   };
 
-  const handleFinish = () => {
-    onAddToCart({
+  /** O item com tudo que foi escolhido nesta tela. */
+  const montarItem = (): CartItem => ({
       ...product,
       quantity: 1,
       variantId: variantSelecionada?.id,
@@ -1520,8 +1537,10 @@ const Personalizer = ({
         artworkPath: permite.logo ? artePath || undefined : undefined,
         predefinedArtName: permite.logo ? selectedPredefinedArt?.name : undefined,
       }
-    });
-  };
+  });
+
+  const handleFinish = () => onAddToCart(montarItem());
+  const adicionarESeguir = () => onAdicionarSemSair(montarItem());
 
   return (
     <div className="min-h-screen pt-32 pb-20 container mx-auto px-6">
@@ -1767,8 +1786,17 @@ const Personalizer = ({
           <div className="mt-auto space-y-4">
             {product.isPersonalizable && <PrazoDePersonalizacao dias={prazoDePersonalizacao} />}
 
+            {/* Dois caminhos, como em qualquer loja grande: quem ja decidiu
+                vai para o carrinho, e quem quer levar outra variacao ou so
+                continuar olhando guarda esta e fica onde esta. Antes so
+                havia o primeiro, entao juntar duas pecas obrigava a voltar
+                da vitrine e abrir o produto de novo a cada uma. */}
+            <Button variant="outline" className="w-full h-14" onClick={adicionarESeguir}>
+              Adicionar ao carrinho <ShoppingCart size={18} />
+            </Button>
+
             <Button className="w-full h-16 shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
-              Comprar Agora <ShoppingCart size={20} />
+              Comprar Agora <ArrowRight size={20} />
             </Button>
             <div className="flex items-center justify-center gap-2 text-[10px] font-bold uppercase tracking-widest text-white/70">
               <CreditCard size={12} aria-hidden="true" /> Pagamento no ambiente do provedor
@@ -4776,6 +4804,55 @@ export default function App() {
     });
   };
 
+  /**
+   * Adiciona pela pagina do produto sem tirar a pessoa de la.
+   *
+   * O "Comprar agora" ao lado leva para o carrinho, que e o que faz sentido
+   * para quem ja decidiu. Mas quem quer levar duas variacoes, ou so guardar
+   * esta e continuar olhando, era obrigado a voltar da vitrine e abrir o
+   * produto de novo a cada peca.
+   *
+   * Diferente do botao da vitrine, aqui a escolha ja foi feita na tela -
+   * variacao e gravacao vem prontas no item.
+   */
+  const adicionarSemSair = (item: CartItem) => {
+    const limite = estoqueDisponivel(item);
+    const naLinha = cart.find((atual) => mesmaLinhaDoCarrinho(atual, item));
+
+    if (naLinha && limite > 0 && naLinha.quantity >= limite) {
+      setAvisoDoCarrinho(`Estoque de ${item.name} ja esta todo no carrinho`);
+      window.setTimeout(() => setAvisoDoCarrinho(''), 2200);
+      return;
+    }
+
+    setCart((atual) => {
+      const igual = atual.findIndex((linha) => mesmaLinhaDoCarrinho(linha, item));
+
+      if (igual >= 0) {
+        return atual.map((linha, i) =>
+          i === igual
+            ? {
+                ...linha,
+                quantity: limite > 0 ? Math.min(linha.quantity + item.quantity, limite) : linha.quantity + item.quantity,
+              }
+            : linha
+        );
+      }
+
+      return [...atual, item];
+    });
+
+    setAvisoDoCarrinho(`${item.name} no carrinho`);
+    window.setTimeout(() => setAvisoDoCarrinho(''), 2200);
+
+    rastrear('AddToCart', {
+      currency: 'BRL',
+      value: itemTotal(item),
+      content_name: item.name,
+      ...conteudoDoPixel([{ id: String(item.id), quantity: item.quantity, price: unitPrice(item) }]),
+    });
+  };
+
   const removeFromCart = (index: number) => {
     setCart((atual) => atual.filter((_, i) => i !== index));
   };
@@ -5104,6 +5181,7 @@ export default function App() {
               product={selectedProduct}
               onBack={irParaVitrine}
               onAddToCart={addToCart}
+              onAdicionarSemSair={adicionarSemSair}
               prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
             />
             <ProdutosRelacionados produto={selectedProduct} onAbrir={abrirProdutoPorSlug} />
