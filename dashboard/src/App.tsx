@@ -348,6 +348,12 @@ type ProductFormState = {
   isPersonalizable: boolean;
   /** nome | logo | ambos - o que o cliente pode personalizar. */
   personalizationMode: string;
+  /**
+   * Taxa de gravacao, por peca. Texto porque e campo de formulario, e
+   * vazio tem significado proprio: "usa o da categoria", que e diferente
+   * de zero ("aqui e de graca").
+   */
+  personalizationFee: string;
 };
 
 type UploadedProductImage = {
@@ -661,6 +667,7 @@ const initialProductForm: ProductFormState = {
   tags: '',
   isPersonalizable: false,
   personalizationMode: 'ambos',
+  personalizationFee: '',
 };
 
 const emptyPriceTierRow: PriceTierRow = { minQuantity: '', unitPrice: '' };
@@ -1387,6 +1394,9 @@ function CategoryManagement({
 }) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  // Texto, nao numero: vazio quer dizer "esta categoria nao cobra", e
+  // precisa ser distinguivel de zero.
+  const [taxaDeGravacao, setTaxaDeGravacao] = useState('');
   const [parentId, setParentId] = useState('');
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [categoryPendingDelete, setCategoryPendingDelete] = useState<Category | null>(null);
@@ -1439,6 +1449,7 @@ function CategoryManagement({
     setEditingCategory(null);
     setName('');
     setDescription('');
+    setTaxaDeGravacao('');
     setParentId('');
   };
 
@@ -1446,6 +1457,11 @@ function CategoryManagement({
     setEditingCategory(category);
     setName(category.name);
     setDescription(category.description || '');
+    setTaxaDeGravacao(
+      category.personalizationFee === null || category.personalizationFee === undefined
+        ? ''
+        : String(category.personalizationFee),
+    );
     setParentId(category.parentId || '');
     setMessage(`Editando ${category.name}.`);
   };
@@ -1462,7 +1478,7 @@ function CategoryManagement({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${getAuthToken()}`,
         },
-        body: JSON.stringify({ name, description, parentId }),
+        body: JSON.stringify({ name, description, parentId, personalizationFee: taxaDeGravacao }),
       });
       const data = (await response.json().catch(() => ({}))) as Category & { message?: string };
 
@@ -1600,6 +1616,24 @@ function CategoryManagement({
                 className="min-h-28 w-full resize-none rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
                 placeholder="Uso interno para organizar o catalogo"
               />
+            </label>
+
+            <label className="block space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                Taxa de personalizacao (R$ por peca)
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={taxaDeGravacao}
+                onChange={(event) => setTaxaDeGravacao(event.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                placeholder="Vazio: esta categoria nao cobra"
+              />
+              <p className="text-[10px] font-medium leading-relaxed text-white/35">
+                Vale para os produtos desta categoria que nao tiverem taxa propria. O produto sempre vence:
+                nele, vazio herda daqui e zero cobra nada. Subcategoria nao herda da categoria pai.
+              </p>
             </label>
 
             <div className="flex flex-col gap-3 sm:flex-row">
@@ -5351,6 +5385,12 @@ function ProductManagement({
       tags: (product.tags || []).join(', '),
       isPersonalizable: Boolean(product.isPersonalizable),
       personalizationMode: product.personalizationMode || 'ambos',
+      // Nulo volta como campo vazio, que e justamente "usa o da
+      // categoria". Virar '0' aqui mudaria o significado ao salvar de novo.
+      personalizationFee:
+        product.personalizationFee === null || product.personalizationFee === undefined
+          ? ''
+          : String(product.personalizationFee),
     });
     const productImages = (product.imageGallery && product.imageGallery.length > 0 ? product.imageGallery : product.images.map((url) => ({ alt: '', url }))).map(
       (image, index) => ({
@@ -5452,6 +5492,10 @@ function ProductManagement({
       mainImageUrl: mainImageUrl || uploadedImages[0]?.url || '',
       images: uploadedImages.map((image) => image.url),
       personalizationMode: form.personalizationMode,
+      // Vai como string mesmo, inclusive vazia: e o servidor que traduz
+      // vazio em nulo. Mandar 0 daqui diria "de graca" quando o lojista
+      // so nao preencheu.
+      personalizationFee: form.personalizationFee,
       personalizationArts: form.isPersonalizable
         ? personalizationArtImages.map((image, index) => ({
             name: image.originalName || `Arte ${index + 1}`,
@@ -6229,6 +6273,26 @@ function ProductManagement({
                     </div>
                     <p className={cn(hintClass, 'mt-2')}>
                       Vale para o produto inteiro. Cada variacao pode restringir ainda mais, na aba de variacoes.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className={fieldLabelClass} htmlFor="personalizationFee">
+                      Taxa de personalizacao (R$ por peca)
+                    </label>
+                    <input
+                      id="personalizationFee"
+                      type="text"
+                      inputMode="decimal"
+                      value={form.personalizationFee}
+                      onChange={(event) => updateField('personalizationFee', event.target.value)}
+                      placeholder="Deixe vazio para usar o da categoria"
+                      className={inputClass}
+                    />
+                    <p className={cn(hintClass, 'mt-2')}>
+                      Vazio nao e zero. Vazio usa a taxa da categoria; zero cobra nada nesta peca, mesmo que
+                      a categoria cobre. O valor a partir do qual a personalizacao sai de graca fica em
+                      Configuracoes, e vale para a loja toda.
                     </p>
                   </div>
 
@@ -8925,6 +8989,8 @@ type StoreConfig = {
   closedMessage: string;
   /** Dias entre fechar um pedido personalizado e ele sair para entrega. */
   personalizationDays: number;
+  /** A partir de quanto em produtos a gravacao sai de graca. Zero desliga. */
+  personalizationFreeAbove: number;
   /** Lembrete no WhatsApp para quem deixou o carrinho no checkout. */
   cartRecoveryEnabled: boolean;
   cartRecoveryMinutes: number;
@@ -9181,6 +9247,41 @@ function StoreStatusSettings({ onVoltar }: { onVoltar: () => void }) {
                 onClick={() => salvar({ personalizationDays: config.personalizationDays })}
               >
                 <Save size={16} /> Salvar o prazo
+              </AdminButton>
+            </div>
+          </div>
+
+          {/* A taxa de cada peca fica no produto (ou na categoria). Aqui so
+              o valor de sacola a partir do qual ela deixa de ser cobrada -
+              e um so para a loja inteira, senao um carrinho com produtos de
+              varias categorias teria limites concorrentes. */}
+          <div className="mt-6 space-y-3 rounded-3xl border border-white/5 bg-white/[0.02] p-6">
+            <h3 className={fieldLabelClass}>Personalizacao de graca a partir de</h3>
+            <p className={`${hintClass} -mt-1`}>
+              Quando o cliente fecha este valor em PRODUTOS, a loja para de cobrar a personalizacao do
+              pedido. O frete e as proprias taxas ficam de fora da conta. Zero desliga, e a loja nao promete
+              nada. A taxa de cada peca e cadastrada no produto, ou na categoria dele.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm font-bold text-white/45">R$</span>
+              <input
+                id="isencao-personalizacao"
+                type="number"
+                min={0}
+                step="0.01"
+                className={`${inputClass} w-36`}
+                value={config.personalizationFreeAbove}
+                onChange={(e) => setConfig({ ...config, personalizationFreeAbove: Number(e.target.value) })}
+              />
+
+              <AdminButton
+                variant="ghost"
+                className="h-12"
+                disabled={salvando}
+                onClick={() => salvar({ personalizationFreeAbove: config.personalizationFreeAbove })}
+              >
+                <Save size={16} /> Salvar a isencao
               </AdminButton>
             </div>
           </div>
@@ -14264,7 +14365,11 @@ function SellerApp({
           quantidade: 1,
           personalizado: Boolean(produto.isPersonalizable),
           personalizacao: '',
-          taxa: '',
+          // Ja vem preenchida com a taxa cadastrada no produto. Continua
+          // editavel: na venda de balcao o vendedor as vezes fecha outro
+          // valor, e tirar isso dele seria piorar o atendimento. O que
+          // mudou e que ele nao precisa mais lembrar do numero.
+          taxa: produto.personalizationFeeEfetiva ? String(produto.personalizationFeeEfetiva) : '',
           arteUrl: '',
           arteNome: '',
           enviandoArte: false,

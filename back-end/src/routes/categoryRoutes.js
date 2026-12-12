@@ -5,6 +5,14 @@ const roleMiddleware = require("../middlewares/roleMiddleware");
 const { slugify } = require("../lib/slug");
 const { publishCategories, publishProduct } = require("../lib/publishCatalog");
 
+/** Vazio vira nulo: "nao cobra" e diferente de "cobra zero". */
+function taxaDoCorpo(bruto) {
+  if (bruto === undefined || bruto === null || String(bruto).trim() === "") return null;
+
+  const valor = Number(String(bruto).replace(",", "."));
+  return Number.isFinite(valor) && valor >= 0 ? Number(valor.toFixed(2)) : null;
+}
+
 const router = express.Router();
 
 const categoryInclude = {
@@ -107,6 +115,9 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
   try {
     const name = String(req.body.name || "").trim();
     const description = String(req.body.description || "").trim();
+    // Padrao de gravacao da categoria. Vazio e NULO: "esta categoria nao
+    // cobra", que nao e a mesma coisa que cobrar zero num produto.
+    const taxaDeGravacao = taxaDoCorpo(req.body.personalizationFee);
 
     if (name.length < 2) {
       return res.status(400).json({ message: "Informe um nome de categoria com pelo menos 2 caracteres." });
@@ -132,6 +143,7 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
       data: {
         name,
         description,
+        personalizationFee: taxaDeGravacao,
         parentId,
         slug: await uniqueCategorySlug(name),
       },
@@ -151,6 +163,9 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
   try {
     const name = String(req.body.name || "").trim();
     const description = String(req.body.description || "").trim();
+    // Padrao de gravacao da categoria. Vazio e NULO: "esta categoria nao
+    // cobra", que nao e a mesma coisa que cobrar zero num produto.
+    const taxaDeGravacao = taxaDoCorpo(req.body.personalizationFee);
 
     if (name.length < 2) {
       return res.status(400).json({ message: "Informe um nome de categoria com pelo menos 2 caracteres." });
@@ -184,6 +199,7 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
       data: {
         name,
         description,
+        personalizationFee: taxaDeGravacao,
         parentId,
         slug: await uniqueCategorySlug(name, req.params.id),
       },

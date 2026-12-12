@@ -26,6 +26,10 @@ export interface Product {
   mainImageUrl?: string | null;
   imageGallery?: ProductImage[];
   isPersonalizable?: boolean;
+  /** Taxa de gravacao por peca, como esta cadastrada. Nulo: usa o da categoria. */
+  personalizationFee?: number | null;
+  /** A taxa que de fato vale, com a heranca ja resolvida. Para cobrar, nao para editar. */
+  personalizationFeeEfetiva?: number;
   personalizationMode?: string;
   personalizationArts?: ProductPersonalizationArt[];
   predefinedPersonalizationArts?: ProductPersonalizationArt[];
@@ -174,6 +178,8 @@ export interface Category {
   parentId?: string | null;
   parentName?: string | null;
   subcategoryCount?: number;
+  /** Taxa de gravacao padrao dos produtos desta categoria. Nulo: nao cobra. */
+  personalizationFee?: number | null;
   createdAt: string;
   updatedAt: string;
 }

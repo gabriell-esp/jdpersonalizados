@@ -15,6 +15,12 @@ export interface Product {
   images: string[];
   mainImageUrl?: string | null;
   isPersonalizable?: boolean;
+  /**
+   * Quanto se cobra para gravar, por unidade. Chega ja resolvida do sistema
+   * interno - produto, senao categoria, senao zero -, entao a loja nunca
+   * precisa saber que existe heranca.
+   */
+  personalizationFee?: number;
   /** O que pode ser personalizado: nome, logo ou ambos. */
   personalizationMode?: PersonalizationMode;
   personalizationArts?: ProductPersonalizationArt[];

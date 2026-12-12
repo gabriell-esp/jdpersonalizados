@@ -118,6 +118,13 @@ model Product {
   freightQuoteAbove   Int                         @default(0)
   mainImageUrl        String?
   isPersonalizable    Boolean                     @default(false)
+
+  /// Quanto se cobra para gravar esta peca, por unidade.
+  ///
+  /// Nulo nao e zero: nulo quer dizer "usa o da categoria", e zero quer
+  /// dizer "nesta aqui a gravacao e de graca". Sem essa diferenca nao
+  /// haveria como isentar um produto dentro de uma categoria que cobra.
+  personalizationFee  Decimal?                    @db.Decimal(10, 2)
   // O que o cliente pode personalizar: nome | logo | ambos. Vale para o
   // produto inteiro, e cada variacao pode restringir ainda mais.
   personalizationMode String                      @default("ambos")
@@ -229,6 +236,12 @@ model Category {
   name        String
   slug        String    @unique
   description String    @default("")
+
+  /// Taxa de gravacao para os produtos desta categoria, por unidade.
+  /// Vale para quem nao tem taxa propria. Nulo: a categoria nao cobra.
+  /// Nao herda da categoria pai - duas heranças encadeadas viram
+  /// adivinhacao na hora de explicar um preco ao cliente.
+  personalizationFee Decimal? @db.Decimal(10, 2)
   products    Product[]
   promocoes   Promotion[]
 
@@ -584,6 +597,14 @@ model StoreConfig {
   /// Aparece em destaque na loja: produto gravado nao sai no mesmo dia, e o
   /// cliente precisa saber disso antes de comprar, nao depois.
   personalizationDays Int @default(7)
+
+  /// A partir de quanto na sacola a gravacao sai de graca. Zero desliga.
+  ///
+  /// A conta olha o subtotal dos PRODUTOS, sem o frete e sem as proprias
+  /// taxas. Somar as taxas seria circular: elas empurrariam o pedido por
+  /// cima do limite, a isencao as tiraria, e o pedido voltaria para baixo
+  /// dele.
+  personalizationFreeAbove Decimal @default(0) @db.Decimal(10, 2)
   closedTitle   String  @default("Estamos preparando novidades")
   closedMessage String  @default("Nossa loja esta em manutencao e volta em breve. Fale com a gente pelo WhatsApp para fazer seu pedido.")
 

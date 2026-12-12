@@ -2,6 +2,7 @@ const prisma = require("./prisma");
 const { storeDb, isStoreConfigured } = require("./storeDb");
 const { configuracaoAtiva } = require("./storage");
 const { promocaoDoProduto, promocoesNoAr } = require("./promocoes");
+const { taxaDoProduto } = require("./taxaDePersonalizacao");
 
 // Campos que PODEM ir para a vitrine. Tudo o que nao esta aqui fica so no
 // sistema interno: preco de custo, estoque minimo, NCM, CEST, origem, dados do
@@ -77,6 +78,10 @@ function toPublished(product, promocoes = []) {
     })),
     isPersonalizable: product.isPersonalizable,
     personalizationMode: product.personalizationMode || "ambos",
+    // Ja resolvida aqui - produto, senao categoria, senao nada. A loja
+    // mostra este numero e a store-api refaz a mesma conta na hora de
+    // cobrar: o que a vitrine anuncia e o que vem na fatura.
+    personalizationFee: taxaDoProduto(product),
     weight: product.weight,
     freightQuoteAbove: product.freightQuoteAbove || 0,
     // Indicado que saiu de cartaz (inativo ou sem estoque) nao vai junto: a
@@ -507,6 +512,9 @@ async function publishStoreStatus() {
       // personalizavel e no carrinho. Vai junto com o estado porque e o
       // mesmo aviso: o que a loja promete a quem esta comprando agora.
       personalizationDays: config?.personalizationDays ?? 7,
+      // A partir de quanto na sacola a gravacao sai de graca. Zero desliga,
+      // e a loja nao mostra promessa nenhuma.
+      personalizationFreeAbove: Number(config?.personalizationFreeAbove || 0),
       // A loja precisa saber que existe retirada, e onde, para oferecer a
       // opcao no checkout. Endereco e horario de uma loja fisica sao
       // publicos - ja estao no rodape do site.

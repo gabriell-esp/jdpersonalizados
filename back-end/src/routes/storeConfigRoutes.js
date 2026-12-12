@@ -22,6 +22,7 @@ function mapConfig(config) {
     closedTitle: config.closedTitle,
     closedMessage: config.closedMessage,
     personalizationDays: config.personalizationDays,
+    personalizationFreeAbove: Number(config.personalizationFreeAbove || 0),
     cartRecoveryEnabled: config.cartRecoveryEnabled,
     cartRecoveryMinutes: config.cartRecoveryMinutes,
     cartRecoveryMessage: config.cartRecoveryMessage || MENSAGEM_PADRAO,
@@ -74,6 +75,17 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
       }
 
       dados.personalizationDays = Math.round(dias);
+    }
+
+    // A partir de quanto na sacola a gravacao sai de graca. Zero desliga.
+    if (req.body?.personalizationFreeAbove !== undefined) {
+      const limite = Number(String(req.body.personalizationFreeAbove).replace(",", "."));
+
+      if (!Number.isFinite(limite) || limite < 0) {
+        return res.status(400).json({ message: "O valor da isencao de personalizacao deve ser zero ou mais." });
+      }
+
+      dados.personalizationFreeAbove = Number(limite.toFixed(2));
     }
 
     if (req.body?.cartRecoveryEnabled !== undefined) {

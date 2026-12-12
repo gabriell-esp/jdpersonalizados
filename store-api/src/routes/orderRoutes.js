@@ -2,6 +2,7 @@ const crypto = require("crypto");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const prisma = require("../lib/prisma");
+const { gravacaoIsenta } = require("../lib/taxaDePersonalizacao");
 const { normalizeCustomerDocument } = require("../lib/documents");
 const { exigirVendasAbertas, storeStatus } = require("../lib/storeStatus");
 const { marcarRecuperado } = require("./cartRoutes");
@@ -250,13 +251,50 @@ async function buildItems(rawItems) {
       variantId: variant?.id || null,
       variantLabel: variant ? [variant.color, variant.size].filter(Boolean).join(" / ") : "",
       personalization: raw.personalization ? String(raw.personalization).trim().slice(0, 500) : "",
+      // Quanto custa gravar esta peca. Vem do catalogo publicado, nunca do
+      // navegador: o preco quem decide e o servidor. Fica guardado por
+      // item porque e assim que a nota e a conferencia o leem depois.
+      personalizationFee: gravado ? Number(Number(product.personalizationFee || 0).toFixed(2)) : 0,
       // Caminho devolvido pelo upload em /artes. So esse formato e aceito:
       // qualquer outra coisa que o cliente mande vira string vazia.
       artworkUrl: CAMINHO_DE_ARTE.test(String(raw.artworkUrl || "")) ? String(raw.artworkUrl) : "",
     });
   }
 
-  return { items, subtotal: Number(subtotal.toFixed(2)) };
+  const subtotalDosProdutos = Number(subtotal.toFixed(2));
+
+  // A isencao e decidida agora, depois de somar os produtos: o limite olha
+  // o subtotal SEM as taxas. Contar as taxas seria circular - elas
+  // empurrariam o pedido por cima do limite, a isencao as tiraria, e o
+  // pedido voltaria para baixo dele.
+  const limite = await limiteDeIsencao();
+  const isento = gravacaoIsenta(subtotalDosProdutos, limite);
+
+  let totalDasTaxas = 0;
+
+  for (const item of items) {
+    if (isento) item.personalizationFee = 0;
+
+    // Uma peca por linha ja e exigido acima, mas a conta nao se apoia
+    // nisso: se um dia a regra mudar, o valor continua certo.
+    item.personalizationTotal = Number((item.personalizationFee * item.quantity).toFixed(2));
+    item.lineTotal = Number((item.lineTotal + item.personalizationTotal).toFixed(2));
+    totalDasTaxas += item.personalizationTotal;
+  }
+
+  return {
+    items,
+    subtotal: Number((subtotalDosProdutos + totalDasTaxas).toFixed(2)),
+    subtotalDosProdutos,
+    totalDasTaxas: Number(totalDasTaxas.toFixed(2)),
+    gravacaoIsenta: isento,
+  };
+}
+
+/** O limite vem do mesmo ajuste publicado que a loja mostra na tela. */
+async function limiteDeIsencao() {
+  const ajuste = await prisma.storeSetting.findUnique({ where: { key: "status" } });
+  return Number(ajuste?.value?.personalizationFreeAbove || 0);
 }
 
 router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {

@@ -6,6 +6,7 @@ const { fetchCosmosCestByNcm } = require("../lib/cosmos");
 const { fetchIbptProductTax } = require("../lib/ibpt");
 const { slugify } = require("../lib/slug");
 const { publishAll, publishProduct, unpublishProduct } = require("../lib/publishCatalog");
+const { taxaDoProduto } = require("../lib/taxaDePersonalizacao");
 
 const router = express.Router();
 
@@ -139,6 +140,13 @@ function mapProduct(product) {
     ...product,
     category: categoryName,
     categoryName,
+    // A taxa que de fato vale, ja com a heranca resolvida. O
+    // personalizationFee cru continua indo junto (vem do ...product), e e
+    // ele que o formulario edita: la vazio PRECISA continuar vazio, senao
+    // salvar de novo gravaria a taxa da categoria no produto e a heranca
+    // se perderia em silencio. Esta aqui e para quem so quer cobrar - o
+    // PDV -, e nao para quem edita.
+    personalizationFeeEfetiva: taxaDoProduto(product),
     images: imageUrls,
     imageGallery: gallery,
     personalizationArts: product.personalizationArts || [],
@@ -279,6 +287,18 @@ function parseProductBody(body) {
   const promotionalPrice = body.promotionalPrice !== "" && body.promotionalPrice !== undefined ? Number(body.promotionalPrice) : null;
   const priceTiers = parsePriceTiers(body.priceTiers);
   const limiteDoFrete = Math.max(0, Math.floor(Number(body.freightQuoteAbove) || 0));
+
+  // Taxa de gravacao. Campo vazio vira NULO e nao zero: nulo quer dizer
+  // "usa o da categoria", zero quer dizer "aqui a gravacao e de graca".
+  // Tratar os dois como a mesma coisa tiraria do lojista a unica forma de
+  // isentar um produto dentro de uma categoria que cobra.
+  const taxaDeGravacao = (() => {
+    const bruto = body.personalizationFee;
+    if (bruto === undefined || bruto === null || String(bruto).trim() === "") return null;
+
+    const valor = Number(String(bruto).replace(",", "."));
+    return Number.isFinite(valor) && valor >= 0 ? Number(valor.toFixed(2)) : null;
+  })();
   const variants = parseVariants(body.variants, modoDePersonalizacao(body.personalizationMode));
   const weight = Number(body.weight ?? body.grossWeight);
   // Com grade cadastrada o estoque do produto e a soma das variacoes
@@ -330,6 +350,7 @@ function parseProductBody(body) {
     height,
     tags,
     freightQuoteAbove: limiteDoFrete,
+    personalizationFee: taxaDeGravacao,
     mainImageUrl,
     uniqueImages,
     personalizationArts,
@@ -505,6 +526,10 @@ router.post("/", authMiddleware, roleMiddleware(["admin", "seller"]), async (req
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
         personalizationMode: modoDePersonalizacao(body.personalizationMode),
+        // So faz sentido em produto gravavel: deixar a taxa num produto que
+        // nao grava seria um valor que nunca entra em conta nenhuma,
+        // esperando para confundir quem ligar a gravacao depois.
+        personalizationFee: Boolean(body.isPersonalizable) ? parsed.personalizationFee : null,
         categoryId: category.id,
         images: {
           create: parsed.uniqueImages.map((url, index) => ({
@@ -608,6 +633,10 @@ router.put("/:id", authMiddleware, roleMiddleware(["admin", "seller"]), async (r
         mainImageUrl: parsed.mainImageUrl,
         isPersonalizable: Boolean(body.isPersonalizable),
         personalizationMode: modoDePersonalizacao(body.personalizationMode),
+        // So faz sentido em produto gravavel: deixar a taxa num produto que
+        // nao grava seria um valor que nunca entra em conta nenhuma,
+        // esperando para confundir quem ligar a gravacao depois.
+        personalizationFee: Boolean(body.isPersonalizable) ? parsed.personalizationFee : null,
         categoryId: category.id,
         images: {
           deleteMany: {},

@@ -112,10 +112,35 @@ const unitPrice = (product: Product, quantity = 1, variant?: ProductVariant | nu
   return Number((escolhido + Number(variant?.priceDelta || 0)).toFixed(2));
 };
 
+/** So os produtos, sem a gravacao. E este valor que decide a isencao. */
 const itemTotal = (item: CartItem) =>
   Number((unitPrice(item, item.quantity, (item.variants || []).find((v) => v.id === item.variantId)) * item.quantity).toFixed(2));
 
 const cartTotal = (items: CartItem[]) => items.reduce((soma, item) => soma + itemTotal(item), 0);
+
+/**
+ * Quanto se cobra para gravar esta peca. Zero se ela nao leva gravacao.
+ *
+ * A taxa vem do catalogo publicado, ja resolvida (produto, senao
+ * categoria). A loja so mostra; quem cobra e o servidor, que refaz a mesma
+ * conta no fechamento do pedido.
+ */
+const taxaDoItem = (item: CartItem) =>
+  temGravacao(item) ? Math.max(0, Number(item.personalizationFee || 0)) * item.quantity : 0;
+
+/**
+ * A sacola chegou no valor que isenta a gravacao?
+ *
+ * Compara o subtotal dos PRODUTOS, sem as taxas. Somar as taxas seria
+ * circular: elas empurrariam a sacola por cima do limite, a isencao as
+ * tiraria, e o total ficaria piscando entre dois valores. Mesma regra do
+ * servidor, em taxaDePersonalizacao.js.
+ */
+const isentaDeGravacao = (items: CartItem[], limite: number) =>
+  limite > 0 && cartTotal(items) >= limite;
+
+const totalDasGravacoes = (items: CartItem[], limite: number) =>
+  isentaDeGravacao(items, limite) ? 0 : Number(items.reduce((soma, item) => soma + taxaDoItem(item), 0).toFixed(2));
 
 // --- Shared Components ---
 
@@ -1461,6 +1486,7 @@ const Personalizer = ({
   onAdicionarSemSair,
   onBack,
   prazoDePersonalizacao,
+  isencaoDeGravacao,
 }: {
   product: Product;
   onAddToCart: (item: CartItem) => void;
@@ -1468,6 +1494,8 @@ const Personalizer = ({
   onBack: () => void;
   /** Dias de producao, vindos das Configuracoes. */
   prazoDePersonalizacao: number;
+  /** A partir de quanto na sacola a gravacao sai de graca. Zero desliga. */
+  isencaoDeGravacao: number;
 }) => {
   const [text, setText] = useState('');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -1550,6 +1578,10 @@ const Personalizer = ({
         predefinedArtName: permite.logo ? selectedPredefinedArt?.name : undefined,
       }
   });
+
+  // O que esta tela cobraria para gravar, e se a pessoa pediu gravacao.
+  const taxaDaGravacao = Math.max(0, Number(product.personalizationFee || 0));
+  const vaiGravar = temGravacao(montarItem());
 
   const handleFinish = () => onAddToCart(montarItem());
   const adicionarESeguir = () => onAdicionarSemSair(montarItem());
@@ -1798,6 +1830,25 @@ const Personalizer = ({
           <div className="mt-auto space-y-4">
             {product.isPersonalizable && <PrazoDePersonalizacao dias={prazoDePersonalizacao} />}
 
+            {/* O preco da gravacao aparece aqui, onde a pessoa escolhe
+                grava-la, e nao so no carrinho: descobrir a taxa depois de
+                escrever o nome e descobrir tarde. Some quando a peca nao
+                leva gravacao - ai nao ha taxa nenhuma a cobrar. */}
+            {taxaDaGravacao > 0 && (
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs font-bold leading-relaxed text-white/70">
+                {vaiGravar ? (
+                  <>
+                    Personalização: <span className="text-brand-accent">+ {moeda.format(taxaDaGravacao)}</span> nesta peça.
+                  </>
+                ) : (
+                  <>Personalizar esta peça custa {moeda.format(taxaDaGravacao)}.</>
+                )}
+                {isencaoDeGravacao > 0 && (
+                  <> Em pedidos a partir de {moeda.format(isencaoDeGravacao)}, sai de graça.</>
+                )}
+              </div>
+            )}
+
             {/* Dois caminhos, como em qualquer loja grande: quem ja decidiu
                 vai para o carrinho, e quem quer levar outra variacao ou so
                 continuar olhando guarda esta e fica onde esta. Antes so
@@ -2030,7 +2081,14 @@ const CartItemRow: React.FC<{
                 max={estoqueDisponivel(item) || undefined}
               />
             )}
-            <div className="font-bold">{moeda.format(itemTotal(item))}</div>
+            <div className="text-right">
+              <div className="font-bold">{moeda.format(itemTotal(item))}</div>
+              {taxaDoItem(item) > 0 && (
+                <div className="text-[10px] font-bold uppercase tracking-widest text-white/50">
+                  + {moeda.format(taxaDoItem(item))} gravação
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -2168,6 +2226,7 @@ const Cart = ({
   onCheckout,
   onContinueShopping,
   prazoDePersonalizacao,
+  isencaoDeGravacao,
 }: {
   items: CartItem[];
   onRemove: (index: number) => void;
@@ -2177,8 +2236,15 @@ const Cart = ({
   onContinueShopping: () => void;
   /** Dias de producao, vindos das Configuracoes. */
   prazoDePersonalizacao: number;
+  /** A partir de quanto na sacola a gravacao sai de graca. Zero desliga. */
+  isencaoDeGravacao: number;
 }) => {
-  const total = cartTotal(items);
+  const produtos = cartTotal(items);
+  const gravacoes = totalDasGravacoes(items, isencaoDeGravacao);
+  const isento = isentaDeGravacao(items, isencaoDeGravacao);
+  const cobrariaGravacao = items.reduce((soma, item) => soma + taxaDoItem(item), 0);
+  const faltaParaIsentar = isencaoDeGravacao > 0 ? isencaoDeGravacao - produtos : 0;
+  const total = produtos + gravacoes;
   // Basta um item gravado para o pedido inteiro esperar a producao.
   const temPersonalizado = items.some((item) => item.personalization?.text || item.personalization?.imageUrl);
   // Acima do limite do cadastro a loja cota a entrega ela mesma. O aviso
@@ -2224,6 +2290,37 @@ const Cart = ({
           <p className="rounded-xl border border-brand-accent/30 bg-brand-accent/10 px-4 py-3 text-xs font-bold leading-relaxed text-brand-accent">
             Nesta quantidade o frete e cotado pela loja, direto com a transportadora, para sair mais barato.
             Combinamos a entrega com voce depois do pedido.
+          </p>
+        )}
+
+        {/* A gravacao so vira linha propria quando existe. Embutida no
+            total ela viraria "o preco subiu e eu nao sei por que". */}
+        {cobrariaGravacao > 0 && (
+          <>
+            <div className="flex items-center justify-between text-sm font-bold text-white/70">
+              <span>Produtos</span>
+              <span>{moeda.format(produtos)}</span>
+            </div>
+            <div className="flex items-center justify-between text-sm font-bold text-white/70">
+              <span>Personalização</span>
+              {isento ? (
+                <span className="text-emerald-300">
+                  <span className="mr-2 text-white/40 line-through">{moeda.format(cobrariaGravacao)}</span>
+                  grátis
+                </span>
+              ) : (
+                <span>{moeda.format(gravacoes)}</span>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Quanto falta para a gravacao sair de graca. So aparece com
+            gravacao na sacola: para quem nao esta gravando nada, isto seria
+            uma conta sobre um desconto que nao lhe diz respeito. */}
+        {cobrariaGravacao > 0 && !isento && faltaParaIsentar > 0 && (
+          <p className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-xs font-bold leading-relaxed text-emerald-200">
+            Faltam {moeda.format(faltaParaIsentar)} em produtos para a personalização sair de graça.
           </p>
         )}
 
@@ -2499,6 +2596,7 @@ const Checkout = ({
   formasDePagamento,
   cliente,
   prazoDePersonalizacao,
+  isencaoDeGravacao,
   retirada,
 }: {
   items: CartItem[];
@@ -2514,6 +2612,8 @@ const Checkout = ({
   cliente: ContaDoCliente | null;
   /** Dias de producao de item personalizado, vindos das Configuracoes. */
   prazoDePersonalizacao: number;
+  /** A partir de quanto na sacola a gravacao sai de graca. Zero desliga. */
+  isencaoDeGravacao: number;
   /** Null quando a loja nao oferece retirada no balcao. */
   retirada: RetiradaNaLoja | null;
 }) => {
@@ -2593,7 +2693,11 @@ const Checkout = ({
     });
   }, [opcoesDeFrete]);
 
-  const subtotal = cartTotal(items);
+  const produtos = cartTotal(items);
+  const gravacoes = totalDasGravacoes(items, isencaoDeGravacao);
+  const cobrariaGravacao = items.reduce((soma, item) => soma + taxaDoItem(item), 0);
+  const gravacaoIsentada = isentaDeGravacao(items, isencaoDeGravacao);
+  const subtotal = produtos + gravacoes;
   const total = subtotal + (formData.frete?.preco || 0);
   const isCnpj = formData.documentType === 'cnpj';
 
@@ -3142,8 +3246,28 @@ const Checkout = ({
             <div className="space-y-2 border-t border-white/10 pt-6">
               <div className="flex justify-between text-sm text-gray-300">
                 <span>Produtos</span>
-                <span className="font-bold">{moeda.format(subtotal)}</span>
+                <span className="font-bold">{moeda.format(produtos)}</span>
               </div>
+
+              {/* Linha propria: o cliente tem de ver o que esta pagando
+                  pela gravacao antes de confirmar, e nao so um total maior
+                  do que ele esperava. */}
+              {cobrariaGravacao > 0 && (
+                <div className="flex justify-between text-sm text-gray-300">
+                  <span>Personalização</span>
+                  {gravacaoIsentada ? (
+                    <span className="font-bold text-emerald-300">
+                      <span className="mr-2 font-normal text-gray-500 line-through">
+                        {moeda.format(cobrariaGravacao)}
+                      </span>
+                      grátis
+                    </span>
+                  ) : (
+                    <span className="font-bold">{moeda.format(gravacoes)}</span>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-between text-sm text-gray-300">
                 <span>Frete</span>
                 <span className="font-bold text-brand-accent">
@@ -4457,6 +4581,7 @@ export default function App() {
     closedMessage?: string;
     /** Dias de producao de produto personalizado, vindos do painel. */
     personalizationDays?: number;
+    personalizationFreeAbove?: number;
     /** Null quando a loja nao oferece retirada no balcao. */
     pickup?: RetiradaNaLoja | null;
   }>({ salesEnabled: true });
@@ -4617,6 +4742,7 @@ export default function App() {
           closedTitle?: string;
           closedMessage?: string;
           personalizationDays?: number;
+          personalizationFreeAbove?: number;
           pickup?: RetiradaNaLoja | null;
         }) =>
           setLojaStatus({
@@ -4624,6 +4750,7 @@ export default function App() {
             closedTitle: data?.closedTitle,
             closedMessage: data?.closedMessage,
             personalizationDays: Number(data?.personalizationDays ?? 0),
+            personalizationFreeAbove: Number(data?.personalizationFreeAbove ?? 0),
             pickup: data?.pickup || null,
           }),
       )
@@ -5222,6 +5349,7 @@ export default function App() {
               onAddToCart={addToCart}
               onAdicionarSemSair={adicionarSemSair}
               prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
+              isencaoDeGravacao={Number(lojaStatus.personalizationFreeAbove || 0)}
             />
             <ProdutosRelacionados produto={selectedProduct} onAbrir={abrirProdutoPorSlug} />
             <WhatsAppFlutuante company={company} produto={selectedProduct} />
@@ -5272,6 +5400,7 @@ export default function App() {
               formasDePagamento={formasDePagamento}
               cliente={conta.cliente}
               prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
+              isencaoDeGravacao={Number(lojaStatus.personalizationFreeAbove || 0)}
               retirada={lojaStatus.pickup || null}
             />
           </motion.div>
@@ -5298,6 +5427,7 @@ export default function App() {
                 onUpdateQuantity={updateQuantity}
                 onUpdatePersonalization={updatePersonalization}
                 prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
+              isencaoDeGravacao={Number(lojaStatus.personalizationFreeAbove || 0)}
                 onCheckout={() => {
                   setCartOpen(false);
                   setCurrentPage('checkout');
