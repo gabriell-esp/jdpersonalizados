@@ -468,6 +468,12 @@ type FeedbackPopup = {
 type MarketingSettingsFormState = {
   facebookPixelId: string;
   pixelEnabled: boolean;
+  /** Token da Conversions API. Digitado aqui, nunca devolvido pelo servidor. */
+  conversionsToken: string;
+  /** Mascara do token ja salvo, so para a tela dizer que existe. */
+  tokenMascarado?: string;
+  temToken?: boolean;
+  testEventCode: string;
 };
 
 type MarketingConfigResponse = Partial<MarketingSettingsFormState> & {
@@ -701,6 +707,10 @@ const initialEmailSettingsForm: EmailSettingsFormState = {
 const initialMarketingSettingsForm: MarketingSettingsFormState = {
   facebookPixelId: '',
   pixelEnabled: false,
+  conversionsToken: '',
+  tokenMascarado: '',
+  temToken: false,
+  testEventCode: '',
 };
 
 const initialCompanySettingsForm: CompanySettingsFormState = {
@@ -3472,7 +3482,25 @@ function OrderManagement({
                           </div>
                         )}
                         {Number(order.discount) > 0 && <div>Desconto: {currency.format(Number(order.discount))}</div>}
-                        {order.notes && <div>Observacoes: {order.notes}</div>}
+
+                        {/* O recado do cliente em destaque, e nao mais numa
+                            linha igual as outras.
+                            Quem produz precisa ver isto antes de comecar: um
+                            pedido de cor, um prazo, um ponto de entrega. Perdido
+                            entre desconto e frete, passava batido - e o erro so
+                            aparecia com a peca pronta.
+                            `whitespace-pre-line` guarda as quebras que a pessoa
+                            digitou no checkout. */}
+                        {order.notes && (
+                          <div className="mt-2 rounded-xl border border-amber-300/25 bg-amber-400/[0.07] px-3 py-2">
+                            <div className="mb-1 flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-amber-200/70">
+                              <MessageSquare size={11} aria-hidden="true" /> Recado do cliente
+                            </div>
+                            <p className="whitespace-pre-line text-xs font-bold leading-relaxed text-amber-50">
+                              {order.notes}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -10748,7 +10776,11 @@ function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
   const marca = situacoesDoWhatsApp[situacao] || situacoesDoWhatsApp.desligado;
 
   return (
-    <section className="glass rounded-[2rem] p-6 lg:p-8">
+    // `max-w-5xl`: num monitor largo o cartao ia de ponta a ponta e o pouco
+    // conteudo ficava boiando, com o titulo num canto e o texto no outro.
+    // Com a largura presa, titulo, situacao e botoes voltam a ler como um
+    // bloco so.
+    <section className="glass mx-auto w-full max-w-5xl rounded-[2rem] p-6 lg:p-8">
       <button
         type="button"
         onClick={onVoltar}
@@ -10757,29 +10789,33 @@ function ConexaoDoWhatsApp({ onVoltar }: { onVoltar: () => void }) {
         <ChevronLeft size={14} /> Voltar
       </button>
 
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-        <div>
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
           <div className="mb-2 flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-brand-accent">
             <MessageSquare size={16} /> Mensagens
           </div>
           <h2 className="text-3xl font-black uppercase tracking-tight">WhatsApp</h2>
+
+          {/* Situacao colada no titulo: antes ela ficava numa faixa propria
+              oito unidades abaixo, e a primeira coisa que o olho batia era
+              um vao vazio. */}
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <span className={cn('rounded-full border px-4 py-1.5 text-[10px] font-black uppercase tracking-widest', marca.cor)}>
+              {carregando ? 'Consultando' : marca.rotulo}
+            </span>
+            {estado?.numero && (
+              <span className="text-xs font-bold text-white/50">
+                {estado.apelido ? `${estado.apelido} · ` : ''}
+                {estado.numero}
+              </span>
+            )}
+          </div>
         </div>
-        <div className="max-w-xl text-sm leading-relaxed text-white/50">
+
+        <p className="max-w-sm text-sm leading-relaxed text-white/50">
           O sistema fala com o cliente pelo numero da loja, igual ao WhatsApp Web: o celular le o codigo uma vez e
           continua pareado. Mantenha o aparelho ligado e com internet.
-        </div>
-      </div>
-
-      <div className="mt-8 flex flex-wrap items-center gap-3">
-        <span className={cn('rounded-full border px-4 py-1.5 text-[10px] font-black uppercase tracking-widest', marca.cor)}>
-          {carregando ? 'Consultando' : marca.rotulo}
-        </span>
-        {estado?.numero && (
-          <span className="text-xs font-bold text-white/50">
-            {estado.apelido ? `${estado.apelido} · ` : ''}
-            {estado.numero}
-          </span>
-        )}
+        </p>
       </div>
 
       {estado?.erro && (
@@ -11897,6 +11933,12 @@ function SettingsManagement({
         setMarketingForm({
           facebookPixelId: data.facebookPixelId || '',
           pixelEnabled: Boolean(data.pixelEnabled),
+          // Em branco de proposito: o token nunca volta do servidor, e deixar
+          // o campo vazio e o que mantem o "em branco preserva o que existe".
+          conversionsToken: '',
+          tokenMascarado: data.tokenMascarado || '',
+          temToken: Boolean(data.temToken),
+          testEventCode: data.testEventCode || '',
         });
       })
       .catch(() => undefined);
@@ -11941,6 +11983,10 @@ function SettingsManagement({
       setMarketingForm({
         facebookPixelId: config.facebookPixelId || '',
         pixelEnabled: Boolean(config.pixelEnabled),
+        conversionsToken: '',
+        tokenMascarado: config.tokenMascarado || '',
+        temToken: Boolean(config.temToken),
+        testEventCode: config.testEventCode || '',
       });
       const successMessage = data.message || 'Configuracoes de marketing salvas com sucesso.';
       setMessage(successMessage);
@@ -12323,8 +12369,13 @@ function SettingsManagement({
                 </div>
                 <h2 className="text-3xl font-black uppercase tracking-tight">Pixel da Meta</h2>
               </div>
-              <div className="max-w-xl text-sm leading-relaxed text-white/50">
-                O Pixel informado aqui e carregado automaticamente em todas as paginas do site publico.
+              <div className="max-w-xl space-y-2 text-sm leading-relaxed text-white/50">
+                <p>O Pixel informado aqui e carregado automaticamente em todas as paginas do site publico.</p>
+                <p className="text-white/35">
+                  O pixel so entra na pagina depois que o visitante aceita os cookies de marketing - e a
+                  LGPD. Conferindo com a extensao da Meta, aceite os cookies no aviso da loja primeiro,
+                  senao a varredura nao encontra nada mesmo estando tudo certo aqui.
+                </p>
               </div>
             </div>
 
@@ -12349,6 +12400,54 @@ function SettingsManagement({
                 />
                 <span className="text-xs font-black uppercase tracking-widest text-white/45">Ativar pixel no site</span>
               </label>
+
+              <div className="space-y-4 border-t border-white/5 pt-6 lg:col-span-12">
+                <div>
+                  <h3 className="text-sm font-black uppercase tracking-widest text-white">Conversions API</h3>
+                  <p className="mt-1 max-w-2xl text-xs leading-relaxed text-white/40">
+                    Com o token, a venda e avisada pelo nosso servidor, e nao pelo navegador do cliente.
+                    Bloqueador de anuncio, aba fechada antes da tela de obrigado e celular que corta script
+                    de terceiro deixam de comer a conversao. O evento vai com o e-mail e o telefone do
+                    comprador cifrados, e leva a referencia do pedido para a Meta nao contar a mesma venda
+                    duas vezes.
+                  </p>
+                </div>
+
+                <div className="grid gap-6 lg:grid-cols-12">
+                  <label className="space-y-2 lg:col-span-7">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                      Token de acesso
+                      {marketingForm.temToken && (
+                        <span className="ml-2 text-emerald-300">salvo: {marketingForm.tokenMascarado}</span>
+                      )}
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={marketingForm.conversionsToken}
+                      onChange={(event) => updateMarketingField('conversionsToken', event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                      placeholder={marketingForm.temToken ? 'Em branco mantem o token salvo' : 'Cole o token do Gerenciador de Eventos'}
+                    />
+                  </label>
+
+                  <label className="space-y-2 lg:col-span-5">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-white/40">
+                      Codigo de teste <span className="text-white/25">(opcional)</span>
+                    </span>
+                    <input
+                      value={marketingForm.testEventCode}
+                      onChange={(event) => updateMarketingField('testEventCode', event.target.value)}
+                      className="h-12 w-full rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-white/20 focus:border-brand-accent"
+                      placeholder="TEST12345"
+                    />
+                    <span className="block text-[11px] leading-relaxed text-white/30">
+                      Preenchido, as vendas aparecem em "Testar eventos" em vez de entrarem na conta como
+                      venda de verdade. Deixe vazio quando terminar de testar.
+                    </span>
+                  </label>
+                </div>
+              </div>
 
               <div className="flex flex-col gap-3 border-t border-white/5 pt-6 lg:col-span-12 lg:flex-row lg:items-center lg:justify-between">
                 <div className="text-xs font-bold uppercase leading-relaxed text-white/35">

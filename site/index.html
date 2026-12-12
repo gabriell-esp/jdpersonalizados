@@ -17,12 +17,52 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
+      id="fontes"
       rel="stylesheet"
+      media="print"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap"
     />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap"
+      />
+    </noscript>
+
+    <!-- A folha das fontes deixa de travar a pintura.
+         Com `media="print"` o navegador baixa o arquivo sem esperar por ele
+         para desenhar; o `onload` devolve a folha para a tela assim que
+         chega. O texto aparece na fonte de sistema e troca em seguida, que e
+         justamente o que o `display=swap` ja previa. -->
+    <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        var folha = document.getElementById('fontes');
+        if (folha) folha.media = 'all';
+      });
+    </script>
   </head>
   <body>
     <div id="root"></div>
+
+    <!-- O catalogo comeca a vir junto com o JavaScript, e nao depois dele.
+         Sem isto o navegador so descobria que precisa dos produtos depois de
+         baixar, interpretar e executar o pacote inteiro - meio segundo de
+         tela vazia que nao precisava existir. A resposta fica no cache do
+         navegador e o `fetch` do aplicativo a encontra pronta. -->
+    <script>
+      (function () {
+        try {
+          var guarda = function (caminho) {
+            fetch(caminho, { credentials: 'same-origin' }).catch(function () {});
+          };
+          guarda('/api/catalog/products');
+          guarda('/api/catalog/categories');
+        } catch (erro) {
+          // Navegador antigo sem fetch: o aplicativo busca do jeito normal.
+        }
+      })();
+    </script>
+
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

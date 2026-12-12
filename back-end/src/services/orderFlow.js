@@ -4,6 +4,7 @@ const { gerarCobranca } = require("../lib/cobranca");
 const melhorEnvio = require("../lib/melhorEnvio");
 const { emitirNota } = require("../lib/notaFiscal");
 const { confirmationEmail, invoiceEmail, paymentEmail, sendEmail } = require("../lib/mailer");
+const { enviarCompra } = require("../lib/metaConversions");
 
 // Fluxo do pedido da loja, em tres marcos:
 //   1. pedido registrado  -> cria a cobranca e manda o e-mail de pagamento
@@ -178,6 +179,22 @@ async function confirmPayment(order) {
       atualizado = await store.storeOrder.update({
         where: { id: atualizado.id },
         data: { emailsSent: marcar(atualizado, "confirmation") },
+      });
+    }
+  }
+
+  // Avisa a Meta da venda pelo nosso servidor.
+  //
+  // Marcado no pedido como os e-mails: esta funcao e reentrante de proposito
+  // (o webhook costuma chegar depois de o cliente ja ter pago na tela) e uma
+  // venda contada duas vezes estraga o custo por conversao da campanha.
+  if (!jaEnviou(atualizado, "metaPurchase")) {
+    const aviso = await enviarCompra(atualizado);
+
+    if (aviso.enviado) {
+      atualizado = await store.storeOrder.update({
+        where: { id: atualizado.id },
+        data: { emailsSent: marcar(atualizado, "metaPurchase") },
       });
     }
   }

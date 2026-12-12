@@ -1,0 +1,130 @@
+// Conversions API da Meta: a compra avisada pelo nosso servidor.
+//
+// O pixel do navegador perde venda o tempo todo - bloqueador de anuncio, aba
+// fechada antes da tela de obrigado, iOS cortando script de terceiro. O que
+// sai daqui nao depende do navegador do cliente: sai depois que o dinheiro
+// entrou, direto para a Meta.
+//
+// Os dois convivem. Quando o mesmo evento chega pelos dois caminhos com o
+// mesmo `event_id`, a Meta junta e conta uma venda so - e por isso que o id
+// do evento e sempre a referencia do pedido.
+//
+// Nada aqui derruba um pedido: falha de envio vira linha de log. Perder uma
+// estatistica e barato; perder uma venda nao.
+
+const crypto = require("crypto");
+const prisma = require("./prisma");
+const { decryptSecret } = require("./integrations");
+
+const VERSAO_DA_API = "v21.0";
+
+/** A Meta exige os dados pessoais em SHA-256, nunca em texto claro. */
+function cifrado(valor) {
+  const limpo = String(valor || "").trim().toLowerCase();
+  if (!limpo) return null;
+
+  return crypto.createHash("sha256").update(limpo).digest("hex");
+}
+
+/** Telefone vai so com digitos e com o codigo do pais na frente. */
+function telefoneCifrado(valor) {
+  const digitos = String(valor || "").replace(/\D/g, "");
+  if (digitos.length < 10) return null;
+
+  return cifrado(digitos.startsWith("55") ? digitos : `55${digitos}`);
+}
+
+/**
+ * Configuracao viva, ou null quando o lojista nao ligou.
+ *
+ * Exige as duas pecas: o id do pixel diz para qual conta, o token diz com
+ * que autoridade. Faltando uma, nao ha o que enviar.
+ */
+async function configuracao() {
+  const row = await prisma.marketingConfig
+    .findFirst({ orderBy: { createdAt: "desc" } })
+    .catch(() => null);
+
+  if (!row?.pixelEnabled || !row.facebookPixelId || !row.conversionsToken) return null;
+
+  // decryptSecret ja engole o erro e devolve vazio, que e o que queremos:
+  // token ilegivel nao pode derrubar o fechamento de um pedido pago.
+  const token = decryptSecret(row.conversionsToken);
+  if (!token) return null;
+
+  return { pixelId: row.facebookPixelId, token, testEventCode: row.testEventCode || "" };
+}
+
+/**
+ * Avisa a Meta que o pedido foi pago.
+ *
+ * `event_id` e a referencia do pedido: e o que deixa a Meta reconhecer este
+ * evento como o mesmo que o navegador mandou e nao contar a venda duas vezes.
+ */
+async function enviarCompra(pedido) {
+  const config = await configuracao();
+  if (!config) return { enviado: false, motivo: "Conversions API nao configurada." };
+
+  const usuario = {};
+  const email = cifrado(pedido.customerEmail);
+  const telefone = telefoneCifrado(pedido.phone);
+
+  if (email) usuario.em = [email];
+  if (telefone) usuario.ph = [telefone];
+
+  // Sem nenhum identificador a Meta recusa o evento inteiro.
+  if (!email && !telefone) return { enviado: false, motivo: "Pedido sem e-mail nem telefone." };
+
+  const itens = Array.isArray(pedido.items) ? pedido.items : [];
+
+  const corpo = {
+    data: [
+      {
+        event_name: "Purchase",
+        event_time: Math.floor(new Date(pedido.paidAt || Date.now()).getTime() / 1000),
+        event_id: pedido.reference,
+        action_source: "website",
+        user_data: usuario,
+        custom_data: {
+          currency: "BRL",
+          value: Number(pedido.total) || 0,
+          order_id: pedido.reference,
+          contents: itens.map((item) => ({
+            id: String(item.productId || item.id || ""),
+            quantity: Number(item.quantity) || 1,
+            item_price: Number(item.unitPrice || item.price) || 0,
+          })),
+        },
+      },
+    ],
+  };
+
+  if (config.testEventCode) corpo.test_event_code = config.testEventCode;
+
+  try {
+    const resposta = await fetch(
+      `https://graph.facebook.com/${VERSAO_DA_API}/${config.pixelId}/events?access_token=${encodeURIComponent(config.token)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(corpo),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+
+    const dados = await resposta.json().catch(() => ({}));
+
+    if (!resposta.ok) {
+      const recado = dados?.error?.message || `HTTP ${resposta.status}`;
+      console.error(`[meta] compra ${pedido.reference} recusada: ${recado}`);
+      return { enviado: false, motivo: recado };
+    }
+
+    return { enviado: true, recebidos: dados.events_received ?? 0 };
+  } catch (erro) {
+    console.error(`[meta] compra ${pedido.reference} nao saiu: ${erro.message}`);
+    return { enviado: false, motivo: erro.message };
+  }
+}
+
+module.exports = { enviarCompra, configuracao };

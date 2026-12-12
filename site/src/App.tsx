@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'motion/react';
-import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, OfertaDoProduto, ProductVariant, RetiradaNaLoja } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
@@ -146,6 +146,38 @@ const SectionHeading = ({ title, subtitle, centered = false }: { title: string; 
     )}
   </div>
 );
+
+/**
+ * Manda um evento para o pixel, se ele estiver de pe.
+ *
+ * Silenciosa de proposito: sem consentimento de marketing o pixel nem carrega,
+ * e nesse caso nada aqui pode estourar no meio de uma compra. Estatistica
+ * perdida e barato; carrinho quebrado nao.
+ *
+ * `eventId` existe para a desduplicacao: a compra e avisada por dois caminhos
+ * (daqui e do nosso servidor, pela Conversions API) e a Meta so entende que e
+ * a mesma venda quando os dois mandam o mesmo id. Usamos a referencia do
+ * pedido nos dois lados.
+ */
+const rastrear = (evento: string, dados?: Record<string, unknown>, eventId?: string) => {
+  try {
+    if (typeof window === 'undefined' || !window.fbq) return;
+
+    // Sem id, a chamada vai com tres argumentos e nao quatro: um quarto
+    // argumento indefinido e ruido que nao precisa existir.
+    if (eventId) window.fbq('track', evento, dados || {}, { eventID: eventId });
+    else window.fbq('track', evento, dados || {});
+  } catch {
+    // Pixel quebrado nao derruba a loja.
+  }
+};
+
+/** Os itens do jeito que a Meta espera. */
+const conteudoDoPixel = (itens: { id: string; quantity: number; price: number }[]) => ({
+  content_type: 'product',
+  content_ids: itens.map((item) => item.id),
+  contents: itens.map((item) => ({ id: item.id, quantity: item.quantity, item_price: item.price })),
+});
 
 // O pixel so carrega com consentimento de marketing. Sem isso, nenhum script
 // de terceiro entra na pagina.
@@ -575,7 +607,10 @@ const Hero = ({
   const ehVideo = /\.(mp4|webm)(\?|$)/i.test(midia);
 
   return (
-    <section className="relative flex min-h-screen items-center overflow-hidden pt-20">
+    // Altura em vez de tela cheia: com `min-h-screen` o visitante chegava e
+    // via so o topo, tendo que rolar para descobrir que ha produtos. Agora a
+    // vitrine ja aparece na primeira tela, que e o que faz vender.
+    <section className="relative flex min-h-[52vh] items-center overflow-hidden pt-24 pb-10 sm:min-h-[58vh]">
       {/* Fundo: ou o video do lojista, ou os circulos de luz de sempre */}
       {temMidia ? (
         <div className="absolute inset-0 z-0">
@@ -758,11 +793,32 @@ const ProductCard: React.FC<{
   product: Product;
   onSelect: (p: Product) => void;
   tamanho?: TamanhoDoCartao;
-}> = ({ product, onSelect, tamanho = 'medio' }) => {
+  /** Compra direto da vitrine. Ausente, o cartao so abre o produto. */
+  onAdicionarRapido?: (p: Product) => void;
+}> = ({ product, onSelect, tamanho = 'medio', onAdicionarRapido }) => {
   const resumo = product.shortDescription || product.description || product.longDescription || '';
   const emEstoque = estoqueDisponivel(product) > 0;
   const foto = assetUrl(product.images?.[0]);
   const estilo = ESTILO_DO_CARTAO[tamanho];
+  const [adicionado, setAdicionado] = useState(false);
+
+  // So da para comprar daqui o que nao exige escolha: produto gravado precisa
+  // do texto ou da arte, e produto com variacao precisa saber qual. Nesses, o
+  // cartao continua levando para a pagina, que e onde a escolha acontece.
+  const compraDireta =
+    Boolean(onAdicionarRapido) &&
+    emEstoque &&
+    !personalizacaoDe(product).aceita &&
+    (product.variants || []).length === 0;
+
+  const adicionarRapido = (evento: React.MouseEvent) => {
+    // Sem isto o clique sobe para o botao do cartao e abre o produto - o
+    // oposto do que este botao existe para fazer.
+    evento.stopPropagation();
+    onAdicionarRapido?.(product);
+    setAdicionado(true);
+    window.setTimeout(() => setAdicionado(false), 1600);
+  };
 
   return (
     <motion.article
@@ -865,6 +921,31 @@ const ProductCard: React.FC<{
           <p className={cn('line-clamp-2 h-[2lh] text-gray-300', estilo.resumo)}>{resumo}</p>
         </div>
       </button>
+
+      {/* Fora do botao do cartao de proposito: botao dentro de botao nao e
+          HTML valido, e o navegador desmonta a arvore do jeito dele.
+
+          Aparece sempre no toque (onde nao existe passar o mouse) e surge ao
+          aproximar o ponteiro no computador. */}
+      {compraDireta && (
+        <button
+          type="button"
+          onClick={adicionarRapido}
+          aria-label={`Adicionar ${product.name} ao carrinho`}
+          className={cn(
+            // Canto de cima a ESQUERDA: a direita ja e do selo de
+            // "pronta entrega", e os dois se sobrepunham.
+            'absolute left-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-all',
+            'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+            'sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100',
+            adicionado
+              ? 'bg-emerald-400 text-[#001529] sm:opacity-100'
+              : 'bg-brand-accent text-[#001529] hover:scale-110'
+          )}
+        >
+          {adicionado ? <Check size={18} strokeWidth={3} /> : <ShoppingCart size={18} />}
+        </button>
+      )}
     </motion.article>
   );
 };
@@ -1198,6 +1279,77 @@ function PrecoDoProduto({
   );
 }
 
+/**
+ * Tabela de atacado do produto.
+ *
+ * O lojista cadastra "a partir de N unidades sai por X", e isso nunca
+ * aparecia na loja: o preco so mudava sozinho no carrinho, depois que o
+ * cliente ja tinha escolhido a quantidade. Quem nao sabia que havia desconto
+ * por volume nao tinha motivo para levar mais.
+ *
+ * A faixa que vale para a quantidade escolhida fica destacada, para o cliente
+ * ver onde esta e quanto falta para a proxima.
+ */
+function PrecosDeAtacado({
+  produto,
+  quantidade = 1,
+  variante,
+}: {
+  produto: Product;
+  quantidade?: number;
+  variante?: ProductVariant | null;
+}) {
+  const faixas = (produto.priceTiers || [])
+    .filter((faixa) => Number(faixa.minQuantity) > 1 && Number(faixa.unitPrice) > 0)
+    .sort((a, b) => Number(a.minQuantity) - Number(b.minQuantity));
+
+  if (faixas.length === 0) return null;
+
+  const extra = Number(variante?.priceDelta || 0);
+  const cheio = Number(produto.price) + extra;
+
+  return (
+    <div className="space-y-2 border-t border-white/10 pt-6">
+      <h2 className="text-[10px] font-bold uppercase tracking-widest text-white/65">Leve mais, pague menos</h2>
+
+      <ul className="space-y-1">
+        {faixas.map((faixa, indice) => {
+          const minimo = Number(faixa.minQuantity);
+          const proxima = faixas[indice + 1];
+          const valendo = quantidade >= minimo && (!proxima || quantidade < Number(proxima.minQuantity));
+          const porUnidade = Number(faixa.unitPrice) + extra;
+          const economia = cheio > porUnidade ? Math.round(((cheio - porUnidade) / cheio) * 100) : 0;
+
+          return (
+            <li
+              key={minimo}
+              className={cn(
+                'flex items-center justify-between rounded-lg px-3 py-2 text-sm transition',
+                valendo ? 'bg-brand-accent/15 text-white' : 'text-gray-300'
+              )}
+            >
+              <span>
+                A partir de <strong className="font-bold">{minimo} un.</strong>
+              </span>
+              <span className="flex items-baseline gap-2">
+                <strong className="font-bold">{moeda.format(porUnidade)}</strong>
+                <span className="text-xs text-white/50">cada</span>
+                {economia > 0 && (
+                  <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                    -{economia}%
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+
+      <p className="text-xs text-white/40">O desconto entra sozinho ao atingir a quantidade.</p>
+    </div>
+  );
+}
+
 function SeloDaOferta({ oferta }: { oferta?: OfertaDoProduto | null }) {
   if (!oferta?.nome) return null;
 
@@ -1367,7 +1519,10 @@ const Personalizer = ({
 
       <div className="grid lg:grid-cols-12 gap-12">
         {/* Preview Panel */}
-        <div className="lg:col-span-7 sticky top-32">
+        {/* `sticky` so a partir do lg. Sem o prefixo ele valia tambem no
+            celular, onde a grade vira uma coluna so: a foto ficava presa na
+            tela e o resto da pagina subia por cima dela ao rolar. */}
+        <div className="lg:col-span-7 lg:sticky lg:top-32">
           <div className="product-gradient rounded-[3rem] border border-white/10 p-12 aspect-square flex items-center justify-center relative overflow-hidden group">
             {/* The "Product" Mockup Background */}
              <div className="absolute inset-0 bg-brand-accent/5 blur-[120px] rounded-full opacity-50" />
@@ -1433,6 +1588,31 @@ const Personalizer = ({
                <SeloDaOferta oferta={product.promotion} />
             </div>
           </div>
+
+          {/* A descricao do cadastro vinha publicada para a loja e nao era
+              mostrada em lugar nenhum da pagina do produto - so o resumo
+              cortado em duas linhas no cartao da vitrine. Quem chegava aqui
+              para decidir a compra nao tinha o que ler.
+
+              `whitespace-pre-line` preserva as quebras que o lojista digitou:
+              sem isso a descricao virava um paragrafo unico. */}
+          {(product.shortDescription || product.longDescription || product.description) && (
+            <div className="space-y-3 border-t border-white/10 pt-6">
+              <h2 className="text-[10px] font-bold uppercase tracking-widest text-white/65">Sobre o produto</h2>
+
+              {product.shortDescription && (
+                <p className="text-sm font-semibold leading-relaxed text-gray-200">{product.shortDescription}</p>
+              )}
+
+              {(product.longDescription || product.description) && (
+                <p className="whitespace-pre-line text-sm leading-relaxed text-gray-300">
+                  {product.longDescription || product.description}
+                </p>
+              )}
+            </div>
+          )}
+
+          <PrecosDeAtacado produto={product} variante={variantSelecionada} />
 
           <div className="space-y-6">
             {variants.length > 0 && (
@@ -2023,6 +2203,8 @@ type CheckoutFormData = {
   frete?: OpcaoDeFrete | null;
   /** Como vai pagar. Vazio quando a loja nao tem pagamento online ligado. */
   meioDePagamento: MeioDePagamento | '';
+  /** Recado do cliente para a loja. Chega inteiro no pedido do painel. */
+  observacoes: string;
 };
 
 /**
@@ -2300,6 +2482,7 @@ const Checkout = ({
     deliveryMethod: 'shipping',
     frete: null,
     meioDePagamento: '',
+    observacoes: '',
   }));
 
   const {
@@ -2757,6 +2940,27 @@ const Checkout = ({
               ) : null}
               .
             </p>
+
+            {/* Recado do cliente.
+                Vai inteiro para o pedido no painel, onde quem produz le antes
+                de comecar. Limite igual ao do servidor (500), para o campo
+                nao aceitar o que seria cortado depois sem avisar. */}
+            <label className="mt-6 block space-y-2">
+              <span className="text-[11px] font-bold uppercase tracking-widest text-white/65">
+                Observacoes <span className="text-gray-400">(opcional)</span>
+              </span>
+              <textarea
+                value={formData.observacoes}
+                onChange={(e) => set('observacoes', e.target.value.slice(0, 500))}
+                rows={3}
+                maxLength={500}
+                placeholder="Algum detalhe sobre o pedido? Cor, prazo, referencia, ponto de entrega..."
+                className="w-full resize-y rounded-xl border border-white/10 bg-white/[0.03] p-3 text-sm text-white outline-none transition placeholder:text-white/25 focus:border-brand-accent"
+              />
+              <span className="block text-right text-[11px] text-white/35">
+                {formData.observacoes.length}/500
+              </span>
+            </label>
 
             <div className="mt-4 space-y-3">
               {/* Os links ficam fora do <label>: dentro dele, o clique no link
@@ -3428,7 +3632,13 @@ const PedidoConfirmado = ({
   company,
   onVoltar,
 }: {
-  pedido: { reference: string; total: number; phone: string; meio: MeioDePagamento | '' };
+  pedido: {
+    reference: string;
+    total: number;
+    phone: string;
+    meio: MeioDePagamento | '';
+    itens: { id: string; quantity: number; price: number }[];
+  };
   company: CompanyLegal;
   onVoltar: () => void;
 }) => {
@@ -3440,7 +3650,30 @@ const PedidoConfirmado = ({
 
   // Estavel: o PagamentoDoPedido chama isto de dentro de um efeito, e uma
   // funcao nova a cada render faria o efeito rodar em loop.
-  const marcarPago = useCallback(() => setPago(true), []);
+  //
+  // O evento de compra sai daqui, e so uma vez: quem avisa o efeito la dentro
+  // pode chamar de novo a cada mudanca de dependencia, e venda contada duas
+  // vezes estraga o custo por conversao da campanha. O `eventID` e a
+  // referencia do pedido, igual ao que o servidor manda pela Conversions API
+  // - e assim que a Meta entende que os dois avisos sao a mesma venda.
+  const jaAvisouACompra = React.useRef(false);
+
+  const marcarPago = useCallback(() => {
+    setPago(true);
+
+    if (jaAvisouACompra.current) return;
+    jaAvisouACompra.current = true;
+
+    rastrear(
+      'Purchase',
+      {
+        currency: 'BRL',
+        value: pedido.total,
+        ...conteudoDoPixel(pedido.itens || []),
+      },
+      pedido.reference
+    );
+  }, [pedido.total, pedido.itens, pedido.reference]);
 
   return (
     <main id="conteudo" className="container mx-auto min-h-screen max-w-2xl px-6 pb-20 pt-32">
@@ -4137,6 +4370,8 @@ export default function App() {
   // conta poupa digitacao e mostra o historico, nunca e obrigatoria.
   const conta = useConta();
   const [cartOpen, setCartOpen] = useState(false);
+  /** Nome do ultimo produto posto no carrinho pela vitrine, para o aviso. */
+  const [avisoDoCarrinho, setAvisoDoCarrinho] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   // Separado de "products vazio": sem isto nao da para distinguir a loja
   // carregando da loja sem produto, e as duas mostravam a mesma frase.
@@ -4176,6 +4411,8 @@ export default function App() {
     total: number;
     phone: string;
     meio: MeioDePagamento | '';
+    /** O que foi comprado, so para o evento de compra do pixel. */
+    itens: { id: string; quantity: number; price: number }[];
   } | null>(null);
 
   /** A escolhida, seja ela uma categoria de cima ou uma subcategoria. */
@@ -4232,6 +4469,13 @@ export default function App() {
     setLegalPage(null);
     setCurrentPage('home');
     window.scrollTo({ top: 0 });
+
+    rastrear('ViewContent', {
+      currency: 'BRL',
+      value: unitPrice(produto),
+      content_name: produto.name,
+      ...conteudoDoPixel([{ id: String(produto.id), quantity: 1, price: unitPrice(produto) }]),
+    });
   };
 
   /** Volta para a vitrine, na raiz. */
@@ -4454,6 +4698,47 @@ export default function App() {
     setCart([...cart, item]);
     setCartOpen(true);
     irParaVitrine();
+
+    rastrear('AddToCart', {
+      currency: 'BRL',
+      value: itemTotal(item),
+      content_name: item.name,
+      ...conteudoDoPixel([{ id: String(item.id), quantity: item.quantity, price: unitPrice(item) }]),
+    });
+  };
+
+  /**
+   * Compra direto da vitrine, sem tirar a pessoa de onde ela esta.
+   *
+   * De proposito nao abre a gaveta do carrinho nem troca de pagina: quem esta
+   * escolhendo produtos continua escolhendo. O retorno e o contador do carrinho
+   * subindo no topo, o aviso rapido, e o certo verde no proprio cartao.
+   *
+   * Item igual soma quantidade em vez de virar uma segunda linha - duas linhas
+   * do mesmo produto no carrinho parecem erro da loja.
+   */
+  const adicionarDaVitrine = (produto: Product) => {
+    setCart((atual) => {
+      const igual = atual.findIndex(
+        (item) => item.id === produto.id && !item.variantId && !item.personalization?.text && !item.personalization?.artworkPath
+      );
+
+      if (igual >= 0) {
+        return atual.map((item, i) => (i === igual ? { ...item, quantity: item.quantity + 1 } : item));
+      }
+
+      return [...atual, { ...produto, quantity: 1 }];
+    });
+
+    setAvisoDoCarrinho(produto.name);
+    window.setTimeout(() => setAvisoDoCarrinho(''), 2200);
+
+    rastrear('AddToCart', {
+      currency: 'BRL',
+      value: unitPrice(produto),
+      content_name: produto.name,
+      ...conteudoDoPixel([{ id: String(produto.id), quantity: 1, price: unitPrice(produto) }]),
+    });
   };
 
   const removeFromCart = (index: number) => {
@@ -4504,6 +4789,8 @@ export default function App() {
       })),
       acceptedTerms: checkoutData.acceptedTerms,
       marketingOptIn: checkoutData.marketingOptIn,
+      // Recado do cliente. O servidor corta em 500 e e ele quem manda.
+      notes: checkoutData.observacoes,
       // Receber em casa ou buscar no balcao. A loja confere se a retirada
       // esta mesmo liberada antes de aceitar.
       deliveryMethod: checkoutData.deliveryMethod,
@@ -4548,8 +4835,17 @@ export default function App() {
         )
         .catch(() => undefined);
 
+      // Lidos antes do setCart([]): depois dele o carrinho esta vazio e o
+      // evento de compra iria sem nenhum produto dentro.
+      const itensComprados = cart.map((item) => ({
+        id: String(item.id),
+        quantity: item.quantity,
+        price: unitPrice(item),
+      }));
+
       setCart([]);
       setPedidoConfirmado({
+        itens: itensComprados,
         reference: dados.reference,
         total: Number(dados.total) || 0,
         // Telefone e meio seguem junto: a tela de pagamento prova com eles
@@ -4580,6 +4876,36 @@ export default function App() {
       </a>
 
       <FacebookPixel allowed={Boolean(consent?.marketing)} />
+
+      {/* Aviso de "foi para o carrinho".
+          Fica no rodape para nao tapar a vitrine: quem comprou da vitrine
+          continua olhando produtos, e uma caixa no meio da tela atrapalharia
+          justamente o que este botao veio facilitar. */}
+      <Presence>
+        {avisoDoCarrinho && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-5 py-3 text-sm font-bold text-emerald-100 shadow-[0_18px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl"
+          >
+            <Check size={16} strokeWidth={3} />
+            <span className="max-w-[60vw] truncate">{avisoDoCarrinho} no carrinho</span>
+            <button
+              type="button"
+              onClick={() => {
+                setAvisoDoCarrinho('');
+                setCartOpen(true);
+              }}
+              className="rounded-full bg-emerald-400 px-3 py-1 text-xs font-black uppercase text-[#001529] transition hover:brightness-110"
+            >
+              Ver
+            </button>
+          </motion.div>
+        )}
+      </Presence>
 
       {askConsent && <CookieBanner onDecide={decidirCookies} onOpenPolicy={abrirLegal} />}
 
@@ -4712,7 +5038,7 @@ export default function App() {
                   ) : (
                     <div className={gradeDaVitrine(aparencia.productCardSize)}>
                       {produtosVisiveis.map((p) => (
-                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} />
+                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} />
                       ))}
                     </div>
                   )}
@@ -4811,7 +5137,19 @@ export default function App() {
                 onUpdateQuantity={updateQuantity}
                 onUpdatePersonalization={updatePersonalization}
                 prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
-                onCheckout={() => { setCartOpen(false); setCurrentPage('checkout'); }}
+                onCheckout={() => {
+                  setCartOpen(false);
+                  setCurrentPage('checkout');
+
+                  rastrear('InitiateCheckout', {
+                    currency: 'BRL',
+                    value: cartTotal(cart),
+                    num_items: cart.reduce((soma, item) => soma + item.quantity, 0),
+                    ...conteudoDoPixel(
+                      cart.map((item) => ({ id: String(item.id), quantity: item.quantity, price: unitPrice(item) }))
+                    ),
+                  });
+                }}
                 onContinueShopping={() => {
                   setCartOpen(false);
                   irParaVitrine();

@@ -698,6 +698,14 @@ model MarketingConfig {
   facebookPixelId String  @default("")
   pixelEnabled    Boolean @default(false)
 
+  // Token da Conversions API, cifrado. Com ele a compra e avisada pelo nosso
+  // servidor, e nao pelo navegador: bloqueador de anuncio e aba fechada
+  // deixam de comer a conversao. Nunca sai para a loja nem para a tela.
+  conversionsToken String @default("")
+  // Codigo de teste do Gerenciador de Eventos. Com ele os eventos aparecem na
+  // aba "Testar eventos" em vez de entrarem na conta como venda de verdade.
+  testEventCode    String @default("")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }

@@ -211,6 +211,35 @@ router.post("/cobrar", limite, async (req, res) => {
       { forma: meioValido === "link" ? "" : meioValido }
     );
 
+    // Cobranca que veio sem o que o cliente usa para pagar e cobranca
+    // quebrada, e nao pode ser gravada.
+    //
+    // O estrago de gravar era maior que a tela vazia: com o paymentId no
+    // pedido, a regra de "uma cobranca viva" passava a devolver essa mesma
+    // casca em toda tentativa seguinte. O cliente ficava presto a um PIX sem
+    // codigo para sempre, e nem recarregar a pagina resolvia.
+    //
+    // Acontece quando a conta da Cielo nao tem o meio liberado (PIX sem chave
+    // cadastrada e o caso comum) ou quando o ambiente esta em sandbox com o
+    // servico fora. Nos tres casos o certo e nao gravar nada e dizer que nao
+    // deu, para a loja combinar o pagamento por fora.
+    const inutil =
+      (meioValido === "pix" && !resultado.copiaECola) ||
+      (meioValido === "boleto" && !resultado.linhaDigitavel && !resultado.paymentUrl) ||
+      (meioValido === "link" && !resultado.paymentUrl);
+
+    if (inutil) {
+      console.error(
+        `[pagamento] ${pedido.reference}: ${meioValido} voltou sem codigo do provedor ` +
+          `${resultado.provedor || "?"}. Cobranca descartada, nada gravado no pedido.`,
+      );
+
+      return res.status(502).json({
+        message:
+          "O provedor nao devolveu o codigo de pagamento. Verifique se o meio esta liberado na conta.",
+      });
+    }
+
     const atualizado = await loja.storeOrder.update({
       where: { id: pedido.id },
       data: {
