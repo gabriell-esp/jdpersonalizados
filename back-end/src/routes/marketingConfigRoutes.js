@@ -9,10 +9,10 @@ const router = express.Router();
 /**
  * O que pode sair daqui.
  *
- * O token da Conversions API nunca vai junto. Esta rota responde GET sem
- * login (o id do pixel e publico de qualquer jeito, aparece no HTML da
- * loja), e o token NAO e publico: com ele qualquer um manda evento falso
- * para a conta de anuncio do lojista. Sai so a mascara e o "ja existe".
+ * O token da Conversions API nunca vai junto. Sai so a mascara e o "ja
+ * existe", e so para quem esta logado (o GET exige login): o token NAO e
+ * publico, com ele qualquer um manda evento falso para a conta de anuncio do
+ * lojista, e o fim dele ja e pista demais para quem nao deveria ver.
  */
 function sanitize(config) {
   // maskSecret ja decifra por dentro: recebe o valor gravado, nao o aberto.
@@ -27,7 +27,9 @@ function sanitize(config) {
   };
 }
 
-router.get("/", async (req, res) => {
+// Com login: a resposta traz o fim do token e o codigo de teste, e a loja
+// publica nao usa esta rota (le o pixel pelo catalogo publicado).
+router.get("/", authMiddleware, async (req, res) => {
   const config = await prisma.marketingConfig.findFirst({
     orderBy: { createdAt: "desc" },
   });

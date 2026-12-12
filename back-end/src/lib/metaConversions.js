@@ -31,7 +31,9 @@ function telefoneCifrado(valor) {
   const digitos = String(valor || "").replace(/\D/g, "");
   if (digitos.length < 10) return null;
 
-  return cifrado(digitos.startsWith("55") ? digitos : `55${digitos}`);
+  // So conta como "ja tem o 55" o numero com 12 digitos ou mais: celular com
+  // DDD 55 (Santa Maria, RS) tem 11 digitos e comeca com 55 sem ter pais.
+  return cifrado(digitos.length >= 12 && digitos.startsWith("55") ? digitos : `55${digitos}`);
 }
 
 /**
@@ -102,15 +104,14 @@ async function enviarCompra(pedido) {
   if (config.testEventCode) corpo.test_event_code = config.testEventCode;
 
   try {
-    const resposta = await fetch(
-      `https://graph.facebook.com/${VERSAO_DA_API}/${config.pixelId}/events?access_token=${encodeURIComponent(config.token)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(corpo),
-        signal: AbortSignal.timeout(10000),
-      },
-    );
+    // O token vai no corpo e nao na URL: endereco acaba em log de proxy e em
+    // mensagem de erro, corpo nao.
+    const resposta = await fetch(`https://graph.facebook.com/${VERSAO_DA_API}/${config.pixelId}/events`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...corpo, access_token: config.token }),
+      signal: AbortSignal.timeout(10000),
+    });
 
     const dados = await resposta.json().catch(() => ({}));
 

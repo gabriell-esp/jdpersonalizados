@@ -1299,14 +1299,19 @@ function PrecosDeAtacado({
   quantidade?: number;
   variante?: ProductVariant | null;
 }) {
+  // O que o cliente paga hoje por unidade: o promocional, quando ha. A faixa
+  // que nao fica abaixo disso nunca vale (o preco cobrado e o menor dos dois),
+  // e mostrar "a partir de 10 un. por X" com X maior que o preco de hoje seria
+  // anunciar um desconto que nao existe.
+  const hoje = unitPrice(produto, 1, null);
   const faixas = (produto.priceTiers || [])
-    .filter((faixa) => Number(faixa.minQuantity) > 1 && Number(faixa.unitPrice) > 0)
+    .filter((faixa) => Number(faixa.minQuantity) > 1 && Number(faixa.unitPrice) > 0 && Number(faixa.unitPrice) < hoje)
     .sort((a, b) => Number(a.minQuantity) - Number(b.minQuantity));
 
   if (faixas.length === 0) return null;
 
   const extra = Number(variante?.priceDelta || 0);
-  const cheio = Number(produto.price) + extra;
+  const cheio = hoje + extra;
 
   return (
     <div className="space-y-2 border-t border-white/10 pt-6">
@@ -4603,9 +4608,16 @@ export default function App() {
       setCarregandoCatalogo(false);
     }
 
+    // O /inicio.js ja comecou a busca junto com a pagina. A promessa e usada
+    // uma vez so: depois dela (ou sem ela) o fetch normal vale.
+    const adiantado = (window as unknown as {
+      __catalogo?: { produtos: Promise<unknown>; categorias: Promise<unknown> };
+    }).__catalogo;
+    delete (window as unknown as { __catalogo?: unknown }).__catalogo;
+
     Promise.all([
-      fetch('/api/catalog/products').then((res) => (res.ok ? res.json() : null)),
-      fetch('/api/catalog/categories').then((res) => (res.ok ? res.json() : null)),
+      adiantado?.produtos ?? fetch('/api/catalog/products').then((res) => (res.ok ? res.json() : null)),
+      adiantado?.categorias ?? fetch('/api/catalog/categories').then((res) => (res.ok ? res.json() : null)),
     ])
       .then(([lista, menu]) => {
         const produtos = Array.isArray(lista) ? lista : [];
@@ -4718,19 +4730,35 @@ export default function App() {
    * do mesmo produto no carrinho parecem erro da loja.
    */
   const adicionarDaVitrine = (produto: Product) => {
+    const limite = estoqueDisponivel(produto);
+
+    // Mesmo teto do seletor de quantidade do carrinho: clicar varias vezes nao
+    // pode passar do estoque, senao o pedido so seria barrado no fechamento.
+    const naLinha = cart.find(
+      (item) => item.id === produto.id && !item.variantId && !item.personalization?.text && !item.personalization?.artworkPath
+    );
+
+    if (naLinha && limite > 0 && naLinha.quantity >= limite) {
+      setAvisoDoCarrinho(`Estoque de ${produto.name} ja esta todo no carrinho`);
+      window.setTimeout(() => setAvisoDoCarrinho(''), 2200);
+      return;
+    }
+
     setCart((atual) => {
       const igual = atual.findIndex(
         (item) => item.id === produto.id && !item.variantId && !item.personalization?.text && !item.personalization?.artworkPath
       );
 
       if (igual >= 0) {
-        return atual.map((item, i) => (i === igual ? { ...item, quantity: item.quantity + 1 } : item));
+        return atual.map((item, i) =>
+          i === igual ? { ...item, quantity: limite > 0 ? Math.min(item.quantity + 1, limite) : item.quantity + 1 } : item
+        );
       }
 
       return [...atual, { ...produto, quantity: 1 }];
     });
 
-    setAvisoDoCarrinho(produto.name);
+    setAvisoDoCarrinho(`${produto.name} no carrinho`);
     window.setTimeout(() => setAvisoDoCarrinho(''), 2200);
 
     rastrear('AddToCart', {
@@ -4892,7 +4920,7 @@ export default function App() {
             className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-5 py-3 text-sm font-bold text-emerald-100 shadow-[0_18px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl"
           >
             <Check size={16} strokeWidth={3} />
-            <span className="max-w-[60vw] truncate">{avisoDoCarrinho} no carrinho</span>
+            <span className="max-w-[60vw] truncate">{avisoDoCarrinho}</span>
             <button
               type="button"
               onClick={() => {

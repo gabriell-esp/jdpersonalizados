@@ -4070,7 +4070,7 @@ function IntegrationManagement() {
                         dados de brincadeira: a loja aceita o pedido, gera a
                         cobranca e o dinheiro nunca entra. Nada quebra - e o
                         que faz isso passar semanas despercebido. */}
-                    {integration.isActive && integration.environment !== 'production' && (
+                    {integration.isActive && !integration.conexaoNoServidor && integration.environment !== 'production' && (
                       <p className="mt-3 rounded-xl border border-amber-300/30 bg-amber-400/[0.08] px-3 py-2 text-[11px] font-bold leading-relaxed text-amber-100">
                         Esta integracao esta ativa em ambiente de teste. O provedor responde normalmente,
                         mas a cobranca nao e real e o dinheiro nao entra. Para vender de verdade, troque o

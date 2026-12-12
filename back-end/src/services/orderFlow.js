@@ -189,7 +189,11 @@ async function confirmPayment(order) {
   // (o webhook costuma chegar depois de o cliente ja ter pago na tela) e uma
   // venda contada duas vezes estraga o custo por conversao da campanha.
   if (!jaEnviou(atualizado, "metaPurchase")) {
-    const aviso = await enviarCompra(atualizado);
+    // Nada daqui pode derrubar a confirmacao: o dinheiro ja entrou.
+    const aviso = await enviarCompra(atualizado).catch((erro) => {
+      console.error(`[pedido ${atualizado.reference}] aviso a Meta:`, erro.message);
+      return { enviado: false };
+    });
 
     if (aviso.enviado) {
       atualizado = await store.storeOrder.update({
