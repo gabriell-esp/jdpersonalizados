@@ -6773,6 +6773,7 @@ interface VersaoInstalada {
   mensagem: string;
   ramo: string;
   alteracoesLocais: number;
+  arquivosAlterados?: string[];
   atualizando: boolean;
   atualizandoDesde: string | null;
   scriptDisponivel: boolean;
@@ -7196,6 +7197,19 @@ function SystemUpdates() {
                   A atualizacao nao roda enquanto houver alteracao local, para nao apagar em silencio algo que foi
                   editado direto na maquina. Resolva pelo terminal antes de continuar.
                 </p>
+
+                {/* Qual arquivo. Sem isto o aviso manda resolver sem dizer o
+                    que, e a primeira coisa a fazer no terminal e descobrir
+                    algo que esta tela ja sabia. */}
+                {(versao.arquivosAlterados || []).length > 0 && (
+                  <ul className="mt-3 space-y-1">
+                    {(versao.arquivosAlterados || []).map((arquivo) => (
+                      <li key={arquivo} className="font-mono text-[11px] font-bold text-amber-100">
+                        {arquivo}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             )}
 

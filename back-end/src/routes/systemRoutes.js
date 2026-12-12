@@ -151,7 +151,12 @@ router.get("/version", async (req, res) => {
       git(["log", "-1", "--format=%cI"]),
       git(["log", "-1", "--format=%s"]),
       git(["rev-parse", "--abbrev-ref", "HEAD"]),
-      git(["status", "--porcelain"]),
+      // Mesma conta que o atualizar.sh faz para decidir se trava: so
+      // arquivo VERSIONADO. Sem o --untracked-files=no a tela acusava
+      // bloqueio por causa de um .env.bak ou de um log largado na pasta,
+      // que o script deixa passar - e mandava o lojista procurar pelo
+      // terminal um problema que nao existia.
+      git(["status", "--porcelain", "--untracked-files=no"]),
     ]);
 
     const andamento = await atualizacaoEmAndamento();
@@ -163,7 +168,17 @@ router.get("/version", async (req, res) => {
       ramo,
       // Alteracao feita direto no servidor impede o pull. Melhor a tela dizer
       // isso antes do que o script falhar depois.
-      alteracoesLocais: sujo ? sujo.split("\n").length : 0,
+      alteracoesLocais: sujo ? sujo.split("\n").filter(Boolean).length : 0,
+      // Quais sao. Dizer "1 arquivo alterado" e mandar resolver pelo
+      // terminal, sem dizer qual, obriga a caçar o que o servidor ja sabe.
+      // Dez bastam: se for mais que isso, o terminal e o lugar mesmo.
+      arquivosAlterados: sujo
+        ? sujo
+            .split("\n")
+            .filter(Boolean)
+            .slice(0, 10)
+            .map((linha) => linha.slice(3).trim())
+        : [],
       atualizando: andamento.rodando,
       atualizandoDesde: andamento.desde,
       scriptDisponivel: fs.existsSync(SCRIPT),
