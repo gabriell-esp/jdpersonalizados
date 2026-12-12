@@ -132,6 +132,17 @@ model StoreOrder {
   invoiceStatus String    @default("none")
   emailsSent    Json?
 
+  /// Contexto do navegador em que a compra aconteceu, guardado no checkout:
+  /// user agent, endereco da pagina e os cookies _fbp/_fbc do pixel.
+  ///
+  /// A Meta exige client_user_agent e event_source_url em evento de site:
+  /// sem eles ela recusa o Purchase que o nosso servidor manda, e a venda
+  /// some do relatorio sem nenhum erro aparecer por aqui. Quem confirma o
+  /// pagamento e um webhook, que nao tem navegador nenhum do outro lado -
+  /// entao o dado tem de ser guardado na hora em que o cliente fecha o
+  /// pedido, que e a unica hora em que ele existe.
+  trackingContext Json?
+
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

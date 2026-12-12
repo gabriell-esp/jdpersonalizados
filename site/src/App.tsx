@@ -60,6 +60,13 @@ const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 // preco cheio, faixa por quantidade vence a promocao se for menor, e a
 // variacao escolhida soma seu acrescimo. Assim a vitrine nunca anuncia um
 // valor diferente do que sera cobrado (CDC art. 30).
+// Cookie do pixel (_fbp / _fbc). Sem o pixel carregado nao existe, e entao
+// a compra e avisada a Meta so com o que o pedido ja tem.
+const lerCookie = (nome: string) => {
+  const achado = document.cookie.split('; ').find((parte) => parte.startsWith(`${nome}=`));
+  return achado ? decodeURIComponent(achado.slice(nome.length + 1)) : '';
+};
+
 const unitPrice = (product: Product, quantity = 1, variant?: ProductVariant | null) => {
   const base =
     product.promotionalPrice !== null && product.promotionalPrice !== undefined
@@ -4819,6 +4826,12 @@ export default function App() {
       marketingOptIn: checkoutData.marketingOptIn,
       // Recado do cliente. O servidor corta em 500 e e ele quem manda.
       notes: checkoutData.observacoes,
+      // Para o aviso de venda que o servidor manda a Meta. Os cookies so
+      // existem se a pessoa aceitou os cookies de marketing; quem recusou
+      // manda vazio, e e assim que tem de ser.
+      sourceUrl: window.location.href,
+      fbp: lerCookie('_fbp'),
+      fbc: lerCookie('_fbc'),
       // Receber em casa ou buscar no balcao. A loja confere se a retirada
       // esta mesmo liberada antes de aceitar.
       deliveryMethod: checkoutData.deliveryMethod,

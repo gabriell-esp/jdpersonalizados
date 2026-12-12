@@ -74,6 +74,17 @@ async function enviarCompra(pedido) {
   if (email) usuario.em = [email];
   if (telefone) usuario.ph = [telefone];
 
+  // Guardado no checkout, que e a unica hora em que existe: quem confirma o
+  // pagamento depois e um webhook, sem navegador do outro lado.
+  //
+  // Nada daqui vai cifrado, e isso e exigencia da Meta: user agent, fbp e
+  // fbc entram em claro. Sao os unicos campos assim.
+  const contexto = pedido.trackingContext || {};
+
+  if (contexto.userAgent) usuario.client_user_agent = contexto.userAgent;
+  if (contexto.fbp) usuario.fbp = contexto.fbp;
+  if (contexto.fbc) usuario.fbc = contexto.fbc;
+
   // Sem nenhum identificador a Meta recusa o evento inteiro.
   if (!email && !telefone) return { enviado: false, motivo: "Pedido sem e-mail nem telefone." };
 
@@ -86,6 +97,9 @@ async function enviarCompra(pedido) {
         event_time: Math.floor(new Date(pedido.paidAt || Date.now()).getTime() / 1000),
         event_id: pedido.reference,
         action_source: "website",
+        // Obrigatorios junto com action_source "website". Sem o user agent
+        // a Meta recusa o evento - e a recusa so aparece no log daqui.
+        ...(contexto.sourceUrl ? { event_source_url: contexto.sourceUrl } : {}),
         user_data: usuario,
         custom_data: {
           currency: "BRL",

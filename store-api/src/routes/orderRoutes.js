@@ -37,6 +37,32 @@ function onlyDigits(value) {
  * Por isso o preco e limitado: sem teto, um pedido forjado com frete de um
  * milhao viraria um total de um milhao no registro.
  */
+/**
+ * O navegador em que a compra aconteceu, para o aviso a Meta.
+ *
+ * A Conversions API exige client_user_agent e event_source_url em evento de
+ * site; sem eles o Purchase e recusado e a venda some do relatorio sem
+ * nenhum erro aparecer aqui. Quem confirma o pagamento depois e um webhook,
+ * que nao tem navegador do outro lado - por isso isto e guardado agora.
+ *
+ * _fbp e _fbc sao os cookies do proprio pixel, e so existem se o visitante
+ * aceitou os cookies de marketing: quem recusou chega aqui sem eles, e e
+ * assim que tem de ser.
+ */
+function contextoDoNavegador(req, body) {
+  const texto = (valor, limite) => String(valor || "").trim().slice(0, limite);
+
+  const contexto = {
+    userAgent: texto(req.headers["user-agent"], 500),
+    sourceUrl: texto(body.sourceUrl || req.headers.referer, 500),
+    fbp: texto(body.fbp, 200),
+    fbc: texto(body.fbc, 200),
+  };
+
+  // Nada util: melhor NULL do que um objeto de campos vazios no banco.
+  return Object.values(contexto).some(Boolean) ? contexto : undefined;
+}
+
 const TETO_DO_FRETE = 9999;
 
 function freteEscolhido(bruto, retirada = false) {
@@ -260,6 +286,7 @@ router.post("/", checkoutLimiter, exigirVendasAbertas, async (req, res) => {
       // de um detalhe de outra camada.
       total: Number((subtotal + frete.shippingPrice).toFixed(2)),
       notes: String(body.notes || "").trim().slice(0, 500),
+      trackingContext: contextoDoNavegador(req, body),
       deliveryMethod: retirada ? "pickup" : "shipping",
       ...frete,
     });

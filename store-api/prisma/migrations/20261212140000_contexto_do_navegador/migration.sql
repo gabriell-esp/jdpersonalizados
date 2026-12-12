@@ -1,0 +1,12 @@
+-- Contexto do navegador em que a compra aconteceu.
+--
+-- A Meta exige client_user_agent e event_source_url em evento de site. Sem
+-- eles ela recusa o Purchase que o nosso servidor manda pela Conversions
+-- API, e a venda some do relatorio sem erro nenhum aparecer deste lado.
+--
+-- Quem confirma o pagamento e um webhook: do outro lado nao ha navegador
+-- nenhum. Entao o dado tem de ser guardado na hora em que o cliente fecha o
+-- pedido, que e a unica hora em que ele existe.
+--
+-- Coluna anulavel: pedido antigo fica com NULL e o envio segue sem ela.
+ALTER TABLE "StoreOrder" ADD COLUMN "trackingContext" JSONB;
