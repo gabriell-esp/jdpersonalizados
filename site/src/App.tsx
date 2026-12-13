@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
@@ -207,6 +207,15 @@ const SectionHeading = ({ title, subtitle, centered = false }: { title: string; 
 );
 
 /**
+ * O visitante deixa rastrear agora?
+ *
+ * Fica fora do React de proposito: `rastrear` e chamada de dentro de
+ * funcoes soltas pela loja toda, longe de qualquer componente, e precisa
+ * poder perguntar isto sem receber a resposta por parametro em cada uma.
+ */
+let marketingLiberado = false;
+
+/**
  * Manda um evento para o pixel, se ele estiver de pe.
  *
  * Silenciosa de proposito: sem consentimento de marketing o pixel nem carrega,
@@ -220,7 +229,13 @@ const SectionHeading = ({ title, subtitle, centered = false }: { title: string; 
  */
 const rastrear = (evento: string, dados?: Record<string, unknown>, eventId?: string) => {
   try {
-    if (typeof window === 'undefined' || !window.fbq) return;
+    // O consentimento vem antes do pixel existir, e nao depois.
+    //
+    // Conferir so o `window.fbq` nao bastava: quem revoga pelo rodape nao
+    // faz o script sumir da pagina, entao a loja continuava mandando tudo
+    // para a Meta depois de o visitante ter dito que nao. A politica de
+    // privacidade promete o contrario, no mesmo site.
+    if (typeof window === 'undefined' || !marketingLiberado || !window.fbq) return;
 
     // Sem id, a chamada vai com tres argumentos e nao quatro: um quarto
     // argumento indefinido e ruido que nao precisa existir.
@@ -240,26 +255,66 @@ const conteudoDoPixel = (itens: { id: string; quantity: number; price: number }[
 
 // O pixel so carrega com consentimento de marketing. Sem isso, nenhum script
 // de terceiro entra na pagina.
-const FacebookPixel = ({ allowed }: { allowed: boolean }) => {
+//
+// `rota` e qual pagina da loja esta aberta. A vitrine troca de pagina sem
+// recarregar, entao sem este aviso o pixel contaria uma visita por sessao em
+// vez de uma por pagina.
+const FacebookPixel = ({
+  allowed,
+  rota,
+  produto,
+}: {
+  allowed: boolean;
+  rota: string;
+  /** O produto aberto agora, se houver. Dispara o ViewContent. */
+  produto: Product | null;
+}) => {
   const [config, setConfig] = useState<MarketingConfig | null>(null);
+  const [pronto, setPronto] = useState(false);
+  const ultimaRota = useRef('');
+  const ultimoProduto = useRef('');
+
+  // Primeiro efeito de proposito: os outros dependem deste valor ja estar
+  // certo quando rodarem, e os efeitos rodam na ordem em que aparecem.
+  useEffect(() => {
+    marketingLiberado = allowed;
+
+    // A Meta tem o proprio aviso para isto, e ele segura ate o que o
+    // fbevents.js mandaria por conta propria - coisa que um `if` nosso
+    // nunca alcancaria.
+    if (window.fbq) window.fbq('consent', allowed ? 'grant' : 'revoke');
+  }, [allowed]);
 
   useEffect(() => {
     if (!allowed) return;
 
     fetch('/api/catalog/settings/marketing')
-      .then((response) => (response.ok ? response.json() : null))
+      .then((response) =>
+        response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))
+      )
       .then((data) => setConfig(data))
-      .catch(() => setConfig(null));
+      .catch((erro) => {
+        // Um aviso no console, e so. Sem ele, "pixel desligado" e "nao
+        // consegui ler a configuracao" ficavam identicos - silencio - e nao
+        // dava para saber qual dos dois era sem abrir o banco.
+        console.warn('[pixel] nao foi possivel ler a configuracao de marketing:', erro);
+        setConfig(null);
+      });
   }, [allowed]);
 
+  // Monta o pixel, uma vez so.
   useEffect(() => {
-    if (!allowed || !config?.pixelEnabled || !config.facebookPixelId || window.fbq) return;
+    if (!allowed || !config?.pixelEnabled || !config.facebookPixelId) return;
 
-    const script = document.createElement('script');
-    script.async = true;
-    script.src = 'https://connect.facebook.net/en_US/fbevents.js';
-    document.head.appendChild(script);
+    if (window.fbq) {
+      setPronto(true);
+      return;
+    }
 
+    // O snippet oficial da Meta, na ordem dela. A ordem importa: a fila
+    // precisa existir ANTES de o script entrar na pagina, senao um
+    // fbevents.js que venha do cache do navegador pode rodar antes de achar
+    // onde pegar os eventos.
     const fbq: NonNullable<Window['fbq']> = function (...args: unknown[]) {
       fbq.callMethod ? fbq.callMethod(...args) : fbq.queue.push(args);
     };
@@ -268,19 +323,67 @@ const FacebookPixel = ({ allowed }: { allowed: boolean }) => {
     fbq.version = '2.0';
     fbq.queue = [];
     window.fbq = fbq;
+    // O snippet oficial tambem define este apelido, e o fbevents.js o
+    // consulta. Faltava, e e por ele que varias ferramentas da Meta
+    // procuram o pixel na pagina.
+    if (!window._fbq) window._fbq = fbq;
+
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+    document.head.appendChild(script);
+
     window.fbq('init', config.facebookPixelId);
-    window.fbq('track', 'PageView');
+    setPronto(true);
 
-    return () => {
-      document.head.removeChild(script);
-    };
-  }, [config]);
-
-  useEffect(() => {
-    if (allowed && config?.pixelEnabled && config.facebookPixelId && window.fbq) {
-      window.fbq('track', 'PageView');
-    }
+    // Nao ha limpeza de proposito: o pixel vive enquanto a pagina viver.
+    //
+    // Antes havia, e ela removia o <script> do cabecalho. Em qualquer
+    // remontagem deste componente o pixel ia embora para sempre: a volta
+    // caia na guarda `window.fbq`, que ja estava preenchida, e nunca
+    // recarregava o script. Sobrava um fbq de mentira empilhando eventos
+    // que ninguem mandava - e nenhum pixel para a extensao da Meta achar.
   }, [allowed, config]);
+
+  // Uma visita por pagina, nem mais nem menos.
+  //
+  // O init nao dispara PageView junto de proposito: existe um caminho so
+  // para este evento. Antes existiam dois, e todo carregamento da loja
+  // contava a visita em dobro.
+  useEffect(() => {
+    if (!pronto || ultimaRota.current === rota) return;
+
+    ultimaRota.current = rota;
+    rastrear('PageView');
+  }, [pronto, rota]);
+
+  // Uma visita de produto por produto aberto.
+  //
+  // Segue o que esta na tela em vez de ficar pendurado no clique da vitrine.
+  // Pendurado no clique, o evento so existia para quem navegava por dentro
+  // da loja: quem chegava direto pelo link do anuncio - que e justamente o
+  // trafego que se paga - nao contava nada, e o botao voltar do navegador
+  // tambem nao. Aqui todo caminho que abre um produto conta, inclusive o
+  // visitante que aceitou os cookies depois de ja estar na pagina dele.
+  useEffect(() => {
+    // Saiu do produto: esquece qual era. Sem isto, quem volta para a
+    // vitrine e entra de novo na mesma peca nao contava a segunda visita -
+    // e duas visitas ao mesmo produto sao duas visitas.
+    if (!produto?.id) {
+      ultimoProduto.current = '';
+      return;
+    }
+
+    if (!pronto || ultimoProduto.current === String(produto.id)) return;
+
+    ultimoProduto.current = String(produto.id);
+    rastrear('ViewContent', {
+      currency: 'BRL',
+      value: unitPrice(produto),
+      content_name: produto.name,
+      ...conteudoDoPixel([{ id: String(produto.id), quantity: 1, price: unitPrice(produto) }]),
+    });
+  }, [pronto, produto]);
 
   return null;
 };
@@ -295,6 +398,8 @@ declare global {
       version: string;
       queue: unknown[];
     };
+    /** O apelido que o snippet oficial da Meta tambem define. */
+    _fbq?: Window['fbq'];
   }
 }
 
@@ -4647,6 +4752,17 @@ export default function App() {
     document.title = titulo;
   }, [currentPage, legalPage, selectedProduct, company.tradeName]);
 
+  // Qual pagina da loja esta aberta, em uma palavra so.
+  //
+  // E o que diz ao pixel que o visitante mudou de pagina. A vitrine troca de
+  // tela sem recarregar, entao o navegador nao avisa ninguem; sai daqui, das
+  // mesmas coisas que decidem o titulo da aba.
+  const rotaAtual = legalPage
+    ? `legal:${legalPage}`
+    : selectedProduct
+      ? `produto:${selectedProduct.slug}`
+      : currentPage;
+
   /** Abre a pagina do produto e poe o endereco dele na barra. */
   const abrirProduto = (produto: Product) => {
     const destino = produto.slug ? `/${produto.slug}` : '/';
@@ -4657,12 +4773,9 @@ export default function App() {
     setCurrentPage('home');
     window.scrollTo({ top: 0 });
 
-    rastrear('ViewContent', {
-      currency: 'BRL',
-      value: unitPrice(produto),
-      content_name: produto.name,
-      ...conteudoDoPixel([{ id: String(produto.id), quantity: 1, price: unitPrice(produto) }]),
-    });
+    // O ViewContent nao sai daqui: quem o dispara e o proprio FacebookPixel,
+    // olhando o produto que esta aberto. Assim vale para todo caminho que
+    // abre um produto, e nao so para o clique na vitrine.
   };
 
   /** Volta para a vitrine, na raiz. */
@@ -5162,7 +5275,7 @@ export default function App() {
         Pular para o conteudo
       </a>
 
-      <FacebookPixel allowed={Boolean(consent?.marketing)} />
+      <FacebookPixel allowed={Boolean(consent?.marketing)} rota={rotaAtual} produto={selectedProduct} />
 
       {/* Aviso de "foi para o carrinho".
           Fica no rodape para nao tapar a vitrine: quem comprou da vitrine

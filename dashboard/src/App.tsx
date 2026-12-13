@@ -485,6 +485,8 @@ type MarketingSettingsFormState = {
 type MarketingConfigResponse = Partial<MarketingSettingsFormState> & {
   message?: string;
   config?: Partial<MarketingSettingsFormState>;
+  /** Se o pixel chegou no banco da loja. Salvar sem publicar nao vale no site. */
+  publicado?: boolean;
 };
 
 type CompanySettingsFormState = {
@@ -12118,9 +12120,14 @@ function SettingsManagement({
         temToken: Boolean(config.temToken),
         testEventCode: config.testEventCode || '',
       });
+      // Salvar e publicar sao duas coisas, e o lojista precisa saber qual
+      // das duas aconteceu: o pixel so vale no site depois de publicado.
+      // Dizer "sucesso" quando o site nao recebeu e o que fazia alguem
+      // passar horas procurando um pixel que nunca tinha saido daqui.
+      const publicou = data.publicado !== false;
       const successMessage = data.message || 'Configuracoes de marketing salvas com sucesso.';
       setMessage(successMessage);
-      showFeedbackPopup('success', successMessage);
+      showFeedbackPopup(publicou ? 'success' : 'error', successMessage);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Nao foi possivel salvar marketing.';
       setMessage(errorMessage);

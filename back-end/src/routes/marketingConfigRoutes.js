@@ -3,6 +3,7 @@ const prisma = require("../lib/prisma");
 const authMiddleware = require("../middlewares/authMiddleware");
 const roleMiddleware = require("../middlewares/roleMiddleware");
 const { encryptSecret, maskSecret } = require("../lib/integrations");
+const { publishSettings } = require("../lib/publishCatalog");
 
 const router = express.Router();
 
@@ -65,9 +66,25 @@ router.put("/", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
       ? await prisma.marketingConfig.update({ where: { id: current.id }, data: dados })
       : await prisma.marketingConfig.create({ data: dados });
 
+    // Leva o pixel para o banco da loja na hora.
+    //
+    // Era so isto que faltava para o pixel nunca aparecer no site. O painel
+    // salvava aqui, dizia "salvo com sucesso", e a vitrine continuava lendo
+    // o valor antigo do banco DELA - que e o unico que o site enxerga. O
+    // pixel so chegava na loja quando alguem republicava o catalogo inteiro,
+    // por outro motivo qualquer. Quem so queria ligar o pixel esperava para
+    // sempre, sem nenhum aviso de que faltava um passo.
+    //
+    // Todas as outras telas de ajuste ja publicavam ao salvar (empresa,
+    // aparencia, pagamentos, status). Marketing era a unica fora do padrao.
+    const publicado = await publishSettings();
+
     return res.json({
-      message: "Configuracoes de marketing salvas com sucesso.",
+      message: publicado?.published
+        ? "Configuracoes de marketing salvas e publicadas no site."
+        : "Configuracoes de marketing salvas, mas o site ainda nao foi atualizado.",
       config: sanitize(config),
+      publicado: Boolean(publicado?.published),
     });
   } catch (error) {
     console.error(error);

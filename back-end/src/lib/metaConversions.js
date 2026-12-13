@@ -16,7 +16,11 @@ const crypto = require("crypto");
 const prisma = require("./prisma");
 const { decryptSecret } = require("./integrations");
 
-const VERSAO_DA_API = "v21.0";
+// A Meta tira cada versao do ar depois de uns 28 meses. A v21.0 que estava
+// aqui sai em 21 de janeiro de 2027: a compra passaria a ser recusada sem
+// nada mudar no nosso lado, e so se descobriria pelo relatorio vazio. Ao
+// trocar, confira a data da versao nova no changelog da Graph API.
+const VERSAO_DA_API = "v26.0";
 
 /** A Meta exige os dados pessoais em SHA-256, nunca em texto claro. */
 function cifrado(valor) {

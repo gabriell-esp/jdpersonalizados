@@ -21,6 +21,18 @@ const MENU_MS = 120_000;
 const AJUSTES_MS = 120_000;
 
 /**
+ * O pixel tem validade curta porque e o unico ajuste que alguem fica
+ * ligando e desligando e conferindo na hora, com a extensao da Meta aberta.
+ *
+ * Com os mesmos dois minutos dos outros, ligar o pixel e nao ver nada por
+ * quatro minutos - dois aqui, dois no navegador - parece exatamente o
+ * mesmo que o pixel estar quebrado. Quem esta configurando desiste antes
+ * de o cache vencer. Sao dois campos de texto por visita: guardar por
+ * quinze segundos ja protege o banco de qualquer pico.
+ */
+const PIXEL_MS = 15_000;
+
+/**
  * Ajustes que a vitrine pode pedir.
  *
  * Lista fechada de proposito: esta rota e publica, e sem ela qualquer coisa
@@ -192,12 +204,14 @@ router.get("/settings/:key", async (req, res) => {
   const key = String(req.params.key || "");
   if (!AJUSTES_PUBLICOS.has(key)) return res.status(404).json({});
 
-  const pronta = await prontaParaEnviar(`ajuste:${key}`, AJUSTES_MS, async () => {
+  const validade = key === "marketing" ? PIXEL_MS : AJUSTES_MS;
+
+  const pronta = await prontaParaEnviar(`ajuste:${key}`, validade, async () => {
     const setting = await prisma.storeSetting.findUnique({ where: { key } });
     return setting?.value || {};
   });
 
-  return responder(req, res, pronta, AJUSTES_MS);
+  return responder(req, res, pronta, validade);
 });
 
 module.exports = router;
