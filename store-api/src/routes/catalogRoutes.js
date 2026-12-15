@@ -149,7 +149,15 @@ router.get("/products", async (req, res) => {
   const categorySlug = String(req.query.category || "").trim().toLowerCase();
   if (categorySlug && !slugValido(categorySlug)) return res.json([]);
 
-  const pronta = await prontaParaEnviar(`vitrine:${categorySlug}`, VITRINE_MS, async () => {
+  // Suporta paginacao: limit (padrão 30) e skip (padrão 0)
+  // Sem limite maximo pela API, mas o navegador rejeita 304 se o cache mudar de tamanho
+  const limit = Math.min(Math.max(1, Number(req.query.limit) || 30), 100);
+  const skip = Math.max(0, Number(req.query.skip) || 0);
+
+  // Chave do cache leva em conta paginacao
+  const cacheKey = `vitrine:${categorySlug}:${skip}:${limit}`;
+
+  const pronta = await prontaParaEnviar(cacheKey, VITRINE_MS, async () => {
     const where = {};
 
     if (categorySlug) {
@@ -163,6 +171,8 @@ router.get("/products", async (req, res) => {
     const linhas = await prisma.publishedProduct.findMany({
       where,
       orderBy: { publishedAt: "desc" },
+      take: limit,
+      skip: skip,
     });
 
     return linhas.map(mapProduct);

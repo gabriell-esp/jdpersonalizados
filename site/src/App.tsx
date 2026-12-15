@@ -3,6 +3,105 @@ import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, OfertaDoProduto, ProductVariant, RetiradaNaLoja } from './types';
+import { VitrineMercadoLivre } from './components/VitrineMercadoLivre';
+
+/**
+ * Hook para carregar produtos com infinite scroll.
+ * Carrega 30 produtos por página e permite scroll infinito.
+ */
+const usePaginatedProducts = (categorySlug?: string) => {
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const pageRef = useRef(0);
+  const categoryRef = useRef(categorySlug);
+
+  const PRODUCTS_PER_PAGE = 30;
+
+  // Reset quando a categoria muda
+  useEffect(() => {
+    if (categoryRef.current !== categorySlug) {
+      categoryRef.current = categorySlug;
+      setProducts([]);
+      pageRef.current = 0;
+      setHasMore(true);
+      setError(null);
+    }
+  }, [categorySlug]);
+
+  const loadMore = useCallback(async () => {
+    if (loading || !hasMore) return;
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const skip = pageRef.current * PRODUCTS_PER_PAGE;
+      const params = new URLSearchParams({
+        limit: String(PRODUCTS_PER_PAGE),
+        skip: String(skip),
+        ...(categorySlug && { category: categorySlug }),
+      });
+
+      const response = await fetch(`/api/catalog/products?${params}`);
+
+      if (!response.ok) {
+        throw new Error('Falha ao carregar produtos');
+      }
+
+      const newProducts = await response.json() as Product[];
+
+      setProducts((prev) => [...prev, ...newProducts]);
+
+      // Se voltou menos que o limite, nao ha mais produtos
+      setHasMore(newProducts.length === PRODUCTS_PER_PAGE);
+      pageRef.current += 1;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao carregar produtos');
+      setHasMore(false);
+    } finally {
+      setLoading(false);
+    }
+  }, [loading, hasMore, categorySlug]);
+
+  // Carrega a primeira página ao montar ou quando categorySlug muda
+  useEffect(() => {
+    if (products.length === 0 && !loading) {
+      void loadMore();
+    }
+  }, [products.length, loading, categorySlug]);
+
+  return { products, loading, hasMore, error, loadMore };
+};
+
+/**
+ * Hook para detectar quando um elemento fica visível (infinite scroll).
+ * Chama a callback quando o elemento entra na viewport.
+ */
+const useIntersectionObserver = (callback: () => void, enabled = true) => {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!enabled || !ref.current) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          callback();
+        }
+      },
+      { threshold: 0.1 }
+    );
+
+    observer.observe(ref.current);
+
+    return () => observer.disconnect();
+  }, [callback, enabled]);
+
+  return ref;
+};
+
 import companyLogo from './assets/brand/logo-jd.png';
 import {
   CompanyLegal,
@@ -752,101 +851,7 @@ const useTelaDeCelular = () => {
  * uma tira no meio da tela do celular, e o em pe do celular fica recortado no
  * computador. O lojista envia as duas no painel; aqui so escolhemos.
  */
-const Hero = ({
-  onShopNow,
-  midiaUrl,
-  midiaUrlCelular,
-}: {
-  onShopNow: () => void;
-  midiaUrl?: string;
-  midiaUrlCelular?: string;
-}) => {
-  const celular = useTelaDeCelular();
-
-  // Faltando a peca de um dos lados, vale a do outro: uma foto no formato
-  // errado ainda e melhor do que a primeira tela vazia.
-  const midia = (celular ? midiaUrlCelular || midiaUrl : midiaUrl || midiaUrlCelular) || '';
-
-  const temMidia = Boolean(midia);
-  const ehVideo = /\.(mp4|webm)(\?|$)/i.test(midia);
-
-  return (
-    // Altura em vez de tela cheia: com `min-h-screen` o visitante chegava e
-    // via so o topo, tendo que rolar para descobrir que ha produtos. Agora a
-    // vitrine ja aparece na primeira tela, que e o que faz vender.
-    <section className="relative flex min-h-[52vh] items-center overflow-hidden pt-24 pb-10 sm:min-h-[58vh]">
-      {/* Fundo: ou o video do lojista, ou os circulos de luz de sempre */}
-      {temMidia ? (
-        <div className="absolute inset-0 z-0">
-          {ehVideo ? (
-            <video
-              src={assetUrl(midia)}
-              // Mudo, em repeticao, sem controles: e cenario, nao filme.
-              // `playsInline` impede o celular de abrir em tela cheia sozinho.
-              autoPlay
-              muted
-              loop
-              playsInline
-              preload="metadata"
-              aria-hidden="true"
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <img
-              src={assetUrl(midia)}
-              alt=""
-              aria-hidden="true"
-              fetchPriority="high"
-              decoding="async"
-              className="h-full w-full object-cover"
-            />
-          )}
-
-          {/* O texto precisa ser legivel sobre qualquer imagem. Esta camada
-              e o que garante isso - sem ela, um video claro apaga o titulo. */}
-          <div className="absolute inset-0 bg-brand-bg/70" />
-          <div className="absolute inset-0 bg-gradient-to-t from-brand-bg via-brand-bg/40 to-brand-bg/70" />
-        </div>
-      ) : (
-        <div className="absolute inset-0 z-0">
-          <div className="absolute left-1/4 top-1/4 h-[500px] w-[500px] rounded-full bg-brand-accent/10 blur-[120px]" />
-          <div className="absolute bottom-1/4 right-1/4 h-[400px] w-[400px] rounded-full bg-brand-accent/5 blur-[100px]" />
-        </div>
-      )}
-
-      <div className="container relative z-10 mx-auto px-6">
-        <motion.div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: 'easeOut' }}
-          className="max-w-3xl"
-        >
-          <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-brand-accent/30 bg-brand-accent/5 px-3 py-1 text-xs font-bold uppercase tracking-widest text-brand-accent">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-accent opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-brand-accent" />
-            </span>
-            Feito sob medida
-          </div>
-
-          <h1 className="mb-8 text-4xl font-black uppercase leading-[0.9] sm:text-6xl md:text-8xl">
-            Sua Essência <br />
-            <span className="text-brand-accent">Personalizada</span>
-          </h1>
-
-          <p className="mb-10 max-w-xl text-lg leading-relaxed text-gray-300 md:text-xl">
-            Produtos feitos sob medida para quem não abre mão da exclusividade. Grave seu nome, sua marca ou sua
-            história em peças escolhidas uma a uma.
-          </p>
-
-          <Button onClick={onShopNow}>
-            Explorar Catálogo <ArrowRight size={18} />
-          </Button>
-        </motion.div>
-      </div>
-    </section>
-  );
-};
+// Componente Hero foi movido para ./components/Hero.tsx
 
 // --- Product Listing ---
 
@@ -1137,7 +1142,7 @@ type BlocoVitrine =
       categorySlug?: string;
     };
 
-type Aparencia = {
+export type Aparencia = {
   productCardSize: 'compacto' | 'medio' | 'grande';
   /** Video ou imagem atras do titulo, no topo. Vazio deixa so o texto. */
   heroVideoUrl: string;
@@ -4667,6 +4672,11 @@ export default function App() {
   // Separado de "products vazio": sem isto nao da para distinguir a loja
   // carregando da loja sem produto, e as duas mostravam a mesma frase.
   const [carregandoCatalogo, setCarregandoCatalogo] = useState(true);
+  // Paginacao: controla o carregamento incremental de produtos
+  const [paginaAtual, setPaginaAtual] = useState(0);
+  const [carregandoMais, setCarregandoMais] = useState(false);
+  const [temMaisProdutos, setTemMaisProdutos] = useState(true);
+  const PRODUTOS_POR_PAGINA = 30;
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const salvo = localStorage.getItem('lux_cart');
@@ -4893,45 +4903,89 @@ export default function App() {
       .catch(() => undefined);
   }, []);
 
+  /**
+   * Carrega mais produtos com base na pagina atual (infinite scroll).
+   * Reset quando categoria muda.
+   */
+  const carregarMaisProdutos = useCallback(
+    async (categoria: string = '') => {
+      if (carregandoMais || !temMaisProdutos) return;
+
+      setCarregandoMais(true);
+      try {
+        const skip = paginaAtual * PRODUTOS_POR_PAGINA;
+        const params = new URLSearchParams({
+          limit: String(PRODUTOS_POR_PAGINA),
+          skip: String(skip),
+          ...(categoria && { category: categoria }),
+        });
+
+        const response = await fetch(`/api/catalog/products?${params}`);
+        if (!response.ok) throw new Error('Falha');
+
+        const novos = (await response.json()) as Product[];
+        setProducts((p) => {
+          const updated = [...p, ...novos];
+          // Atualiza cache com produtos atualizados
+          guardarCatalogo(updated, categories);
+          return updated;
+        });
+        setTemMaisProdutos(novos.length === PRODUTOS_POR_PAGINA);
+        setPaginaAtual((p) => p + 1);
+      } catch (err) {
+        setTemMaisProdutos(false);
+      } finally {
+        setCarregandoMais(false);
+      }
+    },
+    [paginaAtual, carregandoMais, temMaisProdutos, PRODUTOS_POR_PAGINA, categories],
+  );
+
+  // Carrega primeira página de produtos e categorias - roda uma unica vez
   useEffect(() => {
-    // Mostra na hora o que ja veio numa visita anterior, e so entao confere
-    // com o servidor. Quem volta a loja ve a vitrine imediatamente em vez de
-    // esperar a rede de novo; quem chega pela primeira vez ve o esqueleto.
-    const guardado = lerCatalogoGuardado();
+    const init = async () => {
+      setCarregandoCatalogo(true);
 
-    if (guardado) {
-      setProducts(guardado.produtos);
-      setCategories(guardado.categorias);
+      const guardado = lerCatalogoGuardado();
+      if (guardado?.produtos?.length) {
+        setProducts(guardado.produtos);
+      }
+
+      // Categorias (promise)
+      const adiantado = (window as unknown as {
+        __catalogo?: { categorias: Promise<unknown> };
+      }).__catalogo;
+      if (adiantado) delete (window as unknown as { __catalogo?: unknown }).__catalogo;
+
+      (adiantado?.categorias ?? fetch('/api/catalog/categories').then((r) => (r.ok ? r.json() : null)))
+        .then((m) => setCategories(Array.isArray(m) ? m : []))
+        .catch(() => undefined);
+
+      // Primeira página de produtos (somente na primeira vez)
+      if (!guardado?.produtos?.length) {
+        // Nao pode chamar carregarMaisProdutos aqui pois os states podem nao estar atualizados
+        setCarregandoMais(true);
+        try {
+          const response = await fetch(`/api/catalog/products?limit=${PRODUTOS_POR_PAGINA}&skip=0`);
+          if (response.ok) {
+            const novos = await response.json() as Product[];
+            setProducts(novos);
+            setTemMaisProdutos(novos.length === PRODUTOS_POR_PAGINA);
+            setPaginaAtual(1);
+          }
+        } catch (err) {
+          setTemMaisProdutos(false);
+        } finally {
+          setCarregandoMais(false);
+        }
+      } else {
+        setPaginaAtual(1);
+      }
       setCarregandoCatalogo(false);
-    }
+    };
 
-    // O /inicio.js ja comecou a busca junto com a pagina. A promessa e usada
-    // uma vez so: depois dela (ou sem ela) o fetch normal vale.
-    const adiantado = (window as unknown as {
-      __catalogo?: { produtos: Promise<unknown>; categorias: Promise<unknown> };
-    }).__catalogo;
-    delete (window as unknown as { __catalogo?: unknown }).__catalogo;
-
-    Promise.all([
-      adiantado?.produtos ?? fetch('/api/catalog/products').then((res) => (res.ok ? res.json() : null)),
-      adiantado?.categorias ?? fetch('/api/catalog/categories').then((res) => (res.ok ? res.json() : null)),
-    ])
-      .then(([lista, menu]) => {
-        const produtos = Array.isArray(lista) ? lista : [];
-        const categorias = Array.isArray(menu) ? menu : [];
-
-        setProducts(produtos);
-        setCategories(categorias);
-        guardarCatalogo(produtos, categorias);
-      })
-      .catch(() => {
-        // Sem rede: fica o que ja estava guardado, se houver. Apagar a
-        // vitrine por causa de uma falha de rede seria trocar uma loja
-        // levemente desatualizada por uma loja vazia.
-        if (!guardado) setProducts([]);
-      })
-      .finally(() => setCarregandoCatalogo(false));
-  }, []);
+    void init();
+  }, [PRODUTOS_POR_PAGINA]);
 
   // Quem chegou por um link de produto precisa ver o produto, nao a vitrine.
   // A busca e pelo slug, direto na store-api: o catalogo inteiro pode ainda
@@ -4964,6 +5018,30 @@ export default function App() {
       valendo = false;
     };
   }, []);
+
+  /**
+   * Resets pagination when category changes.
+   */
+  const previousCategoryRef = useRef(activeCategory);
+  useEffect(() => {
+    if (previousCategoryRef.current !== activeCategory) {
+      previousCategoryRef.current = activeCategory;
+      setProducts([]);
+      setPaginaAtual(0);
+      setTemMaisProdutos(true);
+      setCarregandoCatalogo(true);
+      // Carrega primeira página da nova categoria
+      carregarMaisProdutos(activeCategory);
+    }
+  }, [activeCategory, carregarMaisProdutos]);
+
+  /**
+   * Infinite scroll: carrega mais quando chega perto do fim.
+   */
+  const loadMoreRef = useIntersectionObserver(
+    () => carregarMaisProdutos(activeCategory),
+    temMaisProdutos && !carregandoMais,
+  );
 
   // Voltar e avancar do navegador tem de funcionar como em qualquer site.
   useEffect(() => {
@@ -5365,33 +5443,31 @@ export default function App() {
       <Presence>
         {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
           <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Hero
-              onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })}
-              midiaUrl={aparencia.heroVideoUrl}
-              midiaUrlCelular={aparencia.heroMobileUrl}
-            />
-
-            {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
-                Saem de cena junto com o catalogo quando as vendas param: sao
-                vitrine, e vitrine fechada nao anuncia. */}
-            {lojaStatus.salesEnabled && (
-              <div className="pt-12">
-                <BlocosDaVitrine
-                  blocks={aparencia.blocks}
-                  onSelectCategory={(slug) => {
-                    setActiveCategory(slug);
-                    irParaVitrine();
-                    document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                />
-              </div>
-            )}
-
-            <section id="shop" className="container mx-auto px-6 py-24">
-              {/* Vendas suspensas: o site segue no ar, com o recado no lugar
-                  do catalogo. Nada foi apagado - e so o sistema interno que
-                  parou de entregar os produtos. */}
-              {!lojaStatus.salesEnabled ? (
+            {/* Novo layout Mercado Livre */}
+            {lojaStatus.salesEnabled ? (
+              <VitrineMercadoLivre
+                products={produtosVisiveis}
+                categories={categories}
+                activeCategory={activeCategory}
+                onSelectCategory={(slug) => {
+                  setActiveCategory(slug);
+                  irParaVitrine();
+                  document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                onSelectProduct={abrirProduto}
+                onAddToCartQuick={adicionarDaVitrine}
+                onSearch={(query) => {
+                  // TODO: Implementar busca de produtos
+                  console.log('Searching for:', query);
+                }}
+                aparencia={aparencia}
+                heroVideoUrl={aparencia.heroVideoUrl}
+                heroMobileUrl={aparencia.heroMobileUrl}
+                isLoading={carregandoCatalogo && products.length === 0}
+              />
+            ) : (
+              /* Fallback: Loja fechada */
+              <section className="container mx-auto px-6 py-24 min-h-screen flex items-center justify-center">
                 <div className="mx-auto max-w-2xl rounded-[2rem] border border-white/10 bg-white/[0.03] px-8 py-14 text-center">
                   <h2 className="text-3xl font-bold md:text-4xl">
                     {lojaStatus.closedTitle || 'Estamos preparando novidades'}
@@ -5413,39 +5489,9 @@ export default function App() {
                     </a>
                   )}
                 </div>
-              ) : (
-                <>
-                  <SectionHeading
-                    title={categoriaAtual ? categoriaAtual.name : 'Nossos produtos'}
-                    subtitle={
-                      categoriaAtual
-                        ? `Pecas da categoria ${categoriaAtual.name}, prontas para receber a sua personalizacao.`
-                        : 'Pecas feitas sob medida para o seu nome, a sua marca ou a sua historia.'
-                    }
-                  />
+              </section>
+            )}
 
-                  {/* Carregando e catalogo vazio sao coisas diferentes, e
-                      antes diziam a mesma frase: quem chegava lia que a loja
-                      estava sem produtos justamente enquanto eles vinham. */}
-                  {carregandoCatalogo && products.length === 0 ? (
-                    <EsqueletoDaVitrine tamanho={aparencia.productCardSize} />
-                  ) : produtosVisiveis.length === 0 ? (
-                    <p className="text-center text-gray-300">
-                      {products.length === 0
-                        ? 'Nosso catalogo esta sendo atualizado. Volte em instantes.'
-                        : 'Nenhum produto nesta categoria por enquanto.'}
-                    </p>
-                  ) : (
-                    <div className={gradeDaVitrine(aparencia.productCardSize)}>
-                      {produtosVisiveis.map((p) => (
-                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} />
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
-            
             <Footer
               company={company}
               onOpenLegal={abrirLegal}
