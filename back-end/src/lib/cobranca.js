@@ -26,8 +26,12 @@ async function provedorAtivo() {
   });
 
   const ativos = new Set(linhas.map((linha) => linha.provider));
+  const provedor = PREFERENCIA.find((provedor) => ativos.has(provedor)) || null;
 
-  return PREFERENCIA.find((provedor) => ativos.has(provedor)) || null;
+  console.log("[cobranca] Provedores ativos encontrados:", Array.from(ativos));
+  console.log("[cobranca] Provedor selecionado:", provedor);
+
+  return provedor;
 }
 
 /**

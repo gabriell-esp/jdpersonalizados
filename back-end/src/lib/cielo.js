@@ -132,6 +132,9 @@ async function request(caminho, { metodo = "GET", corpo, leitura = false } = {})
     const primeiro = Array.isArray(dados) ? dados[0] : dados;
     const detalhe = primeiro?.Message || primeiro?.message || `Cielo respondeu HTTP ${resposta.status}`;
 
+    console.error(`[cielo] ERRO ${resposta.status} em ${metodo} ${caminho}:`, detalhe);
+    console.error("[cielo] Resposta completa:", JSON.stringify(dados, null, 2));
+
     throw Object.assign(new Error(detalhe), { status: resposta.status, codigo: primeiro?.Code });
   }
 
@@ -260,25 +263,28 @@ async function criarPix(pedido) {
   // Mesma rede do boleto. Nao esta provado que o PIX exige endereco - o
   // sandbox estava fora na hora de conferir -, mas se exigir, a retirada no
   // balcao cairia igual, e mandar o endereco da loja nao custa nada.
+  const endereco = await enderecoDaLoja();
+  const corpo = {
+    MerchantOrderId: referenciaLimpa(pedido.reference),
+    Customer: compradorDoPedido(pedido, { reserva: endereco }),
+    Payment: { Type: "Pix", Amount: emCentavos(pedido.total) },
+  };
+
+  console.log("[cielo/pix] Request:", JSON.stringify(corpo, null, 2));
+
   const dados = await request("/1/sales/", {
     metodo: "POST",
-    corpo: {
-      MerchantOrderId: referenciaLimpa(pedido.reference),
-      Customer: compradorDoPedido(pedido, { reserva: await enderecoDaLoja() }),
-      Payment: { Type: "Pix", Amount: emCentavos(pedido.total) },
-    },
+    corpo,
   });
+
+  console.log("[cielo/pix] Response:", JSON.stringify(dados, null, 2));
 
   const pagamento = dados?.Payment || {};
 
   return {
     paymentId: pagamento.PaymentId || "",
-    // O PIX nao tem pagina: o que o cliente usa e o copia-e-cola e a imagem.
     paymentUrl: "",
     copiaECola: pagamento.QrCodeString || "",
-    // QrCodeBase64Image, com C maiusculo em "Code": a documentacao escreve
-    // "QrcodeBase64Image" e o campo nunca chegava. Conferido contra a
-    // resposta real do sandbox.
     qrCodeBase64: pagamento.QrCodeBase64Image || "",
     status: SITUACOES[pagamento.Status] || "pending",
     statusCielo: pagamento.Status,
