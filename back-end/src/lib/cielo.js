@@ -86,14 +86,14 @@ async function configuracao() {
   return {
     ready: true,
     merchantId: String(settings.merchantId).trim(),
-    merchantKey: secret,
+    merchantKey: String(secret || "").trim(),
     base: definicao.baseUrl(ambiente),
     query: definicao.queryUrl(ambiente),
     // Par do Silent Order Post (cartao). E OUTRO par de chaves, separado do
     // MerchantId/MerchantKey, gerado no microsservico do Site Cielo. Quem
     // so usa PIX e boleto nunca preenche isto, e o cartao fica desligado.
     sopClientId: String(settings.sopClientId || "").trim(),
-    sopClientSecret: decryptSecret(row?.extraSecret),
+    sopClientSecret: String(decryptSecret(row?.extraSecret) || "").trim(),
     settings,
     ambiente,
   };
@@ -263,6 +263,10 @@ async function criarPix(pedido) {
   // Mesma rede do boleto. Nao esta provado que o PIX exige endereco - o
   // sandbox estava fora na hora de conferir -, mas se exigir, a retirada no
   // balcao cairia igual, e mandar o endereco da loja nao custa nada.
+  const config = await configuracao();
+  console.log("[cielo/pix] MerchantId tamanho:", config.merchantId?.length || 0);
+  console.log("[cielo/pix] MerchantKey tamanho:", config.merchantKey?.length || 0);
+
   const endereco = await enderecoDaLoja();
   const corpo = {
     MerchantOrderId: referenciaLimpa(pedido.reference),
@@ -337,6 +341,9 @@ async function sopAccessToken() {
   if (!config.sopClientId || !config.sopClientSecret) {
     throw Object.assign(new Error("O pagamento com cartao nao esta configurado."), { notConfigured: true });
   }
+
+  console.log("[cielo/sop] ClientId tamanho:", config.sopClientId.length);
+  console.log("[cielo/sop] ClientSecret tamanho:", config.sopClientSecret.length);
 
   const basico = Buffer.from(`${config.sopClientId}:${config.sopClientSecret}`).toString("base64");
 
