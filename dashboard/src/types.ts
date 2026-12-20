@@ -272,6 +272,23 @@ export interface Order {
     preco: number;
     prazoEmDias: number | null;
   } | null;
+  /** Numero do pedido da loja. */
+  reference?: string;
+  /** Nota fiscal (Spedy), so em pedido da loja. */
+  invoiceStatus?: 'none' | 'pending' | 'processing' | 'authorized' | 'rejected' | 'cancelled' | 'error';
+  hasInvoice?: boolean;
+  /** Endereco em partes, que a NF-e exige. */
+  enderecoDaNota?: EnderecoDaNota;
+}
+
+export interface EnderecoDaNota {
+  postalCode: string;
+  street: string;
+  number: string;
+  complement: string;
+  district: string;
+  city: string;
+  uf: string;
 }
 
 /** Dados legais da empresa, para o cabecalho do comprovante. */

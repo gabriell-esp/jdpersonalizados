@@ -316,6 +316,14 @@ const PROVIDERS = {
         label: "ID da empresa emitente na Spedy (vazio usa a primeira da conta)",
         type: "text",
       },
+      // Codigos fiscais da NF-e. Sem padrao de proposito: dependem do regime
+      // tributario e quem informa e o contador. Sem eles a nota nao sai.
+      { key: "operationNature", label: "Natureza da operacao (ex.: Venda de mercadoria)", type: "text" },
+      { key: "cfopInterno", label: "CFOP para cliente no mesmo estado (ex.: 5102)", type: "text" },
+      { key: "cfopInterestadual", label: "CFOP para cliente de outro estado (ex.: 6102)", type: "text" },
+      { key: "icmsCsosn", label: "CSOSN do ICMS - Simples Nacional (ex.: 102)", type: "text" },
+      { key: "pisCst", label: "CST do PIS (ex.: 49)", type: "text" },
+      { key: "cofinsCst", label: "CST da COFINS (ex.: 49)", type: "text" },
     ],
     baseUrl: (environment) =>
       environment === "production" ? "https://api.spedy.com.br" : "https://sandbox-api.spedy.com.br",

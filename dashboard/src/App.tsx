@@ -68,7 +68,7 @@ import {
   YAxis,
 } from 'recharts';
 import { cn } from './lib/utils';
-import { AdminUser, Category, CnpjLookup, Customer, IdentificacaoDaEmpresa, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProdutoIndicado, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
+import { AdminUser, Category, CnpjLookup, Customer, EnderecoDaNota, IdentificacaoDaEmpresa, Invoice, Order, OrderItem, PaymentMethodConfig, PermissionInfo, Product, ProdutoIndicado, ProductPriceTier, ProductVariant, Role, SellerSummary, TaxRule, TaxSettings, Integration, IntegrationOAuthStatus } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 
 const currency = new Intl.NumberFormat('pt-BR', {
@@ -3149,6 +3149,237 @@ function artesDoPedido(items: Order['items']) {
   return [...porUrl.values()];
 }
 
+const situacaoDaNota: Record<NonNullable<Order['invoiceStatus']>, { texto: string; classe: string }> = {
+  none: { texto: 'Nao faturado', classe: 'text-white/45' },
+  pending: { texto: 'Nao faturado - falta dado ou configuracao', classe: 'text-amber-300' },
+  processing: { texto: 'Em processamento na SEFAZ', classe: 'text-sky-300' },
+  authorized: { texto: 'Faturado - nota autorizada', classe: 'text-emerald-300' },
+  rejected: { texto: 'Nota rejeitada', classe: 'text-red-300' },
+  cancelled: { texto: 'Nota cancelada', classe: 'text-white/45' },
+  error: { texto: 'Falha ao emitir', classe: 'text-red-300' },
+};
+
+const ENDERECO_VAZIO: EnderecoDaNota = {
+  postalCode: '',
+  street: '',
+  number: '',
+  complement: '',
+  district: '',
+  city: '',
+  uf: '',
+};
+
+/**
+ * Nota fiscal de um pedido da loja: situacao e as acoes possiveis.
+ *
+ * Gerar aparece para pedido pago sem nota viva (nunca emitida, rejeitada,
+ * com falha ou cancelada). Baixar, com nota autorizada. Cancelar, so para
+ * administrador. A NF-e exige o endereco em partes, que o checkout ainda
+ * nao separa: quando falta, o formulario aparece antes do botao.
+ */
+function NotaFiscalDoPedido({
+  order,
+  podeCancelar,
+  onOrderUpdated,
+}: {
+  order: Order;
+  podeCancelar: boolean;
+  onOrderUpdated: (order: Order) => void;
+}) {
+  const [ocupado, setOcupado] = useState(false);
+  const [recado, setRecado] = useState('');
+  const [endereco, setEndereco] = useState<EnderecoDaNota>(() => ({ ...ENDERECO_VAZIO, ...(order.enderecoDaNota || {}) }));
+  const [mostrarEndereco, setMostrarEndereco] = useState(false);
+
+  const situacao = order.invoiceStatus || 'none';
+  const pago =
+    order.paymentStatus === 'paid' || ['paid', 'shipped', 'delivered'].includes(order.status);
+  const faltaEndereco = (['street', 'number', 'district', 'city', 'uf', 'postalCode'] as const).some(
+    (campo) => !String(order.enderecoDaNota?.[campo] || '').trim(),
+  );
+  const podeGerar = pago && order.status !== 'cancelled' && !['authorized', 'processing'].includes(situacao);
+  const temArquivo = order.hasInvoice && ['authorized', 'cancelled'].includes(situacao);
+
+  const rodar = async (acao: () => Promise<Order & { message?: string }>) => {
+    setOcupado(true);
+    setRecado('');
+
+    try {
+      const resposta = await acao();
+      onOrderUpdated(resposta);
+      setRecado(resposta.message || '');
+      if (resposta.invoiceStatus && resposta.invoiceStatus !== 'pending') setMostrarEndereco(false);
+    } catch (e) {
+      setRecado(e instanceof Error ? e.message : 'Nao foi possivel concluir.');
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const gerar = () =>
+    rodar(async () => {
+      // O 422 traz o pedido atualizado e o motivo: a situacao muda na tela
+      // mesmo quando a nota nao sai.
+      const response = await fetch(`/api/orders/${order.id}/nota-fiscal/gerar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
+        body: JSON.stringify(mostrarEndereco || faltaEndereco ? { endereco } : {}),
+      });
+      const dados = (await response.json().catch(() => ({}))) as Order & { message?: string; faltaEndereco?: boolean };
+
+      if (response.status === 422 && dados.id) {
+        if (dados.faltaEndereco) setMostrarEndereco(true);
+        onOrderUpdated(dados);
+        throw new Error(dados.message || 'A nota nao foi emitida.');
+      }
+
+      if (!response.ok) throw new Error(dados.message || 'Nao foi possivel gerar a nota.');
+      return dados;
+    });
+
+  const atualizar = () => rodar(() => apiCargos(`/api/orders/${order.id}/nota-fiscal`));
+
+  const cancelar = () => {
+    const motivo = window.prompt('Motivo do cancelamento da nota (de 15 a 255 caracteres):', '');
+    if (motivo === null) return;
+
+    rodar(() =>
+      apiCargos(`/api/orders/${order.id}/nota-fiscal/cancelar`, {
+        method: 'POST',
+        body: JSON.stringify({ motivo }),
+      }),
+    );
+  };
+
+  const baixar = async (formato: 'pdf' | 'xml') => {
+    setOcupado(true);
+    setRecado('');
+
+    try {
+      const response = await fetch(`/api/orders/${order.id}/nota-fiscal/download?formato=${formato}`, {
+        headers: { Authorization: `Bearer ${getAuthToken()}` },
+      });
+
+      if (!response.ok) {
+        const dados = (await response.json().catch(() => ({}))) as { message?: string };
+        throw new Error(dados.message || 'Nao foi possivel baixar a nota.');
+      }
+
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `nota-${order.reference || order.id}.${formato}`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) {
+      setRecado(e instanceof Error ? e.message : 'Nao foi possivel baixar a nota.');
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const campo = (chave: keyof EnderecoDaNota, rotulo: string, classe = '') => (
+    <label className={cn('flex flex-col gap-1', classe)}>
+      <span className={fieldLabelClass}>{rotulo}</span>
+      <input
+        className={inputClass}
+        value={endereco[chave]}
+        maxLength={chave === 'uf' ? 2 : chave === 'postalCode' ? 9 : 100}
+        onChange={(event) => setEndereco((atual) => ({ ...atual, [chave]: event.target.value }))}
+      />
+    </label>
+  );
+
+  return (
+    <div className="mt-4 rounded-2xl border border-white/5 bg-white/[0.02] p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-black uppercase tracking-widest text-white/35">Nota fiscal</p>
+          <p className={cn('mt-1 text-xs font-bold', situacaoDaNota[situacao].classe)}>
+            {situacaoDaNota[situacao].texto}
+          </p>
+          {!pago && <p className="mt-1 text-[10px] uppercase tracking-widest text-white/30">Sai depois do pagamento</p>}
+        </div>
+
+        {podeGerar && (
+          <AdminButton type="button" disabled={ocupado} onClick={gerar}>
+            <FileText size={14} />
+            {ocupado ? 'Gerando' : situacao === 'none' || situacao === 'pending' ? 'Gerar nota' : 'Gerar novamente'}
+          </AdminButton>
+        )}
+
+        {order.hasInvoice && situacao !== 'none' && (
+          <AdminButton type="button" variant="outline" disabled={ocupado} onClick={atualizar}>
+            <RefreshCw size={14} />
+            Atualizar situacao
+          </AdminButton>
+        )}
+
+        {temArquivo && (
+          <>
+            <AdminButton type="button" variant="outline" disabled={ocupado} onClick={() => baixar('pdf')}>
+              <Download size={14} />
+              PDF
+            </AdminButton>
+            <AdminButton type="button" variant="outline" disabled={ocupado} onClick={() => baixar('xml')}>
+              <Download size={14} />
+              XML
+            </AdminButton>
+          </>
+        )}
+
+        {situacao === 'authorized' && (
+          <AdminButton
+            type="button"
+            variant="outline"
+            disabled={ocupado}
+            onClick={() => rodar(() => apiCargos(`/api/orders/${order.id}/nota-fiscal/reenviar`, { method: 'POST' }))}
+          >
+            <Send size={14} />
+            Reenviar ao cliente
+          </AdminButton>
+        )}
+
+        {podeCancelar && situacao === 'authorized' && (
+          <AdminButton
+            type="button"
+            variant="outline"
+            disabled={ocupado}
+            onClick={cancelar}
+            className="border-red-400/30 text-red-300 hover:border-red-400"
+          >
+            <X size={14} />
+            Cancelar nota
+          </AdminButton>
+        )}
+      </div>
+
+      {podeGerar && (faltaEndereco || mostrarEndereco) && (
+        <div className="mt-4 border-t border-white/5 pt-4">
+          <p className={hintClass}>
+            A NF-e exige o endereco em partes. Confira com o endereco do pedido ({order.address}) e complete antes de gerar.
+          </p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-6">
+            {campo('street', 'Logradouro', 'sm:col-span-4')}
+            {campo('number', 'Numero', 'sm:col-span-2')}
+            {campo('complement', 'Complemento', 'sm:col-span-2')}
+            {campo('district', 'Bairro', 'sm:col-span-2')}
+            {campo('postalCode', 'CEP', 'sm:col-span-2')}
+            {campo('city', 'Cidade', 'sm:col-span-4')}
+            {campo('uf', 'UF', 'sm:col-span-2')}
+          </div>
+        </div>
+      )}
+
+      {recado && (
+        <p className="mt-3 rounded-xl border border-brand-accent/25 bg-brand-accent/[0.07] px-3 py-2 text-xs font-bold leading-relaxed text-brand-accent">
+          {recado}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function OrderManagement({
   orders,
   currentUser,
@@ -3609,6 +3840,14 @@ function OrderManagement({
                           {order.paymentUrl ? 'Reenviar' : 'Gerar e enviar'}
                         </AdminButton>
                       </div>
+                    )}
+
+                    {order.channel === 'site' && (
+                      <NotaFiscalDoPedido
+                        order={order}
+                        podeCancelar={currentUser?.role === 'admin'}
+                        onOrderUpdated={onOrderUpdated}
+                      />
                     )}
 
                     {resultadoDaCobranca?.orderId === order.id && (

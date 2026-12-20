@@ -43,7 +43,7 @@ const cartRecoveryRoutes = require("./routes/cartRecoveryRoutes");
 const promotionRoutes = require("./routes/promotionRoutes");
 const { vigiarCalendario } = require("./lib/promocoes");
 const { publishAll } = require("./lib/publishCatalog");
-const { processPendingOrders } = require("./services/orderFlow");
+const { processInvoices, processPendingOrders } = require("./services/orderFlow");
 const { enderecoRemoto, iniciarWorker: iniciarFilaDeArquivos } = require("./lib/uploadQueue");
 
 const app = express();
@@ -250,6 +250,20 @@ const servidor = app.listen(PORT, "0.0.0.0", Number(process.env.BACKLOG || 4096)
     rodar();
     setInterval(rodar, intervalo).unref();
     console.log(`Fila de pedidos da loja: a cada ${intervalo / 1000}s`);
+  }
+
+  // Nota fiscal: consulta as que estao na SEFAZ (e manda o e-mail quando
+  // autorizam) e tenta de novo as vendas pagas que ficaram sem nota.
+  if (process.env.STORE_DATABASE_URL) {
+    const minutos = Number(process.env.NOTAS_MINUTOS || 5);
+
+    const olharNotas = () => {
+      processInvoices().catch((erro) => console.error("[notas] falha no vigia:", erro.message));
+    };
+
+    olharNotas();
+    setInterval(olharNotas, minutos * 60 * 1000).unref();
+    console.log(`Notas fiscais: a cada ${minutos}min`);
   }
 
   // Lembrete de carrinho abandonado. A fila e pequena e a conversa e com

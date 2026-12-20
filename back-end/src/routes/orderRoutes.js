@@ -11,6 +11,8 @@ const { storeDb } = require("../lib/storeDb");
 const router = express.Router();
 
 const { cobrarEEntregar, entregarCobranca, referenciaDaVenda } = require("../services/cobrancaDaVenda");
+const { issueInvoice, resendInvoiceEmail, syncInvoice } = require("../services/orderFlow");
+const { baixarNota, cancelarNota } = require("../lib/notaFiscal");
 
 const ORDER_STATUSES = ["em_analise", "pending", "paid", "shipped", "delivered", "cancelled"];
 
@@ -301,8 +303,248 @@ function mapStoreOrder(order) {
           prazoEmDias: order.shippingDeadline ?? null,
         }
       : null,
+    paymentStatus: order.paymentStatus,
+    // Nota fiscal (Spedy). O painel usa para mostrar a situacao e decidir
+    // quais botoes oferecer: gerar, atualizar, baixar, cancelar.
+    invoiceStatus: order.invoiceStatus || "none",
+    hasInvoice: Boolean(order.invoiceId),
+    // O endereco em partes, que a NF-e exige. O checkout ainda grava so o
+    // texto corrido; quando falta, o painel pede para completar antes.
+    enderecoDaNota: {
+      postalCode: order.postalCode || "",
+      street: order.street || "",
+      number: order.number || "",
+      complement: order.complement || "",
+      district: order.district || "",
+      city: order.city || "",
+      uf: order.uf || "",
+    },
   };
 }
+
+// --- Nota fiscal do pedido da loja (Spedy) ---
+//
+// So pedido da loja: e ele que tem o endereco em partes e os campos de nota.
+// Venda de balcao guarda o endereco como texto corrido e nao tem onde gravar
+// a nota - emitir para ela pede outra mudanca no banco.
+
+const PAGO = (pedido) =>
+  pedido.paymentStatus === "paid" || ["paid", "shipped", "delivered"].includes(pedido.status);
+
+/** Pedido da loja pelo id do painel ("store:<uuid>"), ou a resposta de erro. */
+async function pedidoDaLoja(req, res) {
+  if (!req.params.id.startsWith("store:")) {
+    res.status(400).json({ message: "Nota fiscal so esta disponivel para pedidos da loja." });
+    return null;
+  }
+
+  const store = storeDb();
+  if (!store) {
+    res.status(400).json({ message: "Loja nao configurada." });
+    return null;
+  }
+
+  const pedido = await store.storeOrder.findUnique({ where: { id: req.params.id.slice("store:".length) } });
+  if (!pedido) {
+    res.status(404).json({ message: "Pedido nao encontrado." });
+    return null;
+  }
+
+  return { store, pedido };
+}
+
+/** Endereco que o painel mandou para completar o pedido antes da nota. */
+function enderecoInformado(bruto) {
+  if (!bruto || typeof bruto !== "object") return null;
+
+  const texto = (valor, max) => String(valor ?? "").trim().slice(0, max);
+  const campos = {
+    postalCode: texto(bruto.postalCode, 9).replace(/\D/g, "").slice(0, 8),
+    street: texto(bruto.street, 100),
+    number: texto(bruto.number, 10),
+    complement: texto(bruto.complement, 60),
+    district: texto(bruto.district, 60),
+    city: texto(bruto.city, 80),
+    uf: texto(bruto.uf, 2).toUpperCase(),
+  };
+
+  // So grava o que veio preenchido: campo vazio no formulario nao apaga o
+  // que o pedido ja tinha.
+  const preenchidos = Object.fromEntries(Object.entries(campos).filter(([, valor]) => valor));
+  if (preenchidos.uf && !/^[A-Z]{2}$/.test(preenchidos.uf)) return { erro: "UF invalida." };
+
+  return Object.keys(preenchidos).length > 0 ? preenchidos : null;
+}
+
+/** Situacao da nota, consultando a Spedy quando ha nota em andamento. */
+router.get("/:id/nota-fiscal", authMiddleware, permissionMiddleware("orders.view"), async (req, res) => {
+  try {
+    const achado = await pedidoDaLoja(req, res);
+    if (!achado) return undefined;
+
+    const resultado = await syncInvoice(achado.pedido);
+
+    return res.json({ ...mapStoreOrder(resultado.order), nota: resultado.nota || null });
+  } catch (erro) {
+    console.error("Falha ao consultar a nota fiscal:", erro.message);
+    return res.status(502).json({ message: `Nao foi possivel consultar a nota: ${erro.message}` });
+  }
+});
+
+/**
+ * Gera (ou gera de novo) a nota do pedido.
+ *
+ * Serve para a venda que nao foi faturada quando o pagamento confirmou, para
+ * corrigir uma nota rejeitada e para emitir de novo depois de um
+ * cancelamento. Nunca cria uma segunda nota viva: autorizada ou em
+ * processamento, recusa.
+ */
+router.post("/:id/nota-fiscal/gerar", authMiddleware, permissionMiddleware("orders.manage"), async (req, res) => {
+  try {
+    const achado = await pedidoDaLoja(req, res);
+    if (!achado) return undefined;
+
+    let { pedido } = achado;
+
+    if (!PAGO(pedido)) {
+      return res.status(400).json({ message: "A nota so e emitida para pedido pago." });
+    }
+
+    if (pedido.status === "cancelled") {
+      return res.status(400).json({ message: "Este pedido foi cancelado." });
+    }
+
+    if (pedido.invoiceStatus === "authorized") {
+      return res.status(400).json({ message: "Este pedido ja tem nota autorizada. Cancele a nota antes de emitir outra." });
+    }
+
+    if (pedido.invoiceStatus === "processing") {
+      return res.status(400).json({ message: "A nota deste pedido esta em processamento. Use 'Atualizar situacao'." });
+    }
+
+    const endereco = enderecoInformado(req.body?.endereco);
+    if (endereco?.erro) return res.status(400).json({ message: endereco.erro });
+
+    if (endereco) {
+      pedido = await achado.store.storeOrder.update({ where: { id: pedido.id }, data: endereco });
+    }
+
+    console.log(`[pedido ${pedido.reference}] gerar nota pedido por ${req.user?.name || req.user?.id || "?"}`);
+
+    const resultado = await issueInvoice(pedido, { reemitir: true });
+    const atual = resultado.order || pedido;
+
+    if (!resultado.ok) {
+      return res.status(422).json({
+        ...mapStoreOrder(atual),
+        message: resultado.reason,
+        faltaEndereco: Boolean(resultado.faltaEndereco),
+      });
+    }
+
+    const recado =
+      atual.invoiceStatus === "authorized"
+        ? "Nota autorizada."
+        : "Nota enviada a Spedy. A autorizacao da SEFAZ leva alguns instantes: use 'Atualizar situacao'.";
+
+    return res.json({ ...mapStoreOrder(atual), nota: resultado.nota || null, message: recado });
+  } catch (erro) {
+    console.error("Falha ao gerar a nota fiscal:", erro.message);
+    return res.status(500).json({ message: "Erro interno ao gerar a nota fiscal." });
+  }
+});
+
+/**
+ * Cancela a nota autorizada.
+ *
+ * So administrador, como o cancelamento do pedido. A SEFAZ exige
+ * justificativa de 15 a 255 caracteres e tem prazo (em geral 24 horas da
+ * autorizacao); fora do prazo a Spedy recusa e o recado dela volta aqui.
+ */
+router.post("/:id/nota-fiscal/cancelar", authMiddleware, roleMiddleware(["admin"]), async (req, res) => {
+  try {
+    const achado = await pedidoDaLoja(req, res);
+    if (!achado) return undefined;
+
+    const { store, pedido } = achado;
+    const motivo = String(req.body?.motivo || "").trim();
+
+    if (!pedido.invoiceId) return res.status(400).json({ message: "Este pedido nao tem nota fiscal." });
+
+    if (pedido.invoiceStatus !== "authorized") {
+      return res.status(400).json({ message: "So da para cancelar nota autorizada." });
+    }
+
+    if (motivo.length < 15 || motivo.length > 255) {
+      return res.status(400).json({ message: "Escreva o motivo do cancelamento (de 15 a 255 caracteres)." });
+    }
+
+    console.log(`[pedido ${pedido.reference}] cancelar nota ${pedido.invoiceId} pedido por ${req.user?.name || req.user?.id || "?"}`);
+
+    const nota = await cancelarNota(pedido.invoiceId, motivo);
+
+    // A resposta pode voltar ainda como autorizada (o cancelamento entra na
+    // fila). Gravar "processing" faz o painel oferecer "Atualizar situacao"
+    // em vez de um segundo cancelamento.
+    const situacao = nota.status === "cancelled" ? "cancelled" : "processing";
+    const atual = await store.storeOrder.update({
+      where: { id: pedido.id },
+      data: { invoiceStatus: situacao, invoiceUrl: situacao === "cancelled" ? null : pedido.invoiceUrl },
+    });
+
+    return res.json({
+      ...mapStoreOrder(atual),
+      nota,
+      message: situacao === "cancelled" ? "Nota cancelada." : "Cancelamento enviado. Use 'Atualizar situacao' em instantes.",
+    });
+  } catch (erro) {
+    console.error("Falha ao cancelar a nota fiscal:", erro.message);
+    return res.status(erro.status ? 422 : 500).json({ message: `Nao foi possivel cancelar a nota: ${erro.message}` });
+  }
+});
+
+/** Manda de novo ao cliente o e-mail com a nota autorizada. */
+router.post("/:id/nota-fiscal/reenviar", authMiddleware, permissionMiddleware("orders.manage"), async (req, res) => {
+  try {
+    const achado = await pedidoDaLoja(req, res);
+    if (!achado) return undefined;
+
+    console.log(`[pedido ${achado.pedido.reference}] reenviar nota pedido por ${req.user?.name || req.user?.id || "?"}`);
+
+    const resultado = await resendInvoiceEmail(achado.pedido);
+    if (!resultado.ok) return res.status(400).json({ message: resultado.reason });
+
+    return res.json({ ...mapStoreOrder(resultado.order), message: `Nota enviada para ${achado.pedido.customerEmail}.` });
+  } catch (erro) {
+    console.error("Falha ao reenviar a nota fiscal:", erro.message);
+    return res.status(500).json({ message: "Erro interno ao reenviar a nota." });
+  }
+});
+
+/** PDF (DANFE) ou XML da nota, passando pela permissao de ver pedidos. */
+router.get("/:id/nota-fiscal/download", authMiddleware, permissionMiddleware("orders.view"), async (req, res) => {
+  try {
+    const achado = await pedidoDaLoja(req, res);
+    if (!achado) return undefined;
+
+    const { pedido } = achado;
+    if (!pedido.invoiceId) return res.status(404).json({ message: "Este pedido nao tem nota fiscal." });
+
+    if (!["authorized", "cancelled"].includes(pedido.invoiceStatus)) {
+      return res.status(400).json({ message: "A nota ainda nao foi autorizada. Use 'Atualizar situacao'." });
+    }
+
+    const formato = req.query.formato === "xml" ? "xml" : "pdf";
+    const arquivo = await baixarNota(pedido.invoiceId, formato);
+
+    res.setHeader("content-type", arquivo.tipo);
+    res.setHeader("content-disposition", `attachment; filename="nota-${pedido.reference}.${arquivo.extensao}"`);
+    return res.send(arquivo.conteudo);
+  } catch (erro) {
+    console.error("Falha ao baixar a nota fiscal:", erro.message);
+    return res.status(502).json({ message: `Nao foi possivel baixar a nota: ${erro.message}` });
+  }
+});
 
 /**
  * Entrega a arte que o cliente enviou pela loja.

@@ -2,7 +2,7 @@ const prisma = require("../lib/prisma");
 const { storeDb } = require("../lib/storeDb");
 const { gerarCobranca } = require("../lib/cobranca");
 const melhorEnvio = require("../lib/melhorEnvio");
-const { emitirNota } = require("../lib/notaFiscal");
+const { configuracao: configuracaoDaNota, consultarNota, emitirNota } = require("../lib/notaFiscal");
 const { confirmationEmail, invoiceEmail, paymentEmail, sendEmail } = require("../lib/mailer");
 const { enviarCompra } = require("../lib/metaConversions");
 
@@ -206,41 +206,101 @@ async function confirmPayment(order) {
   return { ok: true, order: atualizado };
 }
 
-/** Marco 3: nota fiscal + e-mail com o documento. */
-async function issueInvoice(order) {
+/**
+ * Manda o e-mail com a nota, uma vez so e so com a nota AUTORIZADA.
+ *
+ * A emissao na Spedy e assincrona: logo depois do pedido de emissao a nota
+ * ainda esta na fila, e um e-mail ali levaria o cliente a um documento que
+ * nao existe (ou que pode vir a ser rejeitado).
+ */
+async function enviarEmailDaNota(store, order) {
+  if (order.invoiceStatus !== "authorized" || jaEnviou(order, "invoice")) return order;
+
+  const envio = await sendEmail({ to: order.customerEmail, ...invoiceEmail(order) });
+  if (!envio.sent) return order;
+
+  return store.storeOrder.update({ where: { id: order.id }, data: { emailsSent: marcar(order, "invoice") } });
+}
+
+/**
+ * Marco 3: nota fiscal + e-mail com o documento.
+ *
+ * Roda sozinho quando o pagamento confirma, e pelo botao "Gerar nota" do
+ * painel (`reemitir: true`). Toda tentativa deixa log e grava a situacao no
+ * pedido - antes, faltando dado ou configuracao, nada era gravado e a venda
+ * ficava sem nota sem ninguem saber.
+ *
+ * invoiceStatus: none | pending (falta dado/config) | processing |
+ * authorized | rejected | cancelled | error.
+ */
+async function issueInvoice(order, { reemitir = false } = {}) {
   const store = storeDb();
   if (!store) return { ok: false, reason: "Loja nao configurada." };
 
   let atualizado = order;
 
-  if (!order.invoiceId) {
+  if (!order.invoiceId || reemitir) {
     try {
-      const nota = await emitirNota(order);
+      const nota = await emitirNota(order, { novaChave: order.invoiceStatus === "cancelled" });
       atualizado = await store.storeOrder.update({
         where: { id: order.id },
-        data: { invoiceId: nota.invoiceId, invoiceUrl: nota.invoiceUrl, invoiceStatus: nota.status || "issued" },
+        data: { invoiceId: nota.invoiceId, invoiceUrl: nota.invoiceUrl || null, invoiceStatus: nota.status },
       });
+
+      if (nota.status === "rejected") {
+        console.error(`[pedido ${order.reference}] nota rejeitada:`, nota.mensagem);
+        return { ok: false, reason: `Nota rejeitada: ${nota.mensagem || "sem motivo informado"}`, order: atualizado, nota };
+      }
+
+      atualizado = await enviarEmailDaNota(store, atualizado);
+      return { ok: true, order: atualizado, nota };
     } catch (error) {
-      if (error.notConfigured) return { ok: false, reason: error.message, pending: true };
+      const situacao = error.notConfigured ? "pending" : "error";
+      console.error(`[pedido ${order.reference}] nota fiscal nao emitida (${situacao}):`, error.message);
 
-      console.error(`[pedido ${order.reference}] falha ao emitir nota:`, error.message);
-      await store.storeOrder.update({ where: { id: order.id }, data: { invoiceStatus: "error" } });
-      return { ok: false, reason: error.message };
+      // Nao apaga o invoiceId: se ja existia nota, ela continua sendo a
+      // referencia para consultar, baixar ou cancelar.
+      atualizado = await store.storeOrder.update({ where: { id: order.id }, data: { invoiceStatus: situacao } });
+
+      return {
+        ok: false,
+        reason: error.message,
+        pending: Boolean(error.notConfigured),
+        faltaEndereco: Boolean(error.faltaEndereco),
+        order: atualizado,
+      };
     }
   }
 
-  if (!jaEnviou(atualizado, "invoice")) {
-    const envio = await sendEmail({ to: atualizado.customerEmail, ...invoiceEmail(atualizado) });
-
-    if (envio.sent) {
-      atualizado = await store.storeOrder.update({
-        where: { id: atualizado.id },
-        data: { emailsSent: marcar(atualizado, "invoice") },
-      });
-    }
-  }
-
+  atualizado = await enviarEmailDaNota(store, atualizado);
   return { ok: true, order: atualizado };
+}
+
+/**
+ * Atualiza a situacao da nota consultando a Spedy.
+ *
+ * A autorizacao chega depois da emissao; e aqui que o pedido fica sabendo e
+ * o e-mail da nota finalmente sai.
+ */
+async function syncInvoice(order) {
+  const store = storeDb();
+  if (!store) return { ok: false, reason: "Loja nao configurada." };
+  if (!order.invoiceId) return { ok: true, order };
+
+  const nota = await consultarNota(order.invoiceId);
+
+  let atualizado = order;
+
+  if (nota.status !== order.invoiceStatus || (nota.invoiceUrl || null) !== (order.invoiceUrl || null)) {
+    console.log(`[pedido ${order.reference}] nota ${order.invoiceId}: ${order.invoiceStatus} -> ${nota.status}`);
+    atualizado = await store.storeOrder.update({
+      where: { id: order.id },
+      data: { invoiceStatus: nota.status, invoiceUrl: nota.invoiceUrl || null },
+    });
+  }
+
+  atualizado = await enviarEmailDaNota(store, atualizado);
+  return { ok: true, order: atualizado, nota };
 }
 
 /**
@@ -282,4 +342,99 @@ async function processPendingOrders() {
   return resultado;
 }
 
-module.exports = { confirmPayment, issueInvoice, preparePayment, processPendingOrders };
+/**
+ * Vigia das notas fiscais.
+ *
+ * A emissao dispara quando o pagamento confirma (checkout, webhook da Cielo,
+ * webhook do Asaas). Mas ela pode nao sair naquela hora - Spedy fora do ar,
+ * codigo fiscal ainda nao preenchido - e a autorizacao da SEFAZ chega
+ * depois. Sem este vigia, a venda ficava sem nota ate alguem notar, e o
+ * e-mail da nota nunca saia.
+ *
+ * Duas coisas, a cada rodada:
+ *   1. nota em processamento: consulta a Spedy (e manda o e-mail ao autorizar);
+ *   2. pedido pago sem nota (none/pending): tenta emitir de novo.
+ *
+ * So refaz o que pode dar certo sozinho. Rejeitada ou com erro da Spedy
+ * espera alguem olhar no painel: repetir o mesmo envio a cada rodada so
+ * gastaria a cota da API.
+ *
+ * A janela (NOTA_AUTOMATICA_DIAS, padrao 30) evita que ligar a Spedy emita,
+ * de uma vez, nota para pedido antigo ou de teste.
+ */
+async function processInvoices() {
+  const store = storeDb();
+  if (!store) return { skipped: true };
+
+  const dias = Number(process.env.NOTA_AUTOMATICA_DIAS || 30);
+  const desde = new Date(Date.now() - dias * 24 * 60 * 60 * 1000);
+  const resultado = { consultadas: 0, emitidas: 0, pendentes: 0, falhas: 0 };
+
+  const emAndamento = await store.storeOrder.findMany({
+    where: { invoiceStatus: "processing", invoiceId: { not: null } },
+    orderBy: { createdAt: "asc" },
+    take: 20,
+  });
+
+  for (const pedido of emAndamento) {
+    try {
+      await syncInvoice(pedido);
+      resultado.consultadas += 1;
+    } catch (erro) {
+      console.error(`[notas] consulta da nota do pedido ${pedido.reference}:`, erro.message);
+      resultado.falhas += 1;
+    }
+  }
+
+  // Spedy desligada ou sem chave: nem tenta, senao cada rodada repetiria o
+  // mesmo recado no log para cada pedido.
+  if (!(await configuracaoDaNota()).pronta) return resultado;
+
+  const semNota = await store.storeOrder.findMany({
+    where: {
+      paymentStatus: "paid",
+      status: { notIn: ["cancelled"] },
+      invoiceStatus: { in: ["none", "pending"] },
+      paidAt: { gte: desde },
+    },
+    orderBy: { paidAt: "asc" },
+    take: 10,
+  });
+
+  for (const pedido of semNota) {
+    const saida = await issueInvoice(pedido, { reemitir: true });
+    if (saida.ok) resultado.emitidas += 1;
+    else if (saida.pending) resultado.pendentes += 1;
+    else resultado.falhas += 1;
+  }
+
+  return resultado;
+}
+
+/** Manda (de novo) o e-mail da nota autorizada, a pedido do painel. */
+async function resendInvoiceEmail(order) {
+  const store = storeDb();
+  if (!store) return { ok: false, reason: "Loja nao configurada." };
+  if (order.invoiceStatus !== "authorized") return { ok: false, reason: "A nota ainda nao esta autorizada." };
+  if (!order.customerEmail) return { ok: false, reason: "O pedido nao tem e-mail do cliente." };
+
+  const envio = await sendEmail({ to: order.customerEmail, ...invoiceEmail(order) });
+  if (!envio.sent) return { ok: false, reason: envio.reason || "O e-mail nao saiu. Confira a configuracao de e-mail." };
+
+  const atualizado = await store.storeOrder.update({
+    where: { id: order.id },
+    data: { emailsSent: marcar(order, "invoice") },
+  });
+
+  return { ok: true, order: atualizado };
+}
+
+module.exports = {
+  confirmPayment,
+  issueInvoice,
+  preparePayment,
+  processInvoices,
+  processPendingOrders,
+  resendInvoiceEmail,
+  syncInvoice,
+};
