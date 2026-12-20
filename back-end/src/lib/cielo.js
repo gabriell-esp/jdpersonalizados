@@ -275,6 +275,16 @@ async function criarPix(pedido) {
   // tem o Cielo2 e la o PIX antigo (sem Provider) continua sendo o caminho.
   const provider = config.ambiente === "production" ? "Cielo2" : undefined;
 
+  // Diagnostico do 129: o MerchantId nao e segredo (sozinho nao abre nada),
+  // entao vai inteiro; da MerchantKey so o final, para conferir qual esta salva.
+  console.log("[cielo/pix] Enviando:", {
+    ambiente: config.ambiente,
+    host: config.base,
+    merchantId: config.merchantId,
+    merchantKeyFinal: config.merchantKey ? `...${config.merchantKey.slice(-4)}` : "(vazia)",
+    provider: provider || "(sem Provider)",
+  });
+
   const corpo = {
     MerchantOrderId: referenciaLimpa(pedido.reference),
     Customer: compradorDoPedido(pedido, { reserva: endereco }),
