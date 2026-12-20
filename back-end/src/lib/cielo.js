@@ -268,10 +268,17 @@ async function criarPix(pedido) {
   console.log("[cielo/pix] MerchantKey tamanho:", config.merchantKey?.length || 0);
 
   const endereco = await enderecoDaLoja();
+
+  // Contas habilitadas a partir de 01/09/2025 usam a integracao nova do PIX,
+  // que exige Provider "Cielo2". Sem ele a Cielo responde 129 "Affiliation
+  // not found" (meio de pagamento nao vinculado a loja). O sandbox ainda nao
+  // tem o Cielo2 e la o PIX antigo (sem Provider) continua sendo o caminho.
+  const provider = config.ambiente === "production" ? "Cielo2" : undefined;
+
   const corpo = {
     MerchantOrderId: referenciaLimpa(pedido.reference),
     Customer: compradorDoPedido(pedido, { reserva: endereco }),
-    Payment: { Type: "Pix", Amount: emCentavos(pedido.total) },
+    Payment: { Type: "Pix", Provider: provider, Amount: emCentavos(pedido.total) },
   };
 
   console.log("[cielo/pix] Request:", JSON.stringify(corpo, null, 2));
@@ -289,7 +296,8 @@ async function criarPix(pedido) {
     paymentId: pagamento.PaymentId || "",
     paymentUrl: "",
     copiaECola: pagamento.QrCodeString || "",
-    qrCodeBase64: pagamento.QrCodeBase64Image || "",
+    // A integracao nova escreve QrCodeBase64Image; a antiga, QrcodeBase64Image.
+    qrCodeBase64: pagamento.QrCodeBase64Image || pagamento.QrcodeBase64Image || "",
     status: SITUACOES[pagamento.Status] || "pending",
     statusCielo: pagamento.Status,
   };
