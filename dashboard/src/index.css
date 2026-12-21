@@ -16,6 +16,23 @@
     color-scheme: dark;
   }
 
+  /* Painel mais compacto no computador. Tudo no Tailwind 4 e medido em rem
+     (espacamento, alturas, fontes), entao baixar a base de 16px para 14px
+     encolhe o painel inteiro na mesma proporcao (12,5%) sem mexer em cada
+     tela. No celular fica em 16px: ali o toque precisa dos alvos grandes.
+     Na impressao volta ao normal, para o comprovante sair no tamanho certo. */
+  @media (min-width: 768px) {
+    html {
+      font-size: 87.5%;
+    }
+  }
+
+  @media print {
+    html {
+      font-size: 100%;
+    }
+  }
+
   :root[data-theme='light'] {
     color-scheme: light;
   }

@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { motion } from 'motion/react';
-import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User } from 'lucide-react';
+import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User, Truck, MapPin, ZoomIn } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Product, CartItem, OfertaDoProduto, ProductVariant, RetiradaNaLoja } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
@@ -917,37 +917,37 @@ const ESTILO_DO_CARTAO: Record<
 > = {
   compacto: {
     raio: 'rounded-2xl',
-    recheio: 'p-3 sm:p-4',
-    nome: 'text-sm sm:text-base leading-snug',
-    preco: 'text-sm sm:text-base',
+    recheio: 'p-3',
+    nome: 'text-sm leading-snug',
+    preco: 'text-base sm:text-lg',
     resumo: 'text-[11px] sm:text-xs',
     selo: 'right-2 top-2 px-2 py-0.5 text-[9px]',
     acao: 'px-2 py-2 text-[11px]',
-    respiroDaAcao: 'p-3',
+    respiroDaAcao: 'px-3 pb-3',
     tetoDoTexto: 'max-h-36 sm:max-h-40',
     precoNaLinhaDeBaixo: true,
   },
   medio: {
-    raio: 'rounded-[2rem]',
-    recheio: 'p-6',
-    nome: 'text-xl',
-    preco: 'text-lg',
+    raio: 'rounded-2xl sm:rounded-3xl',
+    recheio: 'p-3 sm:p-4',
+    nome: 'text-sm leading-snug sm:text-base',
+    preco: 'text-lg sm:text-xl',
     resumo: 'text-sm',
     selo: 'right-4 top-4 px-3 py-1 text-[10px]',
     acao: 'px-6 py-3 text-sm',
-    respiroDaAcao: 'p-6',
+    respiroDaAcao: 'px-3 pb-3 sm:px-4 sm:pb-4',
     tetoDoTexto: 'max-h-48',
     precoNaLinhaDeBaixo: false,
   },
   grande: {
-    raio: 'rounded-[2.5rem]',
-    recheio: 'p-8',
-    nome: 'text-2xl',
-    preco: 'text-xl',
+    raio: 'rounded-2xl sm:rounded-[2rem]',
+    recheio: 'p-4 sm:p-5',
+    nome: 'text-base leading-snug sm:text-lg',
+    preco: 'text-xl sm:text-2xl',
     resumo: 'text-base',
     selo: 'right-5 top-5 px-4 py-1.5 text-xs',
     acao: 'px-8 py-4 text-base',
-    respiroDaAcao: 'p-8',
+    respiroDaAcao: 'px-4 pb-4 sm:px-5 sm:pb-5',
     tetoDoTexto: 'max-h-56',
     precoNaLinhaDeBaixo: false,
   },
@@ -959,8 +959,13 @@ const ProductCard: React.FC<{
   tamanho?: TamanhoDoCartao;
   /** Compra direto da vitrine. Ausente, o cartao so abre o produto. */
   onAdicionarRapido?: (p: Product) => void;
-}> = ({ product, onSelect, tamanho = 'medio', onAdicionarRapido }) => {
-  const resumo = product.shortDescription || product.description || product.longDescription || '';
+  /** A loja oferece retirada no balcao: o cartao avisa que da para nao pagar frete. */
+  retiradaGratis?: boolean;
+}> = ({ product, onSelect, tamanho = 'medio', onAdicionarRapido, retiradaGratis = false }) => {
+  const atual = unitPrice(product);
+  const cheio = Number(product.price);
+  const descontoPct = Number.isFinite(cheio) && cheio > atual ? Math.round((1 - atual / cheio) * 100) : 0;
+  const rotuloDaAcao = product.isPersonalizable ? 'Personalizar' : 'Ver opcoes';
   const emEstoque = estoqueDisponivel(product) > 0;
   const foto = assetUrl(product.images?.[0]);
   const estilo = ESTILO_DO_CARTAO[tamanho];
@@ -986,7 +991,7 @@ const ProductCard: React.FC<{
 
   return (
     <motion.article
-      whileHover={{ y: -10 }}
+      whileHover={{ y: -4 }}
       className={cn('group relative glass flex h-full flex-col overflow-hidden', estilo.raio)}
     >
       {/* Um botao de verdade: funciona com Enter, Espaco e leitor de tela.
@@ -997,7 +1002,7 @@ const ProductCard: React.FC<{
       <button
         type="button"
         onClick={() => onSelect(product)}
-        className="flex h-full w-full flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
+        className="flex flex-1 w-full flex-col text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
         aria-label={`${product.isPersonalizable ? 'Personalizar' : 'Ver'} ${product.name}`}
       >
         {/* shrink-0: a foto tem proporcao fixa e nao participa da esticada.
@@ -1019,21 +1024,14 @@ const ProductCard: React.FC<{
               Foto em breve
             </div>
           )}
-          <div
-            className={cn(
-              'absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg/80 to-transparent opacity-0 transition-opacity group-hover:opacity-100',
-              estilo.respiroDaAcao,
-            )}
-          >
-            <span
-              className={cn(
-                'w-full rounded-xl bg-brand-accent text-center font-bold uppercase text-brand-bg',
-                estilo.acao,
-              )}
-            >
-              {product.isPersonalizable ? 'Personalizar' : 'Ver produto'}
+          {/* Desconto em destaque no canto: e a primeira coisa que o olho
+              procura num cartao. So aparece quando ha preco cheio maior -
+              selo de oferta sem desconto real seria enganoso. */}
+          {descontoPct > 0 && (
+            <span className="absolute left-2 top-2 rounded-lg bg-red-600 px-2 py-1 text-[11px] font-black uppercase leading-none text-white shadow-lg sm:left-3 sm:top-3">
+              -{descontoPct}%
             </span>
-          </div>
+          )}
 
           {/* O selo segue o estoque real: anunciar pronta entrega sem ter e
               oferta enganosa (CDC art. 37) */}
@@ -1050,66 +1048,62 @@ const ProductCard: React.FC<{
           </div>
         </div>
 
-        <div className={cn('overflow-hidden', estilo.recheio, estilo.tetoDoTexto)}>
-          <div
-            className={cn(
-              'mb-2 gap-1',
-              estilo.precoNaLinhaDeBaixo
-                ? 'flex flex-col'
-                : 'flex items-start justify-between gap-3',
-            )}
-          >
-            {/* O nome quebra em duas linhas no maximo: no compacto ele e
-                largo demais para uma so, e deixa-lo crescer empurraria o
-                preco para fora do cartao.
-                As duas linhas tambem sao FIXAS, com h-[2lh], e nao apenas
-                um maximo. O recorte de duas linhas esconde o texto que sobra,
-                mas em Safari a caixa continua guardando a altura do texto
-                INTEIRO - e nome de produto aqui tem oito, dez palavras. Como a
-                vitrine estica cada cartao ate a altura do mais alto da linha,
-                um cartao inchado assim arrastava os vizinhos junto e deixava
-                todos com uma faixa de vidro vazia no pe. Altura fixa faz a
-                caixa medir o mesmo nos dois navegadores.
+        {/* Ordem pensada para a decisao: nome, PRECO em destaque e logo
+            abaixo o frete - custo escondido e o maior motivo de abandono.
+            A descricao saiu do cartao: quem quer ler abre o produto, e o
+            cartao fica mais baixo, cabendo mais produtos na tela. */}
+        <div className={cn('flex flex-1 flex-col gap-1.5', estilo.recheio)}>
+          <h3 className={cn('line-clamp-2 h-[2lh] font-semibold text-gray-100', estilo.nome)}>{product.name}</h3>
 
-                A medida e em linhas do proprio texto, nao em pixels: o tamanho
-                da fonte muda por variante de cartao e por largura de tela, e
-                numero fixo ficaria errado na metade dos casos. */}
-            <h3 className={cn('line-clamp-2 h-[2lh] font-bold', estilo.nome)}>{product.name}</h3>
-            <PrecoDoProduto
-              produto={product}
-              className={cn('shrink-0 font-bold text-brand-accent', estilo.preco)}
-            />
-          </div>
-          {/* Sempre renderizado, mesmo sem resumo: o espaco reservado e o que
-              mantem todos os cartoes terminando na mesma altura. */}
-          <p className={cn('line-clamp-2 h-[2lh] text-gray-300', estilo.resumo)}>{resumo}</p>
+          <PrecoDoProduto
+            produto={product}
+            // Preco cheio riscado sempre na linha de cima: lado a lado ele
+            // quebrava em alguns cartoes e nao em outros, e a vitrine ficava
+            // desalinhada.
+            className={cn('flex-col items-start gap-0 font-black leading-tight text-brand-accent', estilo.preco)}
+          />
+
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+            <Truck size={13} aria-hidden="true" className="shrink-0" />
+            <span className="line-clamp-1">
+              {retiradaGratis ? 'Retire gratis na loja' : 'Calcule o frete'}
+            </span>
+          </p>
         </div>
       </button>
 
-      {/* Fora do botao do cartao de proposito: botao dentro de botao nao e
-          HTML valido, e o navegador desmonta a arvore do jeito dele.
-
-          Aparece sempre no toque (onde nao existe passar o mouse) e surge ao
-          aproximar o ponteiro no computador. */}
-      {compraDireta && (
+      {/* CTA sempre visivel e da largura do cartao. Antes ficava escondido
+          ate passar o mouse - no celular, que e a maior parte das visitas,
+          o cartao nao tinha botao nenhum. Fora do botao do cartao de
+          proposito: botao dentro de botao nao e HTML valido. */}
+      <div className={cn('pt-0', estilo.respiroDaAcao)}>
         <button
           type="button"
-          onClick={adicionarRapido}
-          aria-label={`Adicionar ${product.name} ao carrinho`}
+          onClick={compraDireta ? adicionarRapido : () => onSelect(product)}
+          aria-label={
+            compraDireta ? `Adicionar ${product.name} ao carrinho` : `${rotuloDaAcao} ${product.name}`
+          }
           className={cn(
-            // Canto de cima a ESQUERDA: a direita ja e do selo de
-            // "pronta entrega", e os dois se sobrepunham.
-            'absolute left-3 top-3 z-10 flex h-11 w-11 items-center justify-center rounded-full shadow-lg transition-all',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
-            'sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100',
+            'flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-black uppercase tracking-wide transition-all active:scale-[0.97] sm:text-sm',
+            'focus:outline-none focus-visible:ring-2 focus-visible:ring-white',
             adicionado
-              ? 'bg-emerald-400 text-[#001529] sm:opacity-100'
-              : 'bg-brand-accent text-[#001529] hover:scale-110'
+              ? 'bg-emerald-400 text-[#001529]'
+              : 'bg-brand-accent text-[#001529] hover:brightness-110',
           )}
         >
-          {adicionado ? <Check size={18} strokeWidth={3} /> : <ShoppingCart size={18} />}
+          {adicionado ? (
+            <>
+              <Check size={18} strokeWidth={3} aria-hidden="true" /> Adicionado
+            </>
+          ) : compraDireta ? (
+            <>
+              <ShoppingCart size={16} aria-hidden="true" /> Comprar
+            </>
+          ) : (
+            rotuloDaAcao
+          )}
         </button>
-      )}
+      </div>
     </motion.article>
   );
 };
@@ -1175,9 +1169,11 @@ const APARENCIA_PADRAO: Aparencia = {
 
 /** Quantas colunas a vitrine usa, conforme o escolhido no painel. */
 const gradeDaVitrine = (tamanho: Aparencia['productCardSize']) => {
-  if (tamanho === 'compacto') return 'grid gap-3 grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-5';
-  if (tamanho === 'grande') return 'grid gap-10 md:grid-cols-2 lg:grid-cols-3';
-  return 'grid gap-8 md:grid-cols-2 lg:grid-cols-4';
+  // Duas colunas no celular em todos os tamanhos: uma coluna so mostrava um
+  // produto e meio por tela, e quem compra pelo celular compara rolando.
+  if (tamanho === 'compacto') return 'grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-5 lg:gap-5';
+  if (tamanho === 'grande') return 'grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-3 lg:gap-8';
+  return 'grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4 lg:gap-6';
 };
 
 /**
@@ -1379,7 +1375,7 @@ const WhatsAppFlutuante = ({ company, produto }: { company: CompanyLegal; produt
       rel="noopener noreferrer"
       // pb-safe nao existe por padrao: o respiro extra embaixo e para o
       // atalho nao cair sob a barra do navegador no celular.
-      className="fixed bottom-6 right-6 z-40 flex items-center gap-3 rounded-full bg-[#25D366] px-5 py-4 font-black uppercase tracking-widest text-[#06301a] shadow-[0_10px_40px_rgba(37,211,102,0.45)] transition hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:bottom-8 sm:right-8"
+      className="fixed bottom-28 right-4 z-40 flex items-center gap-3 rounded-full bg-[#25D366] px-5 py-4 font-black uppercase tracking-widest text-[#06301a] shadow-[0_10px_40px_rgba(37,211,102,0.45)] transition hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-8 lg:bottom-8"
     >
       <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
         <path d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.96-.94 1.16-.17.2-.35.22-.65.08-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.76-1.66-2.06-.17-.3-.02-.46.13-.61.14-.14.3-.35.45-.53.15-.18.2-.3.3-.5.1-.2.05-.38-.02-.53-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.38-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.22 3.08c.15.2 2.1 3.2 5.08 4.49.71.3 1.26.49 1.69.63.71.22 1.36.19 1.87.12.57-.09 1.76-.72 2-1.41.25-.69.25-1.29.18-1.41-.07-.12-.27-.2-.57-.35z" />
@@ -1592,11 +1588,14 @@ const Personalizer = ({
   onBack,
   prazoDePersonalizacao,
   isencaoDeGravacao,
+  retirada = null,
 }: {
   product: Product;
   onAddToCart: (item: CartItem) => void;
   onAdicionarSemSair: (item: CartItem) => void;
   onBack: () => void;
+  /** Null quando a loja nao oferece retirada no balcao. */
+  retirada?: RetiradaNaLoja | null;
   /** Dias de producao, vindos das Configuracoes. */
   prazoDePersonalizacao: number;
   /** A partir de quanto na sacola a gravacao sai de graca. Zero desliga. */
@@ -1689,46 +1688,53 @@ const Personalizer = ({
   const vaiGravar = temGravacao(montarItem());
 
   const handleFinish = () => onAddToCart(montarItem());
-  const adicionarESeguir = () => onAdicionarSemSair(montarItem());
+
+  // Retorno no proprio botao: o aviso do topo some rapido e fica longe de
+  // onde a pessoa clicou. O certo verde e o "foi" que ela procura.
+  const [adicionado, setAdicionado] = useState(false);
+  const adicionarESeguir = () => {
+    onAdicionarSemSair(montarItem());
+    setAdicionado(true);
+    window.setTimeout(() => setAdicionado(false), 1800);
+  };
+
+  const [descricaoAberta, setDescricaoAberta] = useState(false);
+  const descricaoLonga = (product.longDescription || product.description || '').trim();
+  const resumo = (product.shortDescription || '').trim();
 
   return (
-    <div className="min-h-screen pt-32 pb-20 container mx-auto px-6">
-      <Button variant="ghost" onClick={onBack} className="mb-8 pl-0 text-white/65 hover:text-white">
+    <div className="container mx-auto min-h-screen px-4 pb-32 pt-28 sm:px-6 lg:pb-20">
+      <Button variant="ghost" onClick={onBack} className="mb-4 pl-0 text-white/65 hover:text-white">
         <ChevronLeft size={16} /> Voltar para o Catálogo
       </Button>
 
-      <div className="grid lg:grid-cols-12 gap-12">
+      {/* Duas colunas de 50% no computador: foto de um lado, decisao do
+          outro. No celular vira uma coluna so, com a foto primeiro. */}
+      <div className="grid gap-6 lg:grid-cols-2 lg:gap-10">
         {/* Preview Panel */}
         {/* `sticky` so a partir do lg. Sem o prefixo ele valia tambem no
             celular, onde a grade vira uma coluna so: a foto ficava presa na
             tela e o resto da pagina subia por cima dela ao rolar. */}
-        <div className="lg:col-span-7 lg:sticky lg:top-32">
-          <div className="product-gradient rounded-[3rem] border border-white/10 p-12 aspect-square flex items-center justify-center relative overflow-hidden group">
-            {/* The "Product" Mockup Background */}
-             <div className="absolute inset-0 bg-brand-accent/5 blur-[120px] rounded-full opacity-50" />
-             {fotoEmExibicao && (
-               <img
-                 src={fotoEmExibicao}
-                 alt={
-                   fotos.length > 1
-                     ? `${product.name} - foto ${fotoAtual + 1} de ${fotos.length}`
-                     : `Previa do produto ${product.name} para personalizacao`
-                 }
-                 className="pointer-events-none h-full w-full object-contain opacity-90 drop-shadow-[0_35px_35px_rgba(0,0,0,0.8)]"
-                 referrerPolicy="no-referrer"
-               />
-             )}
+        <div className="lg:sticky lg:top-28 lg:self-start">
+          <GaleriaComZoom
+            foto={fotoEmExibicao}
+            alt={
+              fotos.length > 1
+                ? `${product.name} - foto ${fotoAtual + 1} de ${fotos.length}`
+                : `Foto do produto ${product.name}`
+            }
+          >
 
              {/* A previa que desenhava a arte e o texto sobre a foto saiu
                  daqui a pedido: a sobreposicao nao representava o resultado
                  da gravacao e criava expectativa errada. Volta quando o
                  metodo for refeito. O que o cliente escolhe continua indo
                  inteiro no pedido - isto era so a ilustracao. */}
-          </div>
+          </GaleriaComZoom>
 
           {/* Miniaturas: so aparecem quando o produto tem mais de uma foto */}
           {fotos.length > 1 && (
-            <div className="mt-4 flex flex-wrap gap-3">
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
               {fotos.map((foto, indice) => (
                 <button
                   key={foto}
@@ -1737,7 +1743,7 @@ const Personalizer = ({
                   aria-label={`Ver foto ${indice + 1} de ${fotos.length}`}
                   aria-current={indice === fotoAtual ? 'true' : undefined}
                   className={cn(
-                    'h-20 w-20 overflow-hidden rounded-2xl border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                    'h-16 w-16 shrink-0 overflow-hidden rounded-xl border-2 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent sm:h-20 sm:w-20',
                     indice === fotoAtual ? 'border-brand-accent' : 'border-white/10 opacity-60 hover:opacity-100',
                   )}
                 >
@@ -1755,42 +1761,35 @@ const Personalizer = ({
         </div>
 
         {/* Controls Panel */}
-        <section className="lg:col-span-5 glass p-8 rounded-3xl flex flex-col gap-8">
-          <div className="space-y-2">
-            <h1 className="text-3xl font-black uppercase leading-tight mb-2">{product.name}</h1>
-            <div className="flex justify-between items-end">
-               <div className="text-[10px] uppercase font-bold text-white/65">Preço Total</div>
-               <PrecoDoProduto
-                 produto={product}
-                 variante={variantSelecionada}
-                 className="text-3xl font-black"
-               />
-               <SeloDaOferta oferta={product.promotion} />
+        <section className="glass flex flex-col gap-6 rounded-3xl p-5 sm:p-8">
+          {/* Acima da dobra fica tudo o que decide a compra: nome, preco,
+              o resumo em tres linhas e o frete. O resto vem depois. */}
+          <div className="space-y-3">
+            <h1 className="text-2xl font-black uppercase leading-tight md:text-[28px]">{product.name}</h1>
+
+            <div>
+              <PrecoDoProduto
+                produto={product}
+                variante={variantSelecionada}
+                className="flex-wrap text-[32px] font-black leading-none text-brand-accent"
+              />
+              <SeloDaOferta oferta={product.promotion} />
             </div>
+
+            {resumo && <p className="line-clamp-3 text-base leading-relaxed text-gray-200">{resumo}</p>}
+
+            {descricaoLonga && (
+              <a
+                href="#descricao-completa"
+                onClick={() => setDescricaoAberta(true)}
+                className="inline-block text-sm font-bold text-brand-accent underline-offset-4 hover:underline"
+              >
+                Ver descricao completa
+              </a>
+            )}
           </div>
 
-          {/* A descricao do cadastro vinha publicada para a loja e nao era
-              mostrada em lugar nenhum da pagina do produto - so o resumo
-              cortado em duas linhas no cartao da vitrine. Quem chegava aqui
-              para decidir a compra nao tinha o que ler.
-
-              `whitespace-pre-line` preserva as quebras que o lojista digitou:
-              sem isso a descricao virava um paragrafo unico. */}
-          {(product.shortDescription || product.longDescription || product.description) && (
-            <div className="space-y-3 border-t border-white/10 pt-6">
-              <h2 className="text-[10px] font-bold uppercase tracking-widest text-white/65">Sobre o produto</h2>
-
-              {product.shortDescription && (
-                <p className="text-sm font-semibold leading-relaxed text-gray-200">{product.shortDescription}</p>
-              )}
-
-              {(product.longDescription || product.description) && (
-                <p className="whitespace-pre-line text-sm leading-relaxed text-gray-300">
-                  {product.longDescription || product.description}
-                </p>
-              )}
-            </div>
-          )}
+          <FreteNaPagina produto={product} retirada={retirada} />
 
           <PrecosDeAtacado produto={product} variante={variantSelecionada} />
 
@@ -1959,11 +1958,23 @@ const Personalizer = ({
                 continuar olhando guarda esta e fica onde esta. Antes so
                 havia o primeiro, entao juntar duas pecas obrigava a voltar
                 da vitrine e abrir o produto de novo a cada uma. */}
-            <Button variant="outline" className="w-full h-14" onClick={adicionarESeguir}>
-              Adicionar ao carrinho <ShoppingCart size={18} />
+            <Button
+              variant="outline"
+              className={cn('h-14 w-full', adicionado && 'border-emerald-400 text-emerald-300')}
+              onClick={adicionarESeguir}
+            >
+              {adicionado ? (
+                <>
+                  Adicionado ao carrinho <Check size={18} strokeWidth={3} />
+                </>
+              ) : (
+                <>
+                  Adicionar ao carrinho <ShoppingCart size={18} />
+                </>
+              )}
             </Button>
 
-            <Button className="w-full h-16 shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
+            <Button className="h-16 w-full shadow-[0_0_30px_rgba(6,182,212,0.3)]" onClick={handleFinish}>
               Comprar Agora <ArrowRight size={20} />
             </Button>
             <div className="flex items-center justify-center gap-2 text-[10px] font-bold uppercase tracking-widest text-white/70">
@@ -1972,6 +1983,239 @@ const Personalizer = ({
           </div>
         </section>
       </div>
+
+      {/* Descricao completa abaixo da dobra, recolhida: o resumo la em cima
+          responde a maioria; quem quer detalhe abre aqui. */}
+      {descricaoLonga && (
+        <section id="descricao-completa" className="glass mt-8 scroll-mt-28 rounded-3xl p-5 sm:p-8">
+          <h2 className="text-lg font-black uppercase tracking-wide">Descricao e especificacoes</h2>
+          <div className="relative mt-3">
+            <p
+              className={cn(
+                'whitespace-pre-line text-base leading-relaxed text-gray-300',
+                !descricaoAberta && 'max-h-36 overflow-hidden',
+              )}
+            >
+              {descricaoLonga}
+            </p>
+            {!descricaoAberta && descricaoLonga.length > 280 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#0b1a2b] to-transparent" />
+            )}
+          </div>
+          {descricaoLonga.length > 280 && (
+            <button
+              type="button"
+              onClick={() => setDescricaoAberta((aberta) => !aberta)}
+              aria-expanded={descricaoAberta}
+              className="mt-3 flex min-h-12 items-center gap-2 text-sm font-bold text-brand-accent"
+            >
+              {descricaoAberta ? 'Ver menos' : 'Ver mais'}
+              <ChevronDown size={16} className={cn('transition-transform', descricaoAberta && 'rotate-180')} />
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Barra de compra fixa na base do celular. Rolando pela descricao, o
+          botao some da tela - e o preco junto. Aqui os dois ficam sempre a
+          um toque. Fixa na base, nao flutuante: nao cobre o conteudo. */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#07111d]/95 px-4 py-3 backdrop-blur-md lg:hidden">
+        <div className="mx-auto flex max-w-xl items-center gap-3">
+          <div className="min-w-0 shrink-0">
+            <PrecoDoProduto
+              produto={product}
+              variante={variantSelecionada}
+              className="flex-col gap-0 text-xl font-black leading-tight text-brand-accent"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={adicionarESeguir}
+            aria-label="Adicionar ao carrinho"
+            className={cn(
+              'flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 transition active:scale-95',
+              adicionado ? 'border-emerald-400 text-emerald-300' : 'border-brand-accent/60 text-brand-accent',
+            )}
+          >
+            {adicionado ? <Check size={22} strokeWidth={3} /> : <ShoppingCart size={22} />}
+          </button>
+          <button
+            type="button"
+            onClick={handleFinish}
+            className="flex h-14 flex-1 items-center justify-center gap-2 rounded-xl bg-brand-accent px-4 text-sm font-black uppercase text-[#001529] transition active:scale-[0.98]"
+          >
+            Comprar agora <ArrowRight size={18} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Foto do produto com zoom.
+ *
+ * No computador a lupa segue o mouse (2,2x sobre o ponto apontado); no toque,
+ * um toque liga e desliga. Ver o acabamento de perto e o que substitui pegar
+ * a peca na mao - e numa peca gravada e isso que vende.
+ */
+const GaleriaComZoom = ({ foto, alt, children }: { foto: string; alt: string; children?: React.ReactNode }) => {
+  const [zoom, setZoom] = useState(false);
+  const [origem, setOrigem] = useState('50% 50%');
+
+  const mover = (evento: React.MouseEvent<HTMLDivElement>) => {
+    const caixa = evento.currentTarget.getBoundingClientRect();
+    const x = ((evento.clientX - caixa.left) / caixa.width) * 100;
+    const y = ((evento.clientY - caixa.top) / caixa.height) * 100;
+    setOrigem(`${x}% ${y}%`);
+  };
+
+  return (
+    <div
+      className={cn(
+        'product-gradient relative flex aspect-square items-center justify-center overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]',
+        foto && (zoom ? 'cursor-zoom-out' : 'cursor-zoom-in'),
+      )}
+      onMouseEnter={() => setZoom(true)}
+      onMouseLeave={() => setZoom(false)}
+      onMouseMove={mover}
+      onClick={() => setZoom((ligado) => !ligado)}
+    >
+      {foto ? (
+        <img
+          src={foto}
+          alt={alt}
+          className="h-full w-full object-contain transition-transform duration-200 ease-out"
+          style={{ transform: zoom ? 'scale(2.2)' : 'scale(1)', transformOrigin: origem }}
+          referrerPolicy="no-referrer"
+          draggable={false}
+        />
+      ) : (
+        <span className="text-xs uppercase tracking-widest text-gray-400">Foto em breve</span>
+      )}
+
+      {foto && !zoom && (
+        <span className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-1 rounded-full bg-black/50 px-3 py-1.5 text-[11px] font-bold text-white/80 backdrop-blur">
+          <ZoomIn size={14} aria-hidden="true" /> Ampliar
+        </span>
+      )}
+      {children}
+    </div>
+  );
+};
+
+/**
+ * Calculadora de frete na pagina do produto.
+ *
+ * Custo de entrega descoberto so no checkout e o maior motivo de carrinho
+ * abandonado. Aqui a pessoa ve antes de decidir: valor, prazo e, quando a
+ * loja oferece, a retirada gratis. A cotacao e a mesma do checkout (mesma
+ * rota, mesmo cuidado de esperar o CEP parar de mudar), para uma peca.
+ *
+ * O CEP fica guardado no aparelho: quem ja digitou nao digita de novo no
+ * proximo produto, e o checkout comeca com ele preenchido.
+ */
+const CEP_GUARDADO = 'jd_cep';
+
+const lerCepGuardado = () => {
+  try {
+    return formatarCep(localStorage.getItem(CEP_GUARDADO) || '');
+  } catch {
+    return '';
+  }
+};
+
+const FreteNaPagina = ({ produto, retirada }: { produto: Product; retirada: RetiradaNaLoja | null }) => {
+  const [cep, setCep] = useState(lerCepGuardado);
+  const itens = useMemo(() => [{ ...produto, quantity: 1 } as CartItem], [produto]);
+  const { opcoes, cotando, erro, sobConsulta } = useCotacaoDeFrete(cep, itens);
+  const completo = cep.replace(/\D/g, '').length === 8;
+
+  useEffect(() => {
+    if (!completo) return;
+    try {
+      localStorage.setItem(CEP_GUARDADO, cep.replace(/\D/g, ''));
+    } catch {
+      // Sem armazenamento: so nao lembra o CEP.
+    }
+  }, [cep, completo]);
+
+  const maisBarata = opcoes.reduce<OpcaoDeFrete | null>(
+    (melhor, opcao) => (!melhor || opcao.preco < melhor.preco ? opcao : melhor),
+    null,
+  );
+
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4" aria-live="polite">
+      <label htmlFor="frete-cep" className="flex items-center gap-2 text-sm font-bold text-gray-100">
+        <Truck size={18} className="text-emerald-300" aria-hidden="true" />
+        Calcule o frete e o prazo
+      </label>
+
+      <div className="mt-3 flex gap-2">
+        <input
+          id="frete-cep"
+          inputMode="numeric"
+          autoComplete="postal-code"
+          placeholder="Digite seu CEP"
+          value={cep}
+          onChange={(evento) => setCep(formatarCep(evento.target.value))}
+          className="h-12 min-w-0 flex-1 rounded-xl border border-white/15 bg-white/5 px-4 text-base tracking-wider focus:border-brand-accent focus:outline-none"
+        />
+        <a
+          href="https://buscacepinter.correios.com.br/app/endereco/index.php"
+          target="_blank"
+          rel="noreferrer"
+          className="flex h-12 shrink-0 items-center px-2 text-xs font-bold text-white/60 underline-offset-4 hover:underline"
+        >
+          Nao sei meu CEP
+        </a>
+      </div>
+
+      {completo && cotando && <p className="mt-3 text-sm text-gray-400">Calculando...</p>}
+      {completo && !cotando && erro && <p className="mt-3 text-sm text-amber-200">{erro}</p>}
+      {completo && !cotando && sobConsulta.ativo && (
+        <p className="mt-3 text-sm text-gray-300">
+          <span className="font-bold text-brand-accent">Frete sob consulta. </span>
+          {sobConsulta.recado}
+        </p>
+      )}
+
+      {completo && !cotando && opcoes.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {opcoes.map((opcao) => (
+            <li
+              key={opcao.id}
+              className={cn(
+                'flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm',
+                opcao.id === maisBarata?.id ? 'border-emerald-400/40 bg-emerald-400/5' : 'border-white/10',
+              )}
+            >
+              <LogoDaTransportadora opcao={opcao} />
+              <span className="min-w-0 flex-1">
+                <span className="font-bold">{opcao.empresa}</span> <span className="text-gray-300">{opcao.nome}</span>
+                {opcao.prazoEmDias ? (
+                  <span className="block text-xs text-gray-400">Chega {prazoEmTexto(opcao.prazoEmDias)}</span>
+                ) : null}
+              </span>
+              <span className="shrink-0 font-black text-emerald-300">
+                {opcao.preco <= 0 ? 'Gratis' : moeda.format(opcao.preco)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {retirada && (
+        <p className="mt-3 flex items-start gap-2 text-sm text-gray-300">
+          <MapPin size={16} className="mt-0.5 shrink-0 text-emerald-300" aria-hidden="true" />
+          <span>
+            <span className="font-bold text-emerald-300">Retire gratis</span> em {retirada.endereco}
+          </span>
+        </p>
+      )}
+
+      <p className="mt-2 text-xs text-white/45">Valor para 1 unidade. No carrinho o frete e recalculado com tudo junto.</p>
     </div>
   );
 };
@@ -2739,7 +2983,7 @@ const Checkout = ({
       ? [cliente.address, cliente.number, cliente.complement, cliente.district].filter(Boolean).join(', ')
       : '',
     city: cliente?.city || '',
-    zip: cliente?.cep || '',
+    zip: cliente?.cep || lerCepGuardado(),
     acceptedTerms: false,
     marketingOptIn: Boolean(cliente?.marketingOptIn),
     // Marcado por padrao, e com a frase explicando exatamente o que vai
@@ -5438,7 +5682,7 @@ export default function App() {
                   ) : (
                     <div className={gradeDaVitrine(aparencia.productCardSize)}>
                       {produtosVisiveis.map((p) => (
-                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} />
+                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} retiradaGratis={Boolean(lojaStatus.pickup)} />
                       ))}
                     </div>
                   )}
@@ -5463,6 +5707,7 @@ export default function App() {
               onAdicionarSemSair={adicionarSemSair}
               prazoDePersonalizacao={Number(lojaStatus.personalizationDays || 0)}
               isencaoDeGravacao={Number(lojaStatus.personalizationFreeAbove || 0)}
+              retirada={lojaStatus.pickup || null}
             />
             <ProdutosRelacionados produto={selectedProduct} onAbrir={abrirProdutoPorSlug} />
             <WhatsAppFlutuante company={company} produto={selectedProduct} />
