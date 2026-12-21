@@ -277,7 +277,10 @@ function mapStoreOrder(order) {
     discount: 0,
     status: order.status,
     channel: "site",
-    paymentMethod: "",
+    // pix | boleto | cartao | link, gravado quando a cobranca e gerada.
+    // Antes ia sempre vazio, e o comprovante do pedido da loja saia sem a
+    // forma de pagamento.
+    paymentMethod: order.paymentMethod || "",
     sellerName: "",
     notes: order.notes,
     customerType: order.documentType === "cnpj" ? "cnpj" : "cpf",

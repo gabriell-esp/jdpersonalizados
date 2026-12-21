@@ -1901,10 +1901,50 @@ const initialSaleCustomer = {
   status: 'pending' as Order['status'],
 };
 
+/**
+ * Forma de pagamento para mostrar ao cliente.
+ *
+ * O pedido da loja grava o codigo do meio (pix, boleto, cartao, link); a
+ * venda do balcao grava o nome escolhido no PDV, que ja vem legivel.
+ */
+const NOMES_DOS_MEIOS: Record<string, string> = {
+  pix: 'PIX',
+  boleto: 'Boleto',
+  cartao: 'Cartao de credito',
+  link: 'Link de pagamento',
+};
+
+function formaDePagamento(order: Order) {
+  const meio = String(order.paymentMethod || '').trim();
+  return NOMES_DOS_MEIOS[meio.toLowerCase()] || meio;
+}
+
+/**
+ * Situacao do pagamento. No pedido da loja quem diz e o paymentStatus (o
+ * status do pedido segue para enviado/entregue); na venda do balcao, o status.
+ */
+function situacaoDoPagamento(order: Order) {
+  if (order.channel === 'site') {
+    if (order.paymentStatus === 'paid') return 'Pago';
+    return order.status === 'cancelled' ? 'Cancelado' : 'Aguardando pagamento';
+  }
+
+  if (order.status === 'cancelled') return 'Cancelado';
+  return ['paid', 'shipped', 'delivered'].includes(order.status) ? 'Pago' : 'Pendente';
+}
+
+/** Texto da personalizacao do item, quando o cliente escreveu algum. */
+function textoDaPersonalizacao(item: OrderItem) {
+  const texto = String(item.personalization || '').trim();
+  if (texto) return texto;
+  return item.isPersonalized ? 'a combinar' : '';
+}
+
 /** Comprovante em texto puro, para copiar ou mandar no WhatsApp. */
 function montarTextoDoComprovante(order: Order) {
   const lines = [
     'JD PERSONALIZACOES - COMPROVANTE DE VENDA',
+    ...(order.reference ? [`Pedido: ${order.reference}`] : []),
     `Data: ${new Date(order.createdAt).toLocaleString('pt-BR')}`,
     `Cliente: ${order.customerName}`,
   ];
@@ -1923,8 +1963,8 @@ function montarTextoDoComprovante(order: Order) {
     if (item.priceType === 'retail') {
       lines.push(`   Preco de atacado: ${currency.format(item.unitPrice)} por unidade`);
     }
-    if (item.isPersonalized) {
-      lines.push(`   Personalizado: ${item.personalization || 'a combinar'}`);
+    if (textoDaPersonalizacao(item)) {
+      lines.push(`   Personalizado: ${textoDaPersonalizacao(item)}`);
     }
   }
 
@@ -1934,7 +1974,8 @@ function montarTextoDoComprovante(order: Order) {
     lines.push(`Frete (${order.frete.empresa} ${order.frete.servico}): ${currency.format(order.frete.preco)}`);
   }
   lines.push(`TOTAL: ${currency.format(order.total)}`);
-  if (order.paymentMethod) lines.push(`Pagamento: ${order.paymentMethod}`);
+  lines.push(`Forma de pagamento: ${formaDePagamento(order) || 'nao informada'}`);
+  lines.push(`Situacao: ${situacaoDoPagamento(order)}`);
   if (order.sellerName) lines.push(`Vendedor: ${order.sellerName}`);
 
   return lines.join('\n');
@@ -2046,7 +2087,9 @@ function ComprovanteDaVenda({
               </div>
 
               <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
-                <span className="text-xs font-black uppercase tracking-widest text-gray-500">Comprovante de venda</span>
+                <span className="text-xs font-black uppercase tracking-widest text-gray-500">
+                  Comprovante de venda{pedido.reference ? ` · ${pedido.reference}` : ''}
+                </span>
                 <span className="text-xs text-gray-600">{new Date(pedido.createdAt).toLocaleString('pt-BR')}</span>
               </div>
 
@@ -2085,10 +2128,13 @@ function ComprovanteDaVenda({
                       <td className="py-2">
                         {item.name}
                         {item.variantLabel ? ` (${item.variantLabel})` : ''}
-                        {item.isPersonalized && (
+                        {textoDaPersonalizacao(item) && (
                           <span className="block text-[11px] text-gray-500">
-                            Personalizado: {item.personalization || 'a combinar'}
+                            Personalizado: {textoDaPersonalizacao(item)}
                           </span>
+                        )}
+                        {item.artworkUrl && (
+                          <span className="block text-[11px] text-gray-500">Arte enviada: {nomeDoArquivo(item.artworkUrl)}</span>
                         )}
                       </td>
                       <td className="py-2 text-center">{item.quantity}</td>
@@ -2108,7 +2154,12 @@ function ComprovanteDaVenda({
                   </p>
                 )}
                 <p className="text-lg font-black">Total: {currency.format(pedido.total)}</p>
-                {pedido.paymentMethod && <p className="text-gray-600">Pagamento: {pedido.paymentMethod}</p>}
+                <p className="text-gray-700">
+                  <strong>Forma de pagamento:</strong> {formaDePagamento(pedido) || 'nao informada'}
+                </p>
+                <p className="text-gray-700">
+                  <strong>Situacao:</strong> {situacaoDoPagamento(pedido)}
+                </p>
                 {pedido.sellerName && <p className="text-gray-600">Vendedor: {pedido.sellerName}</p>}
               </div>
 
@@ -3138,12 +3189,18 @@ function nomeDoArquivo(url: string) {
  * itens, entao a lista e deduplicada pela URL.
  */
 function artesDoPedido(items: Order['items']) {
-  const porUrl = new Map<string, { url: string; item: string }>();
+  const porUrl = new Map<string, { url: string; item: string; textos: string[] }>();
 
   items.forEach((item) => {
     const url = (item as OrderItem).artworkUrl;
     if (!url) return;
-    if (!porUrl.has(url)) porUrl.set(url, { url, item: item.name });
+    if (!porUrl.has(url)) porUrl.set(url, { url, item: item.name, textos: [] });
+
+    // O texto que o cliente escreveu junto com a arte vai no mesmo cartao:
+    // quem grava precisa dos dois lado a lado.
+    const texto = String((item as OrderItem).personalization || '').trim();
+    const arte = porUrl.get(url)!;
+    if (texto && !arte.textos.includes(texto)) arte.textos.push(texto);
   });
 
   return [...porUrl.values()];
@@ -3622,7 +3679,7 @@ function OrderManagement({
                       {order.customerDocument && (
                         <span>{order.customerType === 'cnpj' ? 'CNPJ' : 'CPF'} {order.customerDocument}</span>
                       )}
-                      {order.paymentMethod && <span>{order.paymentMethod}</span>}
+                      {order.paymentMethod && <span>{formaDePagamento(order)}</span>}
                       {order.sellerName && <span>Vendedor: {order.sellerName}</span>}
                     </div>
                   </div>
@@ -3669,9 +3726,13 @@ function OrderManagement({
                                 </span>
                               )}
                             </div>
-                            {item.isPersonalized && (
+                            {/* O texto aparece sempre que o cliente escreveu
+                                algum. O pedido da loja nao grava
+                                isPersonalized, e antes o texto dele sumia:
+                                so a arte aparecia. */}
+                            {textoDaPersonalizacao(item as OrderItem) && (
                               <div className="mt-1 text-[10px] font-bold uppercase tracking-widest text-brand-accent/70">
-                                Personalizado: {item.personalization || 'a combinar'}
+                                Personalizado: {textoDaPersonalizacao(item as OrderItem)}
                               </div>
                             )}
                           </div>
@@ -3711,6 +3772,14 @@ function OrderManagement({
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-[11px] font-black uppercase">{arte.item}</p>
                                 <p className="truncate text-[10px] font-bold text-white/35">{nomeDoArquivo(arte.url)}</p>
+                                {arte.textos.map((texto) => (
+                                  <p
+                                    key={texto}
+                                    className="mt-1 whitespace-pre-wrap break-words text-[11px] font-bold text-brand-accent"
+                                  >
+                                    Texto: {texto}
+                                  </p>
+                                ))}
                               </div>
 
                               <a
