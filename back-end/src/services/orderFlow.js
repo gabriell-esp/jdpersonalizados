@@ -233,7 +233,7 @@ async function enviarEmailDaNota(store, order) {
  * invoiceStatus: none | pending (falta dado/config) | processing |
  * authorized | rejected | cancelled | error.
  */
-async function issueInvoice(order, { reemitir = false } = {}) {
+async function issueInvoice(order, { reemitir = false, novaNota = false } = {}) {
   const store = storeDb();
   if (!store) return { ok: false, reason: "Loja nao configurada." };
 
@@ -241,7 +241,12 @@ async function issueInvoice(order, { reemitir = false } = {}) {
 
   if (!order.invoiceId || reemitir) {
     try {
-      const nota = await emitirNota(order, { novaChave: order.invoiceStatus === "cancelled" });
+      // Mesma chave = a Spedy ATUALIZA a nota existente (serve para corrigir
+      // dado de uma rejeitada). Chave nova = nota nova, com numero novo:
+      // obrigatorio depois de cancelar, e o caminho quando a rejeicao e da
+      // propria numeracao (206 inutilizada, 539 duplicidade), em que
+      // reenviar a mesma nota repetiria o mesmo numero.
+      const nota = await emitirNota(order, { novaChave: novaNota || order.invoiceStatus === "cancelled" });
       atualizado = await store.storeOrder.update({
         where: { id: order.id },
         data: { invoiceId: nota.invoiceId, invoiceUrl: nota.invoiceUrl || null, invoiceStatus: nota.status },

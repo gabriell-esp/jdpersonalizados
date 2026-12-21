@@ -445,9 +445,21 @@ router.post("/:id/nota-fiscal/gerar", authMiddleware, permissionMiddleware("orde
       pedido = await achado.store.storeOrder.update({ where: { id: pedido.id }, data: endereco });
     }
 
-    console.log(`[pedido ${pedido.reference}] gerar nota pedido por ${req.user?.name || req.user?.id || "?"}`);
+    // "Descartar e criar nova": so para nota que nunca valeu (rejeitada ou
+    // com erro). A rejeitada fica na Spedy como historico; a nova vem com
+    // outro integrationId e, portanto, outro numero.
+    const novaNota = req.body?.novaNota === true;
 
-    const resultado = await issueInvoice(pedido, { reemitir: true });
+    if (novaNota && !(pedido.invoiceId && ["rejected", "error"].includes(pedido.invoiceStatus))) {
+      return res.status(400).json({ message: "Criar nota nova so vale para nota rejeitada ou com erro." });
+    }
+
+    console.log(
+      `[pedido ${pedido.reference}] ${novaNota ? "nova nota (descartando a rejeitada)" : "gerar nota"} ` +
+        `pedido por ${req.user?.name || req.user?.id || "?"}`,
+    );
+
+    const resultado = await issueInvoice(pedido, { reemitir: true, novaNota });
     const atual = resultado.order || pedido;
 
     if (!resultado.ok) {

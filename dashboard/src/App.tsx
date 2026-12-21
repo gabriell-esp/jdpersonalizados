@@ -3273,14 +3273,17 @@ function NotaFiscalDoPedido({
     }
   };
 
-  const gerar = () =>
+  const gerar = (novaNota = false) =>
     rodar(async () => {
       // O 422 traz o pedido atualizado e o motivo: a situacao muda na tela
       // mesmo quando a nota nao sai.
       const response = await fetch(`/api/orders/${order.id}/nota-fiscal/gerar`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getAuthToken()}` },
-        body: JSON.stringify(mostrarEndereco || faltaEndereco ? { endereco } : {}),
+        body: JSON.stringify({
+          ...(mostrarEndereco || faltaEndereco ? { endereco } : {}),
+          ...(novaNota ? { novaNota } : {}),
+        }),
       });
       const dados = (await response.json().catch(() => ({}))) as Order & { message?: string; faltaEndereco?: boolean };
 
@@ -3359,9 +3362,26 @@ function NotaFiscalDoPedido({
         </div>
 
         {podeGerar && (
-          <AdminButton type="button" disabled={ocupado} onClick={gerar}>
+          <AdminButton type="button" disabled={ocupado} onClick={() => gerar()}>
             <FileText size={14} />
             {ocupado ? 'Gerando' : situacao === 'none' || situacao === 'pending' ? 'Gerar nota' : 'Gerar novamente'}
+          </AdminButton>
+        )}
+
+        {/* "Gerar novamente" reenvia a MESMA nota (corrige dado). Quando a
+            rejeicao e da numeracao (206 inutilizada, 539 duplicidade), a
+            mesma nota repetiria o numero: aqui sai uma nota nova. */}
+        {podeGerar && order.hasInvoice && ['rejected', 'error'].includes(situacao) && (
+          <AdminButton
+            type="button"
+            variant="outline"
+            disabled={ocupado}
+            onClick={() => {
+              if (window.confirm('Descartar a nota rejeitada e criar uma nota nova, com numero novo?')) gerar(true);
+            }}
+          >
+            <Plus size={14} />
+            Descartar e criar nova
           </AdminButton>
         )}
 
