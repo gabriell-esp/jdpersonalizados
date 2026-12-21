@@ -386,8 +386,21 @@ router.get("/:id/nota-fiscal", authMiddleware, permissionMiddleware("orders.view
     if (!achado) return undefined;
 
     const resultado = await syncInvoice(achado.pedido);
+    const nota = resultado.nota || null;
 
-    return res.json({ ...mapStoreOrder(resultado.order), nota: resultado.nota || null });
+    // O motivo da rejeicao mora na Spedy (processingDetail) e nao no pedido:
+    // sem devolver aqui, o painel mostrava "rejeitada" sem dizer por que, e
+    // o unico lugar com o motivo era o log do servidor.
+    const message =
+      nota && ["rejected", "error"].includes(nota.status)
+        ? `Rejeitada: ${nota.mensagem || "a Spedy nao informou o motivo."}`
+        : nota?.status === "authorized"
+          ? `Nota autorizada${nota.numero ? ` - numero ${nota.numero}` : ""}.`
+          : nota?.status === "processing"
+            ? "Ainda em processamento na SEFAZ."
+            : "";
+
+    return res.json({ ...mapStoreOrder(resultado.order), nota, message });
   } catch (erro) {
     console.error("Falha ao consultar a nota fiscal:", erro.message);
     return res.status(502).json({ message: `Nao foi possivel consultar a nota: ${erro.message}` });
