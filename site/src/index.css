@@ -181,6 +181,41 @@
   }
 }
 
+/* Desabilitar animacoes pesadas em mobile para melhor performance */
+@media (max-width: 768px) {
+  /* Blur é pesado no mobile - remover backdrop-filter */
+  [class*="blur-"] {
+    filter: none !important;
+  }
+
+  /* Blur-backdrop causa layout thrashing em mobile */
+  [class*="backdrop-blur"] {
+    backdrop-filter: none !important;
+  }
+
+  /* Scale no hover é custoso em celular com toque */
+  .group:hover [class*="scale-"],
+  [class*="group-hover"]:hover {
+    transform: none !important;
+  }
+
+  /* Animate-ping causa repaints constantes */
+  .animate-ping {
+    animation: none !important;
+    opacity: 1;
+  }
+
+  /* Reduzir duracao de transicoes em mobile */
+  [class*="duration-"] {
+    transition-duration: 150ms !important;
+  }
+
+  /* Sombras de blur sao caras - simplificar */
+  [class*="shadow-\["] {
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+  }
+}
+
 /* Area de toque minima nos controles, para quem usa o site no celular.
    Links dentro de um paragrafo ficam de fora: a WCAG dispensa alvo inline, e
    esticar o link quebraria a linha do texto. */

@@ -8,20 +8,24 @@
     <link rel="apple-touch-icon" href="/favicon.png" />
     <meta name="description" content="Brindes e produtos personalizados de alto padrao." />
     <meta name="theme-color" content="#001529" />
+    <meta http-equiv="x-ua-compatible" content="ie=edge" />
 
-    <!-- As fontes vinham por @import dentro do CSS, o que so permite ao
-         navegador descobri-las depois de baixar e interpretar a folha de
-         estilo inteira. Aqui elas comecam a carregar junto com a pagina.
-         wght@300..900 pede a fonte variavel: um arquivo por familia com
-         todos os pesos, no lugar dos sete estaticos de antes. -->
+    <!-- Preconexoes DNS para Google Fonts - reduz latencia de DNS -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+
+    <!-- Preload de fonte variavel - comeca a carregar cedo -->
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap" as="style" />
+
+    <!-- As fontes com media="print" nao travam a pintura. /inicio.js as ativa. -->
     <link
       id="fontes"
       rel="stylesheet"
       media="print"
       href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap"
     />
+
+    <!-- Fallback sem JavaScript: carrega fontes de verdade -->
     <noscript>
       <link
         rel="stylesheet"
@@ -29,19 +33,15 @@
       />
     </noscript>
 
-    <!-- A folha das fontes deixa de travar a pintura: com `media="print"` o
-         navegador baixa sem esperar por ela, e o /inicio.js devolve a folha
-         para a tela. E arquivo e nao script na pagina porque a CSP da loja
-         (scriptSrc 'self') barra script embutido - embutido, a folha ficaria
-         em "print" para sempre e a loja nunca receberia a fonte.
-         `async` e nao `defer`: com defer o arquivo so roda depois do HTML
-         inteiro, e a busca do catalogo perderia a dianteira sobre o download
-         do pacote - que e justamente o tempo que se queria aproveitar. -->
+    <!-- Carrega catalogo e ativa fontes rapidamente.
+         `async` em vez de `defer`: comeca logo, nao espera o HTML terminar.
+         Assim a busca do catalogo ganha tempo enquanto o navegador processa HTML. -->
     <script src="/inicio.js" async></script>
   </head>
   <body>
     <div id="root"></div>
 
+    <!-- React e TypeScript compilado. Vite minifica automaticamente. -->
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

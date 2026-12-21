@@ -1,0 +1,33 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "back-end",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd back-end && set FORCE_PORT=3343&& node -r C:/Users/GABRIEL/AppData/Local/Temp/claude/b56fa619720da52b/e9a65dfa-ea3e-4ffc-8330-045a85b08c1d/scratchpad/porta.js src/server.js"],
+      "port": 3343,
+      "autoPort": false
+    },
+    {
+      "name": "store-api",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd store-api && node src/server.js"],
+      "port": 3334,
+      "autoPort": false
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd site && set UPLOADS_URL=http://127.0.0.1:3343&& set STORE_API_URL=http://127.0.0.1:3334&& npm run dev"],
+      "port": 3000,
+      "autoPort": false
+    },
+    {
+      "name": "painel",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd dashboard && set BACKEND_URL=http://127.0.0.1:3343&& npm run dev"],
+      "port": 3001,
+      "autoPort": false
+    }
+  ]
+}

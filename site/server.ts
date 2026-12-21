@@ -287,6 +287,29 @@ async function startServer() {
   // deixar o cliente olhando para uma tela em branco.
   app.use(compression());
 
+  // Middleware para cache agressivo de assets
+  app.use((req, res, next) => {
+    // Service Worker deve ser sempre revalidado
+    if (req.path === '/service-worker.js') {
+      res.setHeader('Cache-Control', 'max-age=3600, must-revalidate');
+      return next();
+    }
+
+    // Assets com hash no nome podem ser cacheados para sempre
+    if (/\.[a-z0-9]{8,}\.[a-z0-9]+$/i.test(req.path)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return next();
+    }
+
+    // Fonts: cache agressivo (1 ano)
+    if (/\.woff2?$|\.ttf$|fonts\.googleapis/i.test(req.path)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      return next();
+    }
+
+    return next();
+  });
+
   // Corpo bruto (Buffer) para repassar qualquer conteudo ao backend sem corromper.
     // 16mb porque por aqui passa a arte do cliente (ate 12 MB). O mesmo valor
   // esta no client_max_body_size do Nginx.
