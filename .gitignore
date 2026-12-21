@@ -36,3 +36,6 @@ build/
 Thumbs.db
 .vscode/
 .idea/
+
+# Fotos reduzidas geradas pelo servidor da loja (site/imagens.ts)
+site/.cache-imagens/

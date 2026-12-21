@@ -5,6 +5,7 @@ import { createServer as createViteServer } from 'vite';
 import fsp from 'fs/promises';
 import path from 'path';
 import { servirImagens } from './imagens';
+import { servirImagens } from './imagens';
 
 // --- Aviso de atualizacao --------------------------------------------------
 //
@@ -321,6 +322,10 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ atualizando: await sistemaEmAtualizacao() });
   });
+
+  // Em desenvolvimento a CSP nao e montada, e e ela que descobre esta origem.
+  if (!producao) await lerOrigemDosArquivos();
+  app.get('/img/:largura', servirImagens({ uploadsUrl: UPLOADS_URL, origemDosArquivos: () => origemDosArquivos }));
 
   // Em desenvolvimento a CSP nao e montada, e e ela que descobre esta origem.
   if (!producao) await lerOrigemDosArquivos();

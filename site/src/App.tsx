@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User, Truck, MapPin, ZoomIn } from 'lucide-react';
 import { cn } from './lib/utils';
+import { Imagem } from './Imagem';
 import { Product, CartItem, OfertaDoProduto, ProductVariant, RetiradaNaLoja } from './types';
 import companyLogo from './assets/brand/logo-jd.png';
 import {
@@ -466,7 +467,7 @@ const useAtualizacaoDoSistema = () => {
  */
 const TelaDeAtualizacao = () => (
   <div className="flex min-h-screen flex-col items-center justify-center bg-brand-bg px-6 text-center text-white">
-    <img src={companyLogo} alt="JD Personalizações" className="h-20 w-auto object-contain" />
+    <img src={companyLogo} width={328} height={324} alt="JD Personalizações" className="h-20 w-auto object-contain" />
 
     <h1 className="mt-8 text-2xl font-black uppercase tracking-tight sm:text-3xl">Voltamos em instantes</h1>
 
@@ -540,7 +541,7 @@ const Navbar = ({
         aria-label="Ir para a pagina inicial"
         className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
       >
-        <img src={companyLogo} alt="JD Personalizacoes - pagina inicial" className="h-14 w-auto object-contain" />
+        <img src={companyLogo} width={328} height={324} alt="JD Personalizacoes - pagina inicial" className="h-14 w-auto object-contain" />
       </button>
 
       {/* Categorias vindas do catalogo publicado: antes eram nomes fixos com
@@ -792,12 +793,14 @@ const Hero = ({
               className="h-full w-full object-cover"
             />
           ) : (
-            <img
+            <Imagem
               src={assetUrl(midia)}
+              larguras={[640, 960, 1600]}
+              sizes="100vw"
               alt=""
               aria-hidden="true"
+              loading="eager"
               fetchPriority="high"
-              decoding="async"
               className="h-full w-full object-cover"
             />
           )}
@@ -1009,11 +1012,11 @@ const ProductCard: React.FC<{
             Quem cresce e o bloco de texto, logo abaixo. */}
         <div className="relative aspect-[4/5] shrink-0 overflow-hidden bg-white/5">
           {foto ? (
-            <img
+            <Imagem
               src={foto}
+              larguras={[320, 640]}
+              sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"
               alt={product.name}
-              loading="lazy"
-              decoding="async"
               width={640}
               height={800}
               className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
@@ -1276,11 +1279,11 @@ const BlocosDaVitrine = ({
                     className="group relative aspect-[4/3] overflow-hidden rounded-[1.5rem] border border-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
                   >
                     {item.imageUrl ? (
-                      <img
+                      <Imagem
                         src={assetUrl(item.imageUrl)}
+                        larguras={[320, 640]}
+                        sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"
                         alt=""
-                        loading="lazy"
-                        decoding="async"
                         className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
                       />
                     ) : (
@@ -1319,11 +1322,11 @@ const BlocosDaVitrine = ({
                   className="h-[260px] w-full object-cover md:h-[380px]"
                 />
               ) : (
-                <img
+                <Imagem
                   src={assetUrl(bloco.mediaUrl)}
+                  larguras={[640, 960, 1600]}
+                  sizes="100vw"
                   alt={bloco.title || ''}
-                  loading="lazy"
-                  decoding="async"
                   className="h-[260px] w-full object-cover md:h-[380px]"
                 />
               )}
@@ -1715,7 +1718,7 @@ const Personalizer = ({
         {/* `sticky` so a partir do lg. Sem o prefixo ele valia tambem no
             celular, onde a grade vira uma coluna so: a foto ficava presa na
             tela e o resto da pagina subia por cima dela ao rolar. */}
-        <div className="lg:sticky lg:top-28 lg:self-start">
+        <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
           <GaleriaComZoom
             foto={fotoEmExibicao}
             alt={
@@ -1747,8 +1750,10 @@ const Personalizer = ({
                     indice === fotoAtual ? 'border-brand-accent' : 'border-white/10 opacity-60 hover:opacity-100',
                   )}
                 >
-                  <img
+                  <Imagem
                     src={foto}
+                    larguras={[160, 320]}
+                    sizes="80px"
                     alt=""
                     aria-hidden="true"
                     className="h-full w-full object-cover"
@@ -1761,7 +1766,7 @@ const Personalizer = ({
         </div>
 
         {/* Controls Panel */}
-        <section className="glass flex flex-col gap-6 rounded-3xl p-5 sm:p-8">
+        <section className="glass flex min-w-0 flex-col gap-6 rounded-3xl p-5 sm:p-8">
           {/* Acima da dobra fica tudo o que decide a compra: nome, preco,
               o resumo em tres linhas e o frete. O resto vem depois. */}
           <div className="space-y-3">
@@ -1847,7 +1852,13 @@ const Personalizer = ({
                             selectedPredefinedArt?.url === art.url && !imageUrl ? 'border-brand-accent' : 'border-white/10 hover:border-brand-accent/50',
                           )}
                         >
-                          <img src={assetUrl(art.url)} alt={art.name} className="h-full w-full object-cover" />
+                          <Imagem
+                            src={assetUrl(art.url)}
+                            larguras={[160, 320]}
+                            sizes="(min-width: 1024px) 15vw, 30vw"
+                            alt={art.name}
+                            className="h-full w-full object-cover"
+                          />
                         </button>
                       ))}
                     </div>
@@ -2082,9 +2093,14 @@ const GaleriaComZoom = ({ foto, alt, children }: { foto: string; alt: string; ch
       onClick={() => setZoom((ligado) => !ligado)}
     >
       {foto ? (
-        <img
+        <Imagem
           src={foto}
+          larguras={[640, 960, 1600]}
+          // Ampliada, a foto ocupa 2,2x: so ai o navegador busca a maior.
+          sizes={zoom ? '(min-width: 1024px) 110vw, 220vw' : '(min-width: 1024px) 50vw, 100vw'}
           alt={alt}
+          loading="eager"
+          fetchPriority="high"
           className="h-full w-full object-contain transition-transform duration-200 ease-out"
           style={{ transform: zoom ? 'scale(2.2)' : 'scale(1)', transformOrigin: origem }}
           referrerPolicy="no-referrer"
@@ -2371,11 +2387,11 @@ const CartItemRow: React.FC<{
       <div className="flex gap-4">
         <div className="h-24 w-24 shrink-0 overflow-hidden rounded-xl bg-white/5">
           {assetUrl(item.images?.[0]) ? (
-            <img
+            <Imagem
               src={assetUrl(item.images[0])}
+              larguras={[160, 320]}
+              sizes="96px"
               alt={item.name}
-              loading="lazy"
-              decoding="async"
               className="h-full w-full object-cover"
             />
           ) : (
@@ -4590,6 +4606,8 @@ const Footer = ({
           <div className="col-span-1 md:col-span-2">
             <img
               src={companyLogo}
+              width={328}
+              height={324}
               alt={`Logotipo da ${company.tradeName || 'JD Personalizacoes'}`}
               className="mb-6 h-24 w-auto object-contain"
             />
@@ -4718,10 +4736,11 @@ function ProdutosRelacionados({
             >
               <div className="aspect-square overflow-hidden bg-white/5">
                 {indicado.image ? (
-                  <img
+                  <Imagem
                     src={indicado.image}
+                    larguras={[320, 640]}
+                    sizes="(min-width: 1024px) 25vw, 50vw"
                     alt={indicado.name}
-                    loading="lazy"
                     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                   />
                 ) : (
@@ -4839,7 +4858,14 @@ function AvisoDePromocaoModal({
         </button>
 
         {aviso.imagem && (
-          <img src={aviso.imagem} alt="" className="max-h-72 w-full object-cover" />
+          <Imagem
+            src={aviso.imagem}
+            larguras={[640, 960]}
+            sizes="(min-width: 640px) 512px, 100vw"
+            alt=""
+            loading="eager"
+            className="max-h-72 w-full object-cover"
+          />
         )}
 
         <div className="p-6 text-center">
