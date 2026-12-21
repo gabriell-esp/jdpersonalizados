@@ -2,12 +2,21 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
+import {visualizer} from 'rollup-plugin-visualizer';
 import criticalCssPlugin from './vite-critical-css';
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
-    plugins: [react(), tailwindcss(), criticalCssPlugin()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      criticalCssPlugin(),
+      visualizer({
+        open: false,
+        filename: 'dist/stats.html',
+      }),
+    ],
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
     },
@@ -18,18 +27,7 @@ export default defineConfig(({mode}) => {
     },
     build: {
       // Minificacao otimizada para performance
-      minify: 'terser',
-      terserOptions: {
-        compress: {
-          drop_console: true, // Remove console.log em producao
-          drop_debugger: true,
-          passes: 2, // Mais uma passagem = melhor compressao
-        },
-        mangle: true,
-        output: {
-          comments: false, // Remove comentarios
-        },
-      },
+      minify: 'esbuild',
       rollupOptions: {
         input: {
           main: path.resolve(__dirname, 'index.html'),

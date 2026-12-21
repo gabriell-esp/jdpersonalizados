@@ -5,9 +5,12 @@ import './index.css';
 import { initApiCache } from './lib/api-cache';
 
 // Registra Service Worker para caching agressivo
+// No desenvolvimento, vite serve como /service-worker.ts
+// Na produção, está em /sw.js (compilado separadamente)
 if ('serviceWorker' in navigator) {
+  const swPath = import.meta.env.PROD ? '/sw.js' : '/service-worker.ts';
   navigator.serviceWorker
-    .register(new URL('../service-worker.ts', import.meta.url), {
+    .register(swPath, {
       scope: '/',
     })
     .then((registration) => {
