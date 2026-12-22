@@ -4988,9 +4988,35 @@ export default function App() {
     ? products.filter((p) => p.categorySlug && slugsVisiveis.includes(p.categorySlug))
     : products;
 
-  // Mostrar apenas 2 produtos na primeira tela, com opção de "Ver todos"
-  const LIMITE_INICIAL = 2;
-  const produtosVisiveis = mostrarTodosProdutos ? produtosFiltrados : produtosFiltrados.slice(0, LIMITE_INICIAL);
+  // Mostrar 1-2 produtos de cada categoria na primeira tela, com opção de "Ver todos"
+  const PRODUTOS_POR_CATEGORIA = 2;
+
+  // Agrupar produtos por categoria quando estamos vendo "Todos"
+  const agruparPorCategoria = (prods: Product[]) => {
+    const grupos = new Map<string, Product[]>();
+
+    prods.forEach((produto) => {
+      const cat = produto.categorySlug || 'sem-categoria';
+      if (!grupos.has(cat)) {
+        grupos.set(cat, []);
+      }
+      grupos.get(cat)!.push(produto);
+    });
+
+    return Array.from(grupos.entries()).map(([slug, items]) => ({
+      slug,
+      produtos: items.slice(0, PRODUTOS_POR_CATEGORIA),
+      totalDaCategoria: items.length,
+    }));
+  };
+
+  // Lógica para "Todos": agrupa por categoria; para categoria específica: usa normal
+  const categoriasComProdutos = !activeCategory ? agruparPorCategoria(produtosFiltrados) : [];
+  const produtosVisiveis = mostrarTodosProdutos
+    ? produtosFiltrados
+    : !activeCategory
+      ? [] // Será renderizado por categoria abaixo
+      : produtosFiltrados.slice(0, PRODUTOS_POR_CATEGORIA);
 
   // O titulo da aba sai de um lugar so, a partir do que esta na tela: antes
   // cada pagina escrevia o seu e ninguem devolvia ao sair, entao a aba ficava
@@ -5688,12 +5714,57 @@ export default function App() {
                       estava sem produtos justamente enquanto eles vinham. */}
                   {carregandoCatalogo && products.length === 0 ? (
                     <EsqueletoDaVitrine tamanho={aparencia.productCardSize} />
-                  ) : produtosVisiveis.length === 0 ? (
+                  ) : !activeCategory && categoriasComProdutos.length === 0 ? (
                     <p className="text-center text-gray-300">
                       {products.length === 0
                         ? 'Nosso catalogo esta sendo atualizado. Volte em instantes.'
-                        : 'Nenhum produto nesta categoria por enquanto.'}
+                        : 'Nenhum produto por enquanto.'}
                     </p>
+                  ) : activeCategory && produtosVisiveis.length === 0 ? (
+                    <p className="text-center text-gray-300">
+                      Nenhum produto nesta categoria por enquanto.
+                    </p>
+                  ) : !activeCategory && !mostrarTodosProdutos ? (
+                    // Renderizar por categoria quando estamos em "Todos"
+                    <div className="space-y-16">
+                      {categoriasComProdutos.map((categoria) => {
+                        const nomeDaCategoria = categories
+                          .flatMap((cat) => [cat, ...(cat.children || [])])
+                          .find((cat) => cat.slug === categoria.slug)?.name || categoria.slug;
+
+                        return (
+                          <section key={categoria.slug} className="space-y-8">
+                            <h2 className="text-2xl font-bold text-white">
+                              {nomeDaCategoria}
+                            </h2>
+                            <div className={gradeDaVitrine(aparencia.productCardSize)}>
+                              {categoria.produtos.map((p) => (
+                                <ProductCard
+                                  key={p.id}
+                                  product={p}
+                                  onSelect={abrirProduto}
+                                  tamanho={aparencia.productCardSize}
+                                  onAdicionarRapido={adicionarDaVitrine}
+                                  retiradaGratis={Boolean(lojaStatus.pickup)}
+                                />
+                              ))}
+                            </div>
+                            {categoria.totalDaCategoria > PRODUTOS_POR_CATEGORIA && (
+                              <div className="flex justify-center pt-4">
+                                <Button
+                                  variant="outline"
+                                  onClick={() => {
+                                    onSelectCategory(categoria.slug);
+                                  }}
+                                >
+                                  Ver todos de {nomeDaCategoria} <ArrowRight size={18} />
+                                </Button>
+                              </div>
+                            )}
+                          </section>
+                        );
+                      })}
+                    </div>
                   ) : (
                     <>
                       <div className={gradeDaVitrine(aparencia.productCardSize)}>
@@ -5701,7 +5772,7 @@ export default function App() {
                           <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} retiradaGratis={Boolean(lojaStatus.pickup)} />
                         ))}
                       </div>
-                      {!mostrarTodosProdutos && produtosFiltrados.length > LIMITE_INICIAL && (
+                      {!mostrarTodosProdutos && produtosFiltrados.length > PRODUTOS_POR_CATEGORIA && (
                         <div className="mt-12 flex justify-center">
                           <Button
                             onClick={() => setMostrarTodosProdutos(true)}
