@@ -102,8 +102,6 @@ function mapAppearance(config) {
   return {
     id: config.id,
     productCardSize: config.productCardSize,
-    heroVideoUrl: config.heroVideoUrl || "",
-    heroMobileUrl: config.heroMobileUrl || "",
     blocks: Array.isArray(config.blocks) ? config.blocks : [],
     popupEnabled: config.popupEnabled,
     popupTitle: config.popupTitle || "",
@@ -132,15 +130,6 @@ router.put("/", authMiddleware, permissionMiddleware("settings.manage"), async (
 
     if (req.body?.productCardSize !== undefined) {
       dados.productCardSize = TAMANHOS.includes(req.body.productCardSize) ? req.body.productCardSize : "medio";
-    }
-
-    if (req.body?.heroVideoUrl !== undefined) {
-      // Passa pela mesma conferencia dos blocos: so caminho daqui ou https.
-      dados.heroVideoUrl = endereco(req.body.heroVideoUrl);
-    }
-
-    if (req.body?.heroMobileUrl !== undefined) {
-      dados.heroMobileUrl = endereco(req.body.heroMobileUrl);
     }
 
     if (req.body?.blocks !== undefined) {
