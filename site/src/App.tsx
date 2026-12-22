@@ -542,7 +542,7 @@ const Navbar = ({
             onClick={() => onSelectCategory('')}
             aria-current={activeCategory === '' ? 'true' : undefined}
             className={cn(
-              'rounded text-[10px] font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+              'rounded text-sm font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
               activeCategory === '' ? 'text-brand-accent' : 'text-white/70'
             )}
           >
@@ -559,7 +559,7 @@ const Navbar = ({
                   aria-current={estaAtiva(item) ? 'true' : undefined}
                   aria-haspopup={filhas.length > 0 ? 'true' : undefined}
                   className={cn(
-                    'flex items-center gap-1 rounded text-[10px] font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                    'flex items-center gap-1 rounded text-sm font-bold uppercase tracking-widest transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
                     estaAtiva(item) ? 'text-brand-accent' : 'text-white/70'
                   )}
                 >
@@ -580,7 +580,7 @@ const Navbar = ({
                           onClick={() => onSelectCategory(filha.slug)}
                           aria-current={activeCategory === filha.slug ? 'true' : undefined}
                           className={cn(
-                            'rounded-xl px-3 py-2 text-left text-[10px] font-bold uppercase tracking-widest transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
+                            'rounded-xl px-3 py-2 text-left text-xs font-bold uppercase tracking-widest transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent',
                             activeCategory === filha.slug ? 'text-brand-accent' : 'text-white/70'
                           )}
                         >
@@ -617,7 +617,7 @@ const Navbar = ({
           type="button"
           onClick={onAbrirConta}
           aria-label={nomeDoCliente ? `Minha conta, ${nomeDoCliente}` : 'Entrar na minha conta'}
-          className="flex items-center gap-2 rounded-full px-2 py-2 text-[10px] font-bold uppercase tracking-widest text-white/70 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent sm:px-3"
+          className="flex items-center gap-2 rounded-full px-2 py-2 text-xs font-bold uppercase tracking-widest text-white/70 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent sm:px-3"
         >
           <User size={20} aria-hidden="true" />
           <span className="hidden sm:inline">{nomeDoCliente ? nomeDoCliente.split(' ')[0] : 'Entrar'}</span>
@@ -763,7 +763,7 @@ const Hero = ({
     // Altura em vez de tela cheia: com `min-h-screen` o visitante chegava e
     // via so o topo, tendo que rolar para descobrir que ha produtos. Agora a
     // vitrine ja aparece na primeira tela, que e o que faz vender.
-    <section className="relative flex min-h-[52vh] items-center overflow-hidden pt-24 pb-10 sm:min-h-[58vh]">
+    <section className="relative flex min-h-[52vh] items-center overflow-hidden pt-32 pb-10 sm:min-h-[58vh]">
       {/* Fundo: ou o video do lojista, ou os circulos de luz de sempre */}
       {temMidia ? (
         <div className="absolute inset-0 z-0">
