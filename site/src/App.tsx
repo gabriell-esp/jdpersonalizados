@@ -184,22 +184,11 @@ const Button = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HT
 
 const SectionHeading = ({ title, subtitle, centered = false }: { title: string; subtitle?: string; centered?: boolean }) => (
   <div className={cn('mb-12', centered && 'text-center')}>
-    <h2 
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      className="text-4xl md:text-5xl font-bold mb-4"
-    >
+    <h2 className="text-4xl md:text-5xl font-bold mb-4">
       {title}
     </h2>
     {subtitle && (
-      <p 
-        initial={{ opacity: 0, y: 20 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true }}
-        transition={{ delay: 0.1 }}
-        className="text-gray-400 text-lg max-w-2xl mx-auto"
-      >
+      <p className="text-gray-400 text-lg max-w-2xl mx-auto">
         {subtitle}
       </p>
     )}
@@ -817,12 +806,7 @@ const Hero = ({
       )}
 
       <div className="container relative z-10 mx-auto px-6">
-        <div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: 'easeOut' }}
-          className="max-w-3xl"
-        >
+        <div className="max-w-3xl">
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-brand-accent/30 bg-brand-accent/5 px-3 py-1 text-xs font-bold uppercase tracking-widest text-brand-accent">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand-accent opacity-75" />
@@ -1706,8 +1690,8 @@ const Personalizer = ({
 
   return (
     <div className="container mx-auto min-h-screen px-4 pb-32 pt-28 sm:px-6 lg:pb-20">
-      <Button variant="ghost" onClick={onBack} className="mb-4 pl-0 text-white/65 hover:text-white">
-        <ChevronLeft size={16} /> Voltar para o Catálogo
+      <Button variant="ghost" onClick={onBack} className="mb-4 pl-0 text-white/80 hover:text-white hover:bg-white/10 transition-colors">
+        <ChevronLeft size={18} /> Voltar para o Catálogo
       </Button>
 
       {/* Duas colunas de 50% no computador: foto de um lado, decisao do
@@ -5553,9 +5537,6 @@ export default function App() {
       <Presence>
         {avisoDoCarrinho && (
           <div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 12 }}
             role="status"
             aria-live="polite"
             className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-5 py-3 text-sm font-bold text-emerald-100 shadow-[0_18px_60px_rgba(0,0,0,0.45)] backdrop-blur-xl"
@@ -5633,7 +5614,7 @@ export default function App() {
 
       <Presence>
         {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
-          <div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="home">
             <Hero
               onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })}
               midiaUrl={aparencia.heroVideoUrl}
@@ -5724,7 +5705,7 @@ export default function App() {
         )}
 
         {selectedProduct && (
-          <div key="personalize" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="personalize">
             <Personalizer
               product={selectedProduct}
               onBack={irParaVitrine}
@@ -5740,7 +5721,7 @@ export default function App() {
         )}
 
         {currentPage === 'nao-encontrada' && (
-          <div key="nao-encontrada" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="nao-encontrada">
             <PaginaNaoEncontrada
               company={company}
               produtos={products}
@@ -5752,7 +5733,7 @@ export default function App() {
         )}
 
         {currentPage === 'pedido-confirmado' && pedidoConfirmado && (
-          <div key="pedido-confirmado" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="pedido-confirmado">
             <PedidoConfirmado
               pedido={pedidoConfirmado}
               company={company}
@@ -5765,13 +5746,13 @@ export default function App() {
         )}
 
         {currentPage === 'minha-conta' && !legalPage && (
-          <div key="minha-conta" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="minha-conta">
             <PaginaDaConta conta={conta} aoVoltar={irParaVitrine} aoComprarDeNovo={irParaVitrine} />
           </div>
         )}
 
         {currentPage === 'checkout' && (
-          <div key="checkout" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="checkout">
             <Checkout
               items={cart}
               onBack={() => setCurrentPage('home')}
@@ -5794,14 +5775,11 @@ export default function App() {
       <Presence>
         {cartOpen && (
           <>
-            <div 
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+            <div
               onClick={() => setCartOpen(false)}
               className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[60]"
             />
-            <div 
-              initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
-              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+            <div
               className="fixed top-0 right-0 h-full w-full max-w-md bg-brand-bg border-l border-white/10 z-[70] shadow-2xl"
             >
               <Cart
