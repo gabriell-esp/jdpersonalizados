@@ -5010,12 +5010,43 @@ export default function App() {
     }));
   };
 
-  // Lógica para "Todos": agrupa por categoria; para categoria específica: usa normal
+  // Embaralhar e intercalar produtos de cada categoria em um único grid
+  const produtosInteracalados = (() => {
+    if (activeCategory || !produtosFiltrados.length) return [];
+
+    const grupos = new Map<string, Product[]>();
+
+    produtosFiltrados.forEach((produto) => {
+      const cat = produto.categorySlug || 'sem-categoria';
+      if (!grupos.has(cat)) {
+        grupos.set(cat, []);
+      }
+      grupos.get(cat)!.push(produto);
+    });
+
+    const intercalados: Product[] = [];
+    let temMais = true;
+
+    // Pega até 2 produtos de cada categoria e intercala
+    for (let i = 0; i < PRODUTOS_POR_CATEGORIA && temMais; i++) {
+      temMais = false;
+      for (const [, items] of grupos) {
+        if (i < items.length) {
+          intercalados.push(items[i]);
+          temMais = true;
+        }
+      }
+    }
+
+    return intercalados;
+  })();
+
+  // Lógica para "Todos": grid único intercalado; para categoria específica: usa normal
   const categoriasComProdutos = !activeCategory ? agruparPorCategoria(produtosFiltrados) : [];
   const produtosVisiveis = mostrarTodosProdutos
     ? produtosFiltrados
     : !activeCategory
-      ? [] // Será renderizado por categoria abaixo
+      ? produtosInteracalados
       : produtosFiltrados.slice(0, PRODUTOS_POR_CATEGORIA);
 
   // O titulo da aba sai de um lugar so, a partir do que esta na tela: antes
@@ -5725,46 +5756,31 @@ export default function App() {
                       Nenhum produto nesta categoria por enquanto.
                     </p>
                   ) : !activeCategory && !mostrarTodosProdutos ? (
-                    // Renderizar por categoria quando estamos em "Todos"
-                    <div className="space-y-16">
-                      {categoriasComProdutos.map((categoria) => {
-                        const nomeDaCategoria = categories
-                          .flatMap((cat) => [cat, ...(cat.children || [])])
-                          .find((cat) => cat.slug === categoria.slug)?.name || categoria.slug;
-
-                        return (
-                          <section key={categoria.slug} className="space-y-8">
-                            <h2 className="text-2xl font-bold text-white">
-                              {nomeDaCategoria}
-                            </h2>
-                            <div className={gradeDaVitrine(aparencia.productCardSize)}>
-                              {categoria.produtos.map((p) => (
-                                <ProductCard
-                                  key={p.id}
-                                  product={p}
-                                  onSelect={abrirProduto}
-                                  tamanho={aparencia.productCardSize}
-                                  onAdicionarRapido={adicionarDaVitrine}
-                                  retiradaGratis={Boolean(lojaStatus.pickup)}
-                                />
-                              ))}
-                            </div>
-                            {categoria.totalDaCategoria > PRODUTOS_POR_CATEGORIA && (
-                              <div className="flex justify-center pt-4">
-                                <Button
-                                  variant="outline"
-                                  onClick={() => {
-                                    onSelectCategory(categoria.slug);
-                                  }}
-                                >
-                                  Ver todos de {nomeDaCategoria} <ArrowRight size={18} />
-                                </Button>
-                              </div>
-                            )}
-                          </section>
-                        );
-                      })}
-                    </div>
+                    // Grid único com produtos intercalados de todas as categorias
+                    <>
+                      <div className={gradeDaVitrine(aparencia.productCardSize)}>
+                        {produtosInteracalados.map((p) => (
+                          <ProductCard
+                            key={p.id}
+                            product={p}
+                            onSelect={abrirProduto}
+                            tamanho={aparencia.productCardSize}
+                            onAdicionarRapido={adicionarDaVitrine}
+                            retiradaGratis={Boolean(lojaStatus.pickup)}
+                          />
+                        ))}
+                      </div>
+                      {produtosFiltrados.length > produtosInteracalados.length && (
+                        <div className="mt-12 flex justify-center">
+                          <Button
+                            onClick={() => setMostrarTodosProdutos(true)}
+                            variant="outline"
+                          >
+                            Ver todos os produtos <ArrowRight size={18} />
+                          </Button>
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <>
                       <div className={gradeDaVitrine(aparencia.productCardSize)}>
