@@ -3497,14 +3497,16 @@ function OrderManagement({
   }, [orders, query, statusFilter, channelFilter]);
 
   const totals = useMemo(() => {
+    // Apenas pedidos realmente faturados (pagos, enviados ou entregues)
     const faturado = visibleOrders
-      .filter((order) => order.status !== 'cancelled')
+      .filter((order) => ['paid', 'shipped', 'delivered'].includes(order.status))
       .reduce((sum, order) => sum + Number(order.total || 0), 0);
 
     return {
       faturado,
       pendentes: orders.filter((order) => order.status === 'pending').length,
       aEnviar: orders.filter((order) => order.status === 'paid').length,
+      cancelados: orders.filter((order) => order.status === 'cancelled').length,
     };
   }, [visibleOrders, orders]);
 
@@ -3604,9 +3606,9 @@ function OrderManagement({
             </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 text-center">
+          <div className="grid grid-cols-2 gap-3 text-center md:grid-cols-4">
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
-              <div className="text-[9px] font-black uppercase tracking-widest text-white/40">Filtrado</div>
+              <div className="text-[9px] font-black uppercase tracking-widest text-white/40">Faturado</div>
               <div className="mt-1 text-lg font-black text-brand-accent">{currency.format(totals.faturado)}</div>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
@@ -3616,6 +3618,10 @@ function OrderManagement({
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
               <div className="text-[9px] font-black uppercase tracking-widest text-white/40">A enviar</div>
               <div className="mt-1 text-lg font-black text-emerald-200">{totals.aEnviar}</div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3">
+              <div className="text-[9px] font-black uppercase tracking-widest text-white/40">Cancelados</div>
+              <div className="mt-1 text-lg font-black text-red-300">{totals.cancelados}</div>
             </div>
           </div>
         </div>
@@ -15907,14 +15913,21 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  const totalRevenue = orders.reduce((sum, order) => sum + order.total, 0);
+  // Verifica se um pedido foi faturado (statusizado como pago/enviado/entregue)
+  const isBilled = (order: Order) => ['paid', 'shipped', 'delivered'].includes(order.status);
+
+  // Apenas pedidos faturados (cancelados NÃO contam)
+  const billedOrders = orders.filter(isBilled);
+  const totalRevenue = billedOrders.reduce((sum, order) => sum + order.total, 0);
   const pendingOrders = orders.filter((order) => order.status === 'pending').length;
+  const cancelledOrders = orders.filter((order) => order.status === 'cancelled').length;
   const lowStock = products.filter((product) => product.stock <= 15).length;
 
   const revenueChartData = useMemo(() => {
     const totals = new Map<string, number>();
 
-    orders.forEach((order) => {
+    // Apenas pedidos faturados (pagos, enviados ou entregues)
+    billedOrders.forEach((order) => {
       const date = new Date(order.createdAt);
       const key = Number.isNaN(date.getTime())
         ? 'Sem data'
@@ -15924,7 +15937,7 @@ export default function App() {
     });
 
     return Array.from(totals, ([name, value]) => ({ name, value }));
-  }, [orders]);
+  }, [billedOrders]);
 
   const pieData = useMemo(() => {
     const totals = products.reduce<Record<string, number>>((acc, product) => {
@@ -16123,16 +16136,67 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
-                  <StatCard title="Pedidos" value={String(orders.length)} change="2.29" trend="up" icon={ShoppingCart} />
-                  <StatCard title="Receita Total" value={currency.format(totalRevenue)} change="2.19" trend="up" icon={CreditCard} />
-                  <StatCard title="Alertas de Estoque" value={String(lowStock)} change="3.19" trend={lowStock > 0 ? 'down' : 'up'} icon={BarChart} />
+                <div className="grid grid-cols-1 gap-8 md:grid-cols-4">
+                  <StatCard
+                    title="Faturados"
+                    value={String(billedOrders.length)}
+                    change={String((billedOrders.length / (orders.length || 1) * 100).toFixed(0)) + '%'}
+                    trend="up"
+                    icon={ShoppingCart}
+                  />
+                  <StatCard
+                    title="Receita Total"
+                    value={currency.format(totalRevenue)}
+                    change={String((billedOrders.length > 0 ? ((totalRevenue / (billedOrders.length)) * 100 - 100).toFixed(1) : 0)) + '%'}
+                    trend="up"
+                    icon={CreditCard}
+                  />
+                  <StatCard
+                    title="Cancelados"
+                    value={String(cancelledOrders)}
+                    change={String((cancelledOrders / (orders.length || 1) * 100).toFixed(0)) + '%'}
+                    trend={cancelledOrders > 0 ? 'down' : 'up'}
+                    icon={ShoppingCart}
+                  />
+                  <StatCard
+                    title="Alertas Estoque"
+                    value={String(lowStock)}
+                    change={String((lowStock > 0 ? 'critico' : 'ok'))}
+                    trend={lowStock > 0 ? 'down' : 'up'}
+                    icon={BarChart}
+                  />
+                </div>
+
+                <div className="glass rounded-[3rem] p-6 lg:p-8">
+                  <h2 className="mb-6 text-xl font-black uppercase tracking-tight">Resumo de Status dos Pedidos</h2>
+                  <div className="grid grid-cols-2 gap-6 md:grid-cols-4">
+                    <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-4 text-center">
+                      <div className="text-sm font-black text-emerald-300">Faturados</div>
+                      <div className="mt-2 text-3xl font-black text-emerald-400">{billedOrders.length}</div>
+                      <div className="mt-1 text-xs text-emerald-300/60">{currency.format(totalRevenue)}</div>
+                    </div>
+                    <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 px-4 py-4 text-center">
+                      <div className="text-sm font-black text-amber-300">Pendentes</div>
+                      <div className="mt-2 text-3xl font-black text-amber-400">{pendingOrders}</div>
+                      <div className="mt-1 text-xs text-amber-300/60">aguardando pagamento</div>
+                    </div>
+                    <div className="rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-4 text-center">
+                      <div className="text-sm font-black text-red-300">Cancelados</div>
+                      <div className="mt-2 text-3xl font-black text-red-400">{cancelledOrders}</div>
+                      <div className="mt-1 text-xs text-red-300/60">nao contam</div>
+                    </div>
+                    <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 px-4 py-4 text-center">
+                      <div className="text-sm font-black text-cyan-300">Total</div>
+                      <div className="mt-2 text-3xl font-black text-cyan-400">{orders.length}</div>
+                      <div className="mt-1 text-xs text-cyan-300/60">todos os pedidos</div>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="grid gap-8 lg:grid-cols-12">
                   <div className="glass space-y-8 rounded-[3rem] p-6 lg:col-span-8 lg:p-10">
                     <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-                      <h2 className="text-xl font-black uppercase tracking-tight">Faturamento Semanal</h2>
+                      <h2 className="text-xl font-black uppercase tracking-tight">Faturamento Semanal (Apenas Faturados)</h2>
                       <div className="flex gap-4">
                         <div className="flex items-center gap-2 text-[10px] font-bold uppercase text-white/40">
                           <span className="h-2 w-2 rounded-full bg-brand-accent" /> Renda Total
@@ -16167,14 +16231,18 @@ export default function App() {
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
-                    <div className="grid grid-cols-2 gap-8 border-t border-white/5 pt-8">
+                    <div className="grid grid-cols-3 gap-8 border-t border-white/5 pt-8">
                       <div>
                         <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-white/20">Renda Total</div>
                         <div className="text-2xl font-black">{currency.format(totalRevenue)}</div>
                       </div>
                       <div>
+                        <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-white/20">Ticket Médio</div>
+                        <div className="text-2xl font-black text-emerald-300">{currency.format(billedOrders.length > 0 ? totalRevenue / billedOrders.length : 0)}</div>
+                      </div>
+                      <div>
                         <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-white/20">Pedidos Pendentes</div>
-                        <div className="text-2xl font-black text-white/40">{pendingOrders}</div>
+                        <div className="text-2xl font-black text-amber-300">{pendingOrders}</div>
                       </div>
                     </div>
                   </div>
