@@ -1250,7 +1250,7 @@ const BlocosDaVitrine = ({
           if (itens.length === 0) return null;
 
           return (
-            <section key={bloco.id} className="container mx-auto px-6">
+            <section key={bloco.id} className="container mx-auto px-6 mt-20">
               {bloco.title && <SectionHeading title={bloco.title} subtitle={bloco.subtitle} centered />}
 
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 sm:gap-4 md:gap-6 lg:gap-6">
@@ -1293,7 +1293,7 @@ const BlocosDaVitrine = ({
         if (!bloco.mediaUrl) return null;
 
         return (
-          <section key={bloco.id} className="container mx-auto px-6">
+          <section key={bloco.id} className="container mx-auto px-6 mt-20">
             <div className="relative overflow-hidden rounded-[2rem] border border-white/10">
               {bloco.mediaType === 'video' ? (
                 <video
