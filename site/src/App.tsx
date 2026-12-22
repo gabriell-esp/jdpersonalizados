@@ -4938,6 +4938,7 @@ export default function App() {
   const [company, setCompany] = useState<CompanyLegal>({});
   const [categories, setCategories] = useState<StoreCategory[]>([]);
   const [activeCategory, setActiveCategory] = useState('');
+  const [mostrarTodosProdutos, setMostrarTodosProdutos] = useState(false);
   const [lojaStatus, setLojaStatus] = useState<{
     salesEnabled: boolean;
     closedTitle?: string;
@@ -4983,9 +4984,13 @@ export default function App() {
     return [activeCategory, ...(raiz.children || []).map((filha) => filha.slug)];
   })();
 
-  const produtosVisiveis = slugsVisiveis
+  const produtosFiltrados = slugsVisiveis
     ? products.filter((p) => p.categorySlug && slugsVisiveis.includes(p.categorySlug))
     : products;
+
+  // Mostrar apenas 2 produtos na primeira tela, com opção de "Ver todos"
+  const LIMITE_INICIAL = 2;
+  const produtosVisiveis = mostrarTodosProdutos ? produtosFiltrados : produtosFiltrados.slice(0, LIMITE_INICIAL);
 
   // O titulo da aba sai de um lugar so, a partir do que esta na tela: antes
   // cada pagina escrevia o seu e ninguem devolvia ao sair, entao a aba ficava
@@ -5260,6 +5265,11 @@ export default function App() {
       // navegador sem armazenamento: o carrinho vale so para esta visita
     }
   }, [cart]);
+
+  // Resetar "Ver todos os produtos" quando a categoria mudar
+  useEffect(() => {
+    setMostrarTodosProdutos(false);
+  }, [activeCategory]);
 
   const addToCart = (item: CartItem) => {
     setCart([...cart, item]);
@@ -5636,7 +5646,7 @@ export default function App() {
               </div>
             )}
 
-            <section id="shop" className="container mx-auto px-6 py-24">
+            <section id="shop" className="container mx-auto px-6 pt-32 pb-24">
               {/* Vendas suspensas: o site segue no ar, com o recado no lugar
                   do catalogo. Nada foi apagado - e so o sistema interno que
                   parou de entregar os produtos. */}
@@ -5685,11 +5695,23 @@ export default function App() {
                         : 'Nenhum produto nesta categoria por enquanto.'}
                     </p>
                   ) : (
-                    <div className={gradeDaVitrine(aparencia.productCardSize)}>
-                      {produtosVisiveis.map((p) => (
-                        <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} retiradaGratis={Boolean(lojaStatus.pickup)} />
-                      ))}
-                    </div>
+                    <>
+                      <div className={gradeDaVitrine(aparencia.productCardSize)}>
+                        {produtosVisiveis.map((p) => (
+                          <ProductCard key={p.id} product={p} onSelect={abrirProduto} tamanho={aparencia.productCardSize} onAdicionarRapido={adicionarDaVitrine} retiradaGratis={Boolean(lojaStatus.pickup)} />
+                        ))}
+                      </div>
+                      {!mostrarTodosProdutos && produtosFiltrados.length > LIMITE_INICIAL && (
+                        <div className="mt-12 flex justify-center">
+                          <Button
+                            onClick={() => setMostrarTodosProdutos(true)}
+                            variant="outline"
+                          >
+                            Ver todos os produtos <ArrowRight size={18} />
+                          </Button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </>
               )}
