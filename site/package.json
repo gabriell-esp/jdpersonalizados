@@ -35,8 +35,11 @@
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
     "lighthouse": "^13.9.1",
+    "rollup-plugin-visualizer": "^7.3.0",
     "tailwindcss": "^4.1.14",
+    "terser": "^5.51.4",
     "typescript": "~5.8.2",
-    "vite": "^6.2.3"
+    "vite": "^6.2.3",
+    "webpack-bundle-analyzer": "^5.4.3"
   }
 }

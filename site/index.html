@@ -10,30 +10,15 @@
     <meta name="theme-color" content="#001529" />
     <meta http-equiv="x-ua-compatible" content="ie=edge" />
 
-    <!-- Preconexoes DNS para Google Fonts - reduz latencia de DNS -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- System fonts: zero latency, renders immediately -->
+    <style>
+      :root {
+        --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Oxygen, Ubuntu, Cantarell, sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
+      }
+    </style>
 
-    <!-- Preload de fonte variavel - comeca a carregar cedo -->
-    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap" as="style" />
-
-    <!-- As fontes com media="print" nao travam a pintura. /inicio.js as ativa. -->
-    <link
-      id="fontes"
-      rel="stylesheet"
-      media="print"
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap"
-    />
-
-    <!-- Fallback sem JavaScript: carrega fontes de verdade -->
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@300..900&family=Outfit:wght@300..900&display=swap"
-      />
-    </noscript>
-
-    <!-- Carrega catalogo e ativa fontes rapidamente.
+    <!-- Carrega catalogo no inicio
          `async` em vez de `defer`: comeca logo, nao espera o HTML terminar.
          Assim a busca do catalogo ganha tempo enquanto o navegador processa HTML. -->
     <script src="/inicio.js" async></script>

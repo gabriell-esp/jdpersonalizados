@@ -7,6 +7,7 @@ import criticalCssPlugin from './vite-critical-css';
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
+  const isProd = mode === 'production';
   return {
     plugins: [
       react(),
@@ -17,6 +18,9 @@ export default defineConfig(({mode}) => {
         filename: 'dist/stats.html',
       }),
     ],
+    esbuild: isProd ? {
+      drop: ['console'],
+    } : {},
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
     },
@@ -28,7 +32,13 @@ export default defineConfig(({mode}) => {
     build: {
       // Minificacao otimizada para performance
       minify: 'esbuild',
+      reportCompressedSize: true,
       rollupOptions: {
+        treeshake: {
+          moduleSideEffects: false,
+          propertyReadSideEffects: false,
+          tryCatchDeoptimization: false,
+        },
         input: {
           main: path.resolve(__dirname, 'index.html'),
           sw: path.resolve(__dirname, 'service-worker.ts'),
@@ -50,13 +60,16 @@ export default defineConfig(({mode}) => {
             }
             return `assets/[name].[hash][extname]`;
           },
-          // React e a biblioteca de animacao quase nunca mudam; o codigo da
-          // loja muda a cada ajuste. Separados, uma atualizacao do site nao
-          // obriga o cliente a rebaixar tudo de novo - so o pedaco que mudou.
+          // Estrategia de code splitting para otimizacao de bundle:
+          // - Service worker isolado (nao precisa na primeira carga)
+          // - React isolado (mudanca rara)
+          // - Motion + componentes animados em chunk separado (lazy loaded)
+          // - Confetti isolado (lazy loaded, so na confirmacao)
           manualChunks: (id) => {
             if (id.includes('service-worker')) return 'sw';
             if (id.includes('node_modules/react')) return 'react';
-            if (id.includes('node_modules/motion')) return 'motion';
+            if (id.includes('AnimatedComponents') || id.includes('node_modules/motion')) return 'animated';
+            if (id.includes('canvas-confetti')) return 'confetti';
           },
         },
       },

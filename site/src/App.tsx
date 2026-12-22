@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { motion } from 'motion/react';
 import { ShoppingCart, X, ChevronRight, ArrowRight, Upload, Trash2, CheckCircle2, Check, ChevronLeft, ChevronDown, Clock, CreditCard, Pencil, Menu, User, Truck, MapPin, ZoomIn } from 'lucide-react';
 import { cn } from './lib/utils';
 import { Imagem } from './Imagem';
@@ -185,16 +184,16 @@ const Button = React.forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HT
 
 const SectionHeading = ({ title, subtitle, centered = false }: { title: string; subtitle?: string; centered?: boolean }) => (
   <div className={cn('mb-12', centered && 'text-center')}>
-    <motion.h2 
+    <h2 
       initial={{ opacity: 0, y: 20 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true }}
       className="text-4xl md:text-5xl font-bold mb-4"
     >
       {title}
-    </motion.h2>
+    </h2>
     {subtitle && (
-      <motion.p 
+      <p 
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }}
@@ -202,7 +201,7 @@ const SectionHeading = ({ title, subtitle, centered = false }: { title: string; 
         className="text-gray-400 text-lg max-w-2xl mx-auto"
       >
         {subtitle}
-      </motion.p>
+      </p>
     )}
   </div>
 );
@@ -818,7 +817,7 @@ const Hero = ({
       )}
 
       <div className="container relative z-10 mx-auto px-6">
-        <motion.div
+        <div
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8, ease: 'easeOut' }}
@@ -845,7 +844,7 @@ const Hero = ({
           <Button onClick={onShopNow}>
             Explorar Catálogo <ArrowRight size={18} />
           </Button>
-        </motion.div>
+        </div>
       </div>
     </section>
   );
@@ -993,7 +992,7 @@ const ProductCard: React.FC<{
   };
 
   return (
-    <motion.article
+    <article
       whileHover={{ y: -4 }}
       className={cn('group relative glass flex h-full flex-col overflow-hidden', estilo.raio)}
     >
@@ -1107,7 +1106,7 @@ const ProductCard: React.FC<{
           )}
         </button>
       </div>
-    </motion.article>
+    </article>
   );
 };
 
@@ -5553,7 +5552,7 @@ export default function App() {
           justamente o que este botao veio facilitar. */}
       <Presence>
         {avisoDoCarrinho && (
-          <motion.div
+          <div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
@@ -5573,7 +5572,7 @@ export default function App() {
             >
               Ver
             </button>
-          </motion.div>
+          </div>
         )}
       </Presence>
 
@@ -5634,7 +5633,7 @@ export default function App() {
 
       <Presence>
         {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
-          <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Hero
               onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })}
               midiaUrl={aparencia.heroVideoUrl}
@@ -5721,11 +5720,11 @@ export default function App() {
               onOpenLegal={abrirLegal}
               onReviewCookies={() => setAskConsent(true)}
             />
-          </motion.div>
+          </div>
         )}
 
         {selectedProduct && (
-          <motion.div key="personalize" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="personalize" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Personalizer
               product={selectedProduct}
               onBack={irParaVitrine}
@@ -5737,11 +5736,11 @@ export default function App() {
             />
             <ProdutosRelacionados produto={selectedProduct} onAbrir={abrirProdutoPorSlug} />
             <WhatsAppFlutuante company={company} produto={selectedProduct} />
-          </motion.div>
+          </div>
         )}
 
         {currentPage === 'nao-encontrada' && (
-          <motion.div key="nao-encontrada" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="nao-encontrada" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <PaginaNaoEncontrada
               company={company}
               produtos={products}
@@ -5749,11 +5748,11 @@ export default function App() {
               onVerProduto={abrirProduto}
               onOpenLegal={abrirLegal}
             />
-          </motion.div>
+          </div>
         )}
 
         {currentPage === 'pedido-confirmado' && pedidoConfirmado && (
-          <motion.div key="pedido-confirmado" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="pedido-confirmado" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <PedidoConfirmado
               pedido={pedidoConfirmado}
               company={company}
@@ -5762,17 +5761,17 @@ export default function App() {
                 setCurrentPage('home');
               }}
             />
-          </motion.div>
+          </div>
         )}
 
         {currentPage === 'minha-conta' && !legalPage && (
-          <motion.div key="minha-conta" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="minha-conta" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <PaginaDaConta conta={conta} aoVoltar={irParaVitrine} aoComprarDeNovo={irParaVitrine} />
-          </motion.div>
+          </div>
         )}
 
         {currentPage === 'checkout' && (
-          <motion.div key="checkout" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <div key="checkout" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
             <Checkout
               items={cart}
               onBack={() => setCurrentPage('home')}
@@ -5787,7 +5786,7 @@ export default function App() {
               isencaoDeGravacao={Number(lojaStatus.personalizationFreeAbove || 0)}
               retirada={lojaStatus.pickup || null}
             />
-          </motion.div>
+          </div>
         )}
       </Presence>
 
@@ -5795,12 +5794,12 @@ export default function App() {
       <Presence>
         {cartOpen && (
           <>
-            <motion.div 
+            <div 
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               onClick={() => setCartOpen(false)}
               className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[60]"
             />
-            <motion.div 
+            <div 
               initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 200 }}
               className="fixed top-0 right-0 h-full w-full max-w-md bg-brand-bg border-l border-white/10 z-[70] shadow-2xl"
@@ -5830,10 +5829,12 @@ export default function App() {
                   irParaVitrine();
                 }}
               />
-            </motion.div>
+            </div>
           </>
         )}
       </Presence>
     </div>
   );
 }
+
+
