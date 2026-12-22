@@ -10147,10 +10147,6 @@ type BlocoVitrine =
 
 type AparenciaDaLoja = {
   productCardSize: 'compacto' | 'medio' | 'grande';
-  /** Video ou imagem que corre atras do titulo no topo do site, no computador. */
-  heroVideoUrl: string;
-  /** A mesma peca na versao em pe, do celular. Vazio usa a do computador. */
-  heroMobileUrl: string;
   blocks: BlocoVitrine[];
   /** Aviso de promocao na abertura da loja. */
   popupEnabled: boolean;
@@ -10285,8 +10281,6 @@ function CampoDeMidia({
  */
 function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
   const [tamanho, setTamanho] = useState<AparenciaDaLoja['productCardSize']>('medio');
-  const [videoDoTopo, setVideoDoTopo] = useState('');
-  const [videoDoCelular, setVideoDoCelular] = useState('');
   const [blocos, setBlocos] = useState<BlocoVitrine[]>([]);
   // Aviso de promocao na abertura da loja.
   const [aviso1, setAviso1] = useState({
@@ -10308,8 +10302,6 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
     apiCargos<AparenciaDaLoja>('/api/store-appearance')
       .then((dados) => {
         setTamanho(dados.productCardSize || 'medio');
-        setVideoDoTopo(dados.heroVideoUrl || '');
-        setVideoDoCelular(dados.heroMobileUrl || '');
         setBlocos(Array.isArray(dados.blocks) ? dados.blocks : []);
         setAviso1({
           popupEnabled: Boolean(dados.popupEnabled),
@@ -10373,8 +10365,6 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
         method: 'PUT',
         body: JSON.stringify({
           productCardSize: tamanho,
-          heroVideoUrl: videoDoTopo,
-          heroMobileUrl: videoDoCelular,
           blocks: blocos,
           ...aviso1,
         }),
@@ -10383,8 +10373,6 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
       // O servidor devolve o que de fato gravou: um item sem categoria, por
       // exemplo, nao volta. Melhor a tela mostrar a verdade do banco.
       setTamanho(resposta.productCardSize || 'medio');
-      setVideoDoTopo(resposta.heroVideoUrl || '');
-      setVideoDoCelular(resposta.heroMobileUrl || '');
       setBlocos(Array.isArray(resposta.blocks) ? resposta.blocks : []);
       setAviso1({
         popupEnabled: Boolean(resposta.popupEnabled),
@@ -10446,48 +10434,12 @@ function StoreAppearanceSettings({ onVoltar }: { onVoltar: () => void }) {
             </div>
           </div>
 
-          <div className="mt-10 rounded-2xl border border-white/10 bg-white/[0.02] p-5">
-            <span className={fieldLabelClass}>Topo do site</span>
-            <p className="mt-1 mb-4 max-w-2xl text-[11px] font-medium leading-relaxed text-white/40">
-              Video (ou imagem) que corre atras do titulo na primeira tela, mostrando os produtos em uso. Sem
-              nada aqui, o topo fica so com o texto - que e melhor do que uma imagem que nao carrega.
-            </p>
-
-            <div className="grid gap-5 sm:grid-cols-2">
-              <CampoDeMidia
-                rotulo="Computador"
-                valor={videoDoTopo}
-                aceitaVideo
-                onChange={setVideoDoTopo}
-                dica="Deitado, 16:9. Sugestao: 1920 x 1080."
-              />
-
-              <CampoDeMidia
-                rotulo="Celular"
-                valor={videoDoCelular}
-                aceitaVideo
-                onChange={setVideoDoCelular}
-                dica="Em pe, 9:16. Sugestao: 1080 x 1920. Vazio usa a do computador."
-              />
-            </div>
-
-            <p className={cn(hintClass, 'mt-4')}>
-              Sao duas pecas porque a mesma nao serve nos dois lugares: o corte deitado vira uma tira no meio da
-              tela do celular. O site escolhe uma so - o cliente nunca baixa as duas.
-            </p>
-
-            <p className={cn(hintClass, 'mt-2')}>
-              O video roda mudo e em repeticao. Prefira um corte curto e leve: ele e a primeira coisa que o
-              celular baixa. Com o servidor de arquivos (CDN) ligado em Integracoes, ele sai da VPS assim que sobe.
-            </p>
-          </div>
-
           <div className="mt-10">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <span className={fieldLabelClass}>Blocos da vitrine</span>
                 <p className="mt-1 text-[11px] font-medium leading-relaxed text-white/40">
-                  Aparecem na ordem desta lista, entre o topo do site e o catalogo.
+                  Aparecem na ordem desta lista, acima do catalogo.
                 </p>
               </div>
 

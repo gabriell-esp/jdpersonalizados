@@ -1119,10 +1119,6 @@ type BlocoVitrine =
 
 type Aparencia = {
   productCardSize: 'compacto' | 'medio' | 'grande';
-  /** Video ou imagem atras do titulo, no topo. Vazio deixa so o texto. */
-  heroVideoUrl: string;
-  /** A mesma peca na versao em pe, para o celular. Vazio usa a do computador. */
-  heroMobileUrl: string;
   blocks: BlocoVitrine[];
   /** Aviso de promocao na abertura. Null quando o lojista nao ligou. */
   popup?: AvisoDePromocao | null;
@@ -1146,8 +1142,6 @@ type AvisoDePromocao = {
 
 const APARENCIA_PADRAO: Aparencia = {
   productCardSize: 'medio',
-  heroVideoUrl: '',
-  heroMobileUrl: '',
   blocks: [],
   popup: null,
 };
@@ -1225,6 +1219,186 @@ const EsqueletoDaVitrine = ({ tamanho }: { tamanho: Aparencia['productCardSize']
     ))}
   </div>
 );
+
+/**
+ * Carrossel de banners estilo Mercado Livre: rodando automaticamente no topo
+ */
+const BannerCarousel = ({ blocks }: { blocks: BlocoVitrine[] }) => {
+  // Filtra apenas banners do tipo banner
+  const banners = blocks.filter((b): b is Extract<BlocoVitrine, { type: 'banner' }> => {
+    return b.type === 'banner' && Boolean(b.mediaUrl);
+  });
+
+  if (banners.length === 0) return null;
+
+  const [indice, setIndice] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(true);
+
+  const banner = banners[indice];
+  const totalBanners = banners.length;
+
+  useEffect(() => {
+    if (!autoPlay || totalBanners <= 1) return;
+
+    const interval = window.setInterval(() => {
+      setIndice((prev) => (prev + 1) % totalBanners);
+    }, 6000);
+
+    return () => window.clearInterval(interval);
+  }, [autoPlay, totalBanners]);
+
+  const irPara = (idx: number) => {
+    setIndice(idx % totalBanners);
+    setAutoPlay(false);
+    // Retoma autoplay após 8 segundos
+    const timeout = window.setTimeout(() => setAutoPlay(true), 8000);
+    return () => window.clearTimeout(timeout);
+  };
+
+  const anterior = () => irPara(indice - 1);
+  const proximo = () => irPara(indice + 1);
+
+  return (
+    <section className="relative w-full overflow-hidden bg-gradient-to-b from-brand-bg/40 to-brand-bg">
+      <div className="relative h-[280px] md:h-[360px] lg:h-[420px] w-full">
+        {/* Imagem/Video do banner */}
+        {banner.mediaType === 'video' ? (
+          <video
+            src={assetUrl(banner.mediaUrl)}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <Imagem
+            src={assetUrl(banner.mediaUrl)}
+            larguras={[640, 960, 1600]}
+            sizes="100vw"
+            alt={banner.title || 'Banner'}
+            className="h-full w-full object-cover"
+          />
+        )}
+
+        {/* Overlay com gradiente */}
+        <div className="absolute inset-0 bg-gradient-to-r from-brand-bg/70 via-transparent to-brand-bg/70" />
+
+        {/* Texto do banner */}
+        {(banner.title || banner.subtitle) && (
+          <div className="absolute inset-0 flex flex-col justify-center px-6 md:px-12">
+            {banner.title && (
+              <h2 className="max-w-2xl text-3xl md:text-5xl font-black uppercase leading-tight mb-3">
+                {banner.title}
+              </h2>
+            )}
+            {banner.subtitle && (
+              <p className="max-w-2xl text-sm md:text-base text-gray-200">
+                {banner.subtitle}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Setas de navegação */}
+        {totalBanners > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={anterior}
+              className="absolute left-4 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/20 hover:bg-white/30 text-white transition-all"
+              aria-label="Banner anterior"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <button
+              type="button"
+              onClick={proximo}
+              className="absolute right-4 top-1/2 -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-white/20 hover:bg-white/30 text-white transition-all"
+              aria-label="Próximo banner"
+            >
+              <ChevronRight size={20} />
+            </button>
+          </>
+        )}
+
+        {/* Indicadores de página */}
+        {totalBanners > 1 && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex gap-2">
+            {banners.map((_, idx) => (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => irPara(idx)}
+                className={cn(
+                  'h-2 rounded-full transition-all',
+                  idx === indice
+                    ? 'bg-brand-accent w-8'
+                    : 'bg-white/40 hover:bg-white/60 w-2'
+                )}
+                aria-label={`Ir para banner ${idx + 1}`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};
+
+/**
+ * Métricas/benefícios da loja estilo Mercado Livre: cards fixos
+ */
+const MetricasCards = ({ lojaStatus }: { lojaStatus: any }) => {
+  const metricas = [
+    {
+      titulo: 'Frete Grátis',
+      descricao: 'Em compras acima de R$ 100',
+      ativa: Boolean(lojaStatus.freeShippingAbove),
+    },
+    {
+      titulo: 'Parcelado',
+      descricao: 'Até 12x sem juros',
+      ativa: true,
+    },
+    {
+      titulo: 'Retirada na Loja',
+      descricao: 'Rápido e seguro',
+      ativa: Boolean(lojaStatus.pickup),
+    },
+    {
+      titulo: 'Garantia',
+      descricao: 'Todos os produtos garantidos',
+      ativa: true,
+    },
+  ].filter((m) => m.ativa);
+
+  if (metricas.length === 0) return null;
+
+  return (
+    <section className="border-t border-white/5 bg-white/[0.01] py-12">
+      <div className="container mx-auto px-6">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4 md:gap-6">
+          {metricas.map((metrica, idx) => (
+            <div
+              key={idx}
+              className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 md:p-6 transition-colors text-center"
+            >
+              <div className="text-brand-accent text-2xl mb-3">✓</div>
+              <h3 className="font-bold text-sm md:text-base text-white mb-1">
+                {metrica.titulo}
+              </h3>
+              <p className="text-xs md:text-sm text-white/60">
+                {metrica.descricao}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};
 
 /**
  * Blocos montados pelo lojista, acima do catalogo.
@@ -5195,8 +5369,6 @@ export default function App() {
       .then((data: Partial<Aparencia>) =>
         setAparencia({
           productCardSize: data?.productCardSize || 'medio',
-          heroVideoUrl: data?.heroVideoUrl || '',
-          heroMobileUrl: data?.heroMobileUrl || '',
           blocks: Array.isArray(data?.blocks) ? data.blocks : [],
           popup: data?.popup || null,
         }),
@@ -5687,6 +5859,16 @@ export default function App() {
       <Presence>
         {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
           <div key="home">
+            {/* Carrossel de banners no topo (estilo Mercado Livre) */}
+            {lojaStatus.salesEnabled && (
+              <BannerCarousel blocks={aparencia.blocks} />
+            )}
+
+            {/* Métricas/benefícios da loja */}
+            {lojaStatus.salesEnabled && (
+              <MetricasCards lojaStatus={lojaStatus} />
+            )}
+
             {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
                 Saem de cena junto com o catalogo quando as vendas param: sao
                 vitrine, e vitrine fechada nao anuncia. */}
