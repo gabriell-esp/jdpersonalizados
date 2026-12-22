@@ -5620,12 +5620,6 @@ export default function App() {
       <Presence>
         {!legalPage && currentPage === 'home' && !selectedProduct && !carregandoProduto && (
           <div key="home">
-            <Hero
-              onShopNow={() => document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' })}
-              midiaUrl={aparencia.heroVideoUrl}
-              midiaUrlCelular={aparencia.heroMobileUrl}
-            />
-
             {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
                 Saem de cena junto com o catalogo quando as vendas param: sao
                 vitrine, e vitrine fechada nao anuncia. */}
