@@ -74,6 +74,7 @@ function limparBloco(bruto, indice) {
           label: texto(item?.label, 60),
           categorySlug: slug(item?.categorySlug),
           imageUrl: endereco(item?.imageUrl),
+          mobileImageUrl: endereco(item?.mobileImageUrl),
         }))
         // Um atalho de categoria sem categoria nao leva a lugar nenhum.
         .filter((item) => item.categorySlug && item.label),

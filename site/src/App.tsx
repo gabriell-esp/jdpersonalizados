@@ -1104,7 +1104,7 @@ type BlocoVitrine =
       type: 'categorias';
       title?: string;
       subtitle?: string;
-      items: { label: string; categorySlug: string; imageUrl: string }[];
+      items: { label: string; categorySlug: string; imageUrl: string; mobileImageUrl?: string }[];
     }
   | {
       id: string;
@@ -1253,33 +1253,38 @@ const BlocosDaVitrine = ({
             <section key={bloco.id} className="container mx-auto px-6">
               {bloco.title && <SectionHeading title={bloco.title} subtitle={bloco.subtitle} centered />}
 
-              <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4">
-                {itens.map((item) => (
-                  <button
-                    key={`${bloco.id}-${item.categorySlug}`}
-                    type="button"
-                    onClick={() => onSelectCategory(item.categorySlug)}
-                    className="group relative aspect-[4/3] overflow-hidden rounded-[1.5rem] border border-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent"
-                  >
-                    {item.imageUrl ? (
-                      <Imagem
-                        src={assetUrl(item.imageUrl)}
-                        larguras={[320, 640]}
-                        sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"
-                        alt=""
-                        className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
-                      />
-                    ) : (
-                      <div className="h-full w-full bg-white/5" />
-                    )}
+              <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 sm:gap-4 md:gap-6 lg:gap-6">
+                {itens.map((item) => {
+                  // No mobile, se houver mobileImageUrl, usa ela. Senão, usa a imageUrl
+                  const imagemMobile = item.mobileImageUrl || item.imageUrl;
 
-                    <div className="absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg via-brand-bg/30 to-transparent p-4">
-                      <span className="text-left text-sm font-black uppercase leading-tight tracking-wide">
-                        {item.label}
-                      </span>
-                    </div>
-                  </button>
-                ))}
+                  return (
+                    <button
+                      key={`${bloco.id}-${item.categorySlug}`}
+                      type="button"
+                      onClick={() => onSelectCategory(item.categorySlug)}
+                      className="group relative overflow-hidden rounded-[1.5rem] border border-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-accent md:aspect-[4/3] sm:aspect-[4/3] aspect-square"
+                    >
+                      {imagemMobile ? (
+                        <Imagem
+                          src={assetUrl(imagemMobile)}
+                          larguras={[320, 640]}
+                          sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"
+                          alt=""
+                          className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-110"
+                        />
+                      ) : (
+                        <div className="h-full w-full bg-white/5" />
+                      )}
+
+                      <div className="absolute inset-0 flex items-end bg-gradient-to-t from-brand-bg via-brand-bg/30 to-transparent p-4">
+                        <span className="text-left text-sm font-black uppercase leading-tight tracking-wide line-clamp-2">
+                          {item.label}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           );
