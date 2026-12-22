@@ -5626,22 +5626,6 @@ export default function App() {
               midiaUrlCelular={aparencia.heroMobileUrl}
             />
 
-            {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
-                Saem de cena junto com o catalogo quando as vendas param: sao
-                vitrine, e vitrine fechada nao anuncia. */}
-            {lojaStatus.salesEnabled && (
-              <div className="pt-12">
-                <BlocosDaVitrine
-                  blocks={aparencia.blocks}
-                  onSelectCategory={(slug) => {
-                    setActiveCategory(slug);
-                    irParaVitrine();
-                    document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                />
-              </div>
-            )}
-
             <section id="shop" className="container mx-auto px-6 py-24">
               {/* Vendas suspensas: o site segue no ar, com o recado no lugar
                   do catalogo. Nada foi apagado - e so o sistema interno que
