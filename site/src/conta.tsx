@@ -751,7 +751,7 @@ function ListaDePedidos({
                 onClick={() => setPedidoEmPagamento(null)}
                 className="rounded-full p-2 hover:bg-white/10"
               >
-                ✕
+                <X size={20} aria-label="Fechar modal" />
               </button>
             </div>
 
