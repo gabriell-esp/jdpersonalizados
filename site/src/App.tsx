@@ -3765,6 +3765,7 @@ function CartaoDeCredito({
 
         if (res.ok && (dados.cobranca?.situacao === 'paid' || dados.jaPago)) {
           onPago();
+          setEnviando(false);
           return;
         }
 

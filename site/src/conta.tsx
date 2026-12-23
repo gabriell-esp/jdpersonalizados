@@ -729,6 +729,11 @@ function ListaDePedidos({
     );
   }
 
+  const abrirPagamentoDoPedido = (referencia: string) => {
+    // Redireciona para a página de pagamento do pedido
+    window.location.href = `/pedido-confirmado?referencia=${encodeURIComponent(referencia)}`;
+  };
+
   return (
     <div className="space-y-4">
       {pedidos.map((pedido) => (
@@ -748,6 +753,27 @@ function ListaDePedidos({
               </p>
             </div>
           </div>
+
+          {/* Botão de continuar pagamento para pedidos pendentes */}
+          {(pedido.situacao === 'pending' || pedido.situacao === 'em_analise') && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => abrirPagamentoDoPedido(pedido.referencia)}
+                className="rounded-xl border border-brand-accent/60 bg-brand-accent/10 px-4 py-2 text-xs font-bold uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/20"
+              >
+                Continuar pagamento
+              </button>
+              {pedido.situacao === 'pending' && (
+                <a
+                  href={`/pedido-confirmado?referencia=${encodeURIComponent(pedido.referencia)}&boleto=true`}
+                  className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold uppercase tracking-widest text-white/70 transition hover:bg-white/10 hover:text-white"
+                >
+                  Gerar boleto
+                </a>
+              )}
+            </div>
+          )}
 
           {/* So para pedido do site: venda de balcao nao tem etapa de
               envio nenhuma, a pessoa saiu da loja com a sacola. */}
