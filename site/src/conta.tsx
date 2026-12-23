@@ -994,6 +994,30 @@ function ModalPagamentoDoPedido({
         </div>
       );
     }
+
+    if (cobranca.meio === 'link' || (cobranca.url && !cobranca.meio)) {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Link de Pagamento</p>
+          <p className="text-sm text-gray-300">Você será redirecionado para a tela de pagamento segura.</p>
+          <a
+            href={cobranca.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-xl bg-brand-accent py-3 text-center text-xs font-bold uppercase text-[#001529] transition hover:brightness-110"
+          >
+            Clique aqui para pagar
+          </a>
+          <button
+            type="button"
+            onClick={onFechar}
+            className="w-full rounded-xl border border-white/15 py-2 text-xs font-bold uppercase transition hover:bg-white/10"
+          >
+            Fechar
+          </button>
+        </div>
+      );
+    }
   }
 
   // Tela de seleção de forma de pagamento
