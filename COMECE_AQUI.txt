@@ -1,0 +1,89 @@
+╔════════════════════════════════════════════════════════════════╗
+║                  JD PERSONALIZADOS - PRONTO! 🚀                 ║
+║                     Desenvolvimento Local                       ║
+╚════════════════════════════════════════════════════════════════╝
+
+✅ SETUP COMPLETO:
+   • PostgreSQL 16 ✅ (ecommerce_postgres em 5433)
+   • Banco interno + Loja ✅
+   • Migrações aplicadas ✅ (40 + 14)
+   • Dependências instaladas ✅ (5 projetos)
+   • .env files criados ✅ (secrets gerados)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚀 PARA INICIAR (3 opções):
+
+  1️⃣  AUTOMÁTICO (recomendado):
+      ./START_DEV.sh
+      (inicia 4 serviços em background)
+
+  2️⃣  MANUAL (melhor para debug):
+      Terminal 1: cd back-end && npm run start
+      Terminal 2: cd store-api && npm run start
+      Terminal 3: cd dashboard && PORT=3001 npm run dev
+      Terminal 4: cd site && npm run dev
+
+  3️⃣  POR SERVIÇO:
+      • back-end (3333): npm run start
+      • store-api (3334): npm run start
+      • dashboard (3001): PORT=3001 npm run dev
+      • site (3000): npm run dev
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🌐 ACESSOS:
+
+  Loja:            http://localhost:3000
+  Painel:          http://localhost:3001
+
+  API (interno):   http://localhost:3333
+  API (vitrine):   http://localhost:3334
+
+  PostgreSQL:      localhost:5433
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔐 CREDENCIAIS:
+
+  Usuário:  suporte.master
+  Senha:    claudio123
+
+  Uso:      Entre em http://localhost:3001
+            Crie seu primeiro usuário via Usuários > Convites
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📋 DOCUMENTAÇÃO:
+
+  • SETUP_COMPLETO.md .... Guia detalhado de configuração
+  • README.md ............ Arquitetura do projeto
+  • START_DEV.sh ......... Script de automação
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔥 COMANDOS RÁPIDOS:
+
+  # Ver logs em tempo real
+  tail -f /tmp/jd-*.log
+
+  # Conectar ao banco
+  docker exec -it ecommerce_postgres psql -U ecommerce_user -d ecommerce_db
+
+  # Parar tudo
+  kill $(pgrep -f "npm run start\|npm run dev")
+
+  # Reiniciar banco
+  cd back-end && docker compose restart
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+⚠️  IMPORTANTE:
+
+  • Arquivos .env contêm secrets - NÃO commitar
+  • Banco de dados da loja é isolado por segurança
+  • Em produção, usar variáveis de ambiente seguras
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Pronto para desenvolver! 🎉
