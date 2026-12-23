@@ -754,24 +754,24 @@ function ListaDePedidos({
             </div>
           </div>
 
-          {/* Botão de continuar pagamento para pedidos pendentes */}
-          {(pedido.situacao === 'pending' || pedido.situacao === 'em_analise') && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => abrirPagamentoDoPedido(pedido.referencia)}
-                className="rounded-xl border border-brand-accent/60 bg-brand-accent/10 px-4 py-2 text-xs font-bold uppercase tracking-widest text-brand-accent transition hover:bg-brand-accent/20"
-              >
-                Continuar pagamento
-              </button>
-              {pedido.situacao === 'pending' && (
-                <a
-                  href={`/pedido-confirmado?referencia=${encodeURIComponent(pedido.referencia)}&boleto=true`}
-                  className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-bold uppercase tracking-widest text-white/70 transition hover:bg-white/10 hover:text-white"
+          {/* Botão para tentar pagar novamente quando pendente */}
+          {pedido.situacao === 'pending' && (
+            <div className="mt-4">
+              <p className="mb-3 text-xs text-amber-200/80">
+                Pagamento pendente. Escolha a forma de pagamento:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => aoComprar()}
+                  className="rounded-xl bg-brand-accent px-4 py-2 text-xs font-bold uppercase tracking-widest text-[#001529] transition hover:brightness-110"
                 >
-                  Gerar boleto
-                </a>
-              )}
+                  Ir para a loja
+                </button>
+                <p className="text-xs text-gray-400 self-center">
+                  Ou entre em contato via WhatsApp para combinar outro método
+                </p>
+              </div>
             </div>
           )}
 
