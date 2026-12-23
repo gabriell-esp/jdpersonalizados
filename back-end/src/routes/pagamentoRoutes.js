@@ -83,7 +83,7 @@ async function pedidoDoCliente(loja, reference, phone) {
 function cobrancaNaTela(pedido) {
   const detalhes = pedido.paymentDetails || {};
 
-  return {
+  const retorno = {
     reference: pedido.reference,
     total: Number(pedido.total),
     meio: pedido.paymentMethod || "",
@@ -96,6 +96,16 @@ function cobrancaNaTela(pedido) {
     linhaDigitavel: detalhes.linhaDigitavel || "",
     codigoDeBarras: detalhes.codigoDeBarras || "",
   };
+
+  console.log("[cobrancaNaTela] Retornando para o cliente:", {
+    reference: retorno.reference,
+    meio: retorno.meio,
+    temCopiaECola: !!retorno.copiaECola,
+    temLinhaDigitavel: !!retorno.linhaDigitavel,
+    temUrl: !!retorno.url,
+  });
+
+  return retorno;
 }
 
 /**
@@ -133,7 +143,10 @@ router.get("/meios", limiteDeConsulta, async (_req, res) => {
   try {
     const provedor = await provedorAtivo();
 
-    if (!provedor) return res.json({ disponivel: false, meios: [] });
+    if (!provedor) {
+      console.warn("[GET /meios] Nenhum provedor ativo");
+      return res.json({ disponivel: false, meios: [] });
+    }
 
     // A Cielo da API 3.0 entrega cada meio por uma chamada propria. A Asaas
     // entrega uma pagina onde o proprio cliente escolhe - para a loja isso e
@@ -146,6 +159,12 @@ router.get("/meios", limiteDeConsulta, async (_req, res) => {
       provedor === "cielo_payments"
         ? ["pix", "boleto", ...((await cielo.cartaoConfigurado()) ? ["cartao"] : [])]
         : ["link"];
+
+    console.log("[GET /meios] Retornando meios:", {
+      provedor,
+      meios,
+      quantidadeOferecida: meios.length,
+    });
 
     return res.json({ disponivel: true, provedor, meios });
   } catch (error) {
@@ -208,6 +227,12 @@ router.post("/cobrar", limite, async (req, res) => {
       return res.json({ cobranca: cobrancaNaTela(pedido), jaExistia: true });
     }
 
+    console.log("[POST /cobrar] Preparando cobranca:", {
+      reference: pedido.reference,
+      meioValido,
+      formaEnviada: meioValido === "link" ? "" : meioValido,
+    });
+
     const resultado = await gerarCobranca(
       {
         reference: pedido.reference,
@@ -227,6 +252,17 @@ router.post("/cobrar", limite, async (req, res) => {
       },
       { forma: meioValido === "link" ? "" : meioValido }
     );
+
+    console.log("[POST /cobrar] Resultado de gerarCobranca:", {
+      reference: pedido.reference,
+      meioSolicitado: meioValido,
+      resultadoProvedor: resultado.provedor,
+      paymentId: resultado.paymentId,
+      status: resultado.status,
+      temCopiaECola: !!resultado.copiaECola,
+      temLinhaDigitavel: !!resultado.linhaDigitavel,
+      temPaymentUrl: !!resultado.paymentUrl,
+    });
 
     // Cobranca que veio sem o que o cliente usa para pagar e cobranca
     // quebrada, e nao pode ser gravada.
@@ -262,6 +298,14 @@ router.post("/cobrar", limite, async (req, res) => {
       });
     }
 
+    console.log("[POST /cobrar] Gravando pedido com:", {
+      reference: pedido.reference,
+      paymentMethod: meioValido,
+      paymentProvider: resultado.provedor,
+      paymentId: resultado.paymentId,
+      paymentStatus: resultado.status === "paid" ? "paid" : "pending",
+    });
+
     const atualizado = await loja.storeOrder.update({
       where: { id: pedido.id },
       data: {
@@ -278,6 +322,12 @@ router.post("/cobrar", limite, async (req, res) => {
           codigoDeBarras: resultado.codigoDeBarras || "",
         },
       },
+    });
+
+    console.log("[POST /cobrar] Pedido gravado, retornando cobrancaNaTela:", {
+      reference: atualizado.reference,
+      meio: atualizado.paymentMethod,
+      situacao: atualizado.paymentStatus,
     });
 
     return res.json({ cobranca: cobrancaNaTela(atualizado) });

@@ -18,18 +18,26 @@ const cielo = require("./cielo");
 
 const PREFERENCIA = ["cielo_payments", "asaas_payments"];
 
-/** Provedor de cobranca ativo, ou null quando nenhum esta. */
-async function provedorAtivo() {
+/** Provedores de cobranca ativos. */
+async function provedoresAtivos() {
   const linhas = await prisma.integration.findMany({
     where: { provider: { in: PREFERENCIA }, isActive: true },
     select: { provider: true },
   });
 
   const ativos = new Set(linhas.map((linha) => linha.provider));
-  const provedor = PREFERENCIA.find((provedor) => ativos.has(provedor)) || null;
 
   console.log("[cobranca] Provedores ativos encontrados:", Array.from(ativos));
-  console.log("[cobranca] Provedor selecionado:", provedor);
+
+  return ativos;
+}
+
+/** Provedor de cobranca ativo, ou null quando nenhum esta. */
+async function provedorAtivo() {
+  const ativos = await provedoresAtivos();
+  const provedor = PREFERENCIA.find((provedor) => ativos.has(provedor)) || null;
+
+  console.log("[cobranca] Provedor selecionado (prioritario):", provedor);
 
   return provedor;
 }
@@ -43,35 +51,95 @@ async function provedorAtivo() {
  *
  * `forma` diz o que o cliente combinou: "boleto", "pix" ou vazio (deixa o
  * cliente escolher na pagina do provedor, quando ele oferece isso).
+ *
+ * Regra de roteamento:
+ * - "link" (vazio) = sempre Asaas, porque e a pagina de escolha
+ * - "pix" = sempre Cielo se disponivel, senao Asaas
+ * - "boleto" = sempre Cielo se disponivel, senao Asaas
  */
 async function gerarCobranca(pedido, { forma = "", diasParaVencer = 5 } = {}) {
-  const provedor = await provedorAtivo();
+  const ativos = await provedoresAtivos();
+  const tipo = String(forma || "").toLowerCase();
 
-  if (!provedor) {
+  console.log("[cobranca] gerarCobranca chamada com:", {
+    provedoresAtivos: Array.from(ativos),
+    forma,
+    tipo,
+    reference: pedido.reference,
+  });
+
+  if (ativos.size === 0) {
     throw Object.assign(new Error("Nenhuma conta de pagamentos esta ativa em Integracoes."), {
       notConfigured: true,
     });
   }
 
-  const tipo = String(forma || "").toLowerCase();
+  // "link" (vazio) = sempre Asaas, a pagina onde o cliente escolhe
+  if (!tipo) {
+    if (!ativos.has("asaas_payments")) {
+      throw Object.assign(
+        new Error("O pagamento por link nao esta disponivel. Configure a Asaas em Integracoes."),
+        { notConfigured: true }
+      );
+    }
 
-  if (provedor === "cielo_payments") {
-    // A Cielo da API 3.0 nao tem pagina de pagamento: cada meio e uma chamada
-    // propria. Sem forma combinada, boleto - e o unico que o comprador
-    // consegue pagar depois, sem estar na frente da tela.
+    console.log("[cobranca] Usando Asaas para link (pagina de escolha)");
+
+    const resultado = await asaas.createCharge(pedido, {
+      billingType: "UNDEFINED",
+      diasParaVencer,
+    });
+
+    console.log("[cobranca] Resultado Asaas (link):", {
+      reference: pedido.reference,
+      paymentId: resultado.paymentId,
+      status: resultado.status,
+      provedor: "asaas_payments",
+    });
+
+    return { provedor: "asaas_payments", ...resultado };
+  }
+
+  // "pix" ou "boleto" = preferir Cielo, cair para Asaas
+  if (ativos.has("cielo_payments")) {
+    console.log("[cobranca] Usando Cielo para meio:", tipo);
+
     const resultado = tipo.includes("pix")
       ? await cielo.criarPix(pedido)
       : await cielo.criarBoleto(pedido, { diasParaVencer });
 
-    return { provedor, ...resultado };
+    console.log("[cobranca] Resultado Cielo:", {
+      reference: pedido.reference,
+      meio: tipo,
+      paymentId: resultado.paymentId,
+      status: resultado.status,
+    });
+
+    return { provedor: "cielo_payments", ...resultado };
   }
 
-  const resultado = await asaas.createCharge(pedido, {
-    billingType: tipo.includes("boleto") ? "BOLETO" : "UNDEFINED",
-    diasParaVencer,
-  });
+  // Cielo nao disponivel, tentar Asaas
+  if (ativos.has("asaas_payments")) {
+    console.log("[cobranca] Cielo nao disponivel, usando Asaas para meio:", tipo);
 
-  return { provedor, ...resultado };
+    const resultado = await asaas.createCharge(pedido, {
+      billingType: tipo.includes("boleto") ? "BOLETO" : "UNDEFINED",
+      diasParaVencer,
+    });
+
+    console.log("[cobranca] Resultado Asaas:", {
+      reference: pedido.reference,
+      meio: tipo,
+      paymentId: resultado.paymentId,
+      status: resultado.status,
+    });
+
+    return { provedor: "asaas_payments", ...resultado };
+  }
+
+  throw Object.assign(new Error("Nenhum provedor de pagamento esta disponivel para o meio escolhido."), {
+    notConfigured: true,
+  });
 }
 
 /** Situacao de uma cobranca, perguntando ao provedor que a gerou. */
