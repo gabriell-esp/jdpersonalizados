@@ -711,6 +711,8 @@ function ListaDePedidos({
   erro: string;
   aoComprar: () => void;
 }) {
+  const [pedidoEmPagamento, setPedidoEmPagamento] = useState<PedidoDoCliente | null>(null);
+
   if (erro) return <Aviso texto={erro} tipo="erro" />;
   if (!pedidos) return <p className="text-sm text-white/40">Carregando seus pedidos...</p>;
 
@@ -735,8 +737,37 @@ function ListaDePedidos({
   };
 
   return (
-    <div className="space-y-4">
-      {pedidos.map((pedido) => (
+    <>
+      {/* Modal de pagamento */}
+      {pedidoEmPagamento && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-brand-bg p-6 md:p-8">
+            <div className="mb-6 flex items-center justify-between">
+              <h2 className="text-2xl font-bold">Finalizar pagamento</h2>
+              <button
+                type="button"
+                onClick={() => setPedidoEmPagamento(null)}
+                className="rounded-full p-2 hover:bg-white/10"
+              >
+                ✕
+              </button>
+            </div>
+
+            <ModalPagamentoDoPedido
+              pedido={pedidoEmPagamento}
+              onPago={() => {
+                setPedidoEmPagamento(null);
+                // Recarrega a lista de pedidos
+                window.location.reload();
+              }}
+              onFechar={() => setPedidoEmPagamento(null)}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-4">
+        {pedidos.map((pedido) => (
         <div key={`${pedido.origem}-${pedido.id}`} className="rounded-2xl border border-white/5 bg-white/[0.02] p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -754,24 +785,16 @@ function ListaDePedidos({
             </div>
           </div>
 
-          {/* Botão para tentar pagar novamente quando pendente */}
+          {/* Botão para pagar pendências */}
           {pedido.situacao === 'pending' && (
             <div className="mt-4">
-              <p className="mb-3 text-xs text-amber-200/80">
-                Pagamento pendente. Escolha a forma de pagamento:
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => aoComprar()}
-                  className="rounded-xl bg-brand-accent px-4 py-2 text-xs font-bold uppercase tracking-widest text-[#001529] transition hover:brightness-110"
-                >
-                  Ir para a loja
-                </button>
-                <p className="text-xs text-gray-400 self-center">
-                  Ou entre em contato via WhatsApp para combinar outro método
-                </p>
-              </div>
+              <button
+                type="button"
+                onClick={() => setPedidoEmPagamento(pedido)}
+                className="rounded-xl bg-brand-accent px-6 py-2.5 text-xs font-bold uppercase tracking-widest text-[#001529] transition hover:brightness-110"
+              >
+                Pagar agora
+              </button>
             </div>
           )}
 
@@ -825,6 +848,198 @@ function ListaDePedidos({
           )}
         </div>
       ))}
+      </div>
+    </>
+  );
+}
+
+function ModalPagamentoDoPedido({
+  pedido,
+  onPago,
+  onFechar,
+}: {
+  pedido: PedidoDoCliente;
+  onPago: () => void;
+  onFechar: () => void;
+}) {
+  const [meiosDisponiveis, setMeiosDisponiveis] = useState<string[]>([]);
+  const [meioSelecionado, setMeioSelecionado] = useState('');
+  const [carregando, setCarregando] = useState(true);
+  const [processando, setProcessando] = useState(false);
+  const [erro, setErro] = useState('');
+  const [cobranca, setCobranca] = useState<any>(null);
+
+  useEffect(() => {
+    // Carregar meios de pagamento disponíveis
+    fetch('/pagamento/meios')
+      .then((res) => (res.ok ? res.json() : { meios: [] }))
+      .then((dados) => {
+        const meios = Array.isArray(dados?.meios) ? dados.meios : [];
+        setMeiosDisponiveis(meios);
+        if (meios.length > 0) setMeioSelecionado(meios[0]);
+      })
+      .catch(() => setErro('Não conseguimos carregar as formas de pagamento'))
+      .finally(() => setCarregando(false));
+  }, []);
+
+  const gerarCobranca = async () => {
+    if (!meioSelecionado) return;
+
+    setProcessando(true);
+    setErro('');
+
+    try {
+      const res = await fetch('/pagamento/cobrar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reference: pedido.referencia,
+          phone: pedido.rastreio || '', // Usando rastreio como placeholder
+          meio: meioSelecionado,
+        }),
+      });
+
+      const dados = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setErro(dados.message || 'Não foi possível gerar a cobrança');
+        setProcessando(false);
+        return;
+      }
+
+      setCobranca(dados.cobranca);
+      setProcessando(false);
+    } catch {
+      setErro('Falha de conexão');
+      setProcessando(false);
+    }
+  };
+
+  if (carregando) {
+    return <div className="text-center text-sm text-gray-300">Carregando opções de pagamento...</div>;
+  }
+
+  if (erro && !cobranca) {
+    return <div className="rounded-xl border border-red-400/30 bg-red-500/10 p-4 text-sm text-red-200">{erro}</div>;
+  }
+
+  if (cobranca) {
+    // Renderizar tela de pagamento específica
+    if (cobranca.meio === 'pix') {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Pague com PIX</p>
+          {cobranca.qrCodeBase64 && (
+            <img
+              src={`data:image/png;base64,${cobranca.qrCodeBase64}`}
+              alt="QR Code do PIX"
+              className="mx-auto h-48 w-48 rounded-xl bg-white p-2"
+            />
+          )}
+          <div>
+            <p className="mb-2 text-xs uppercase tracking-widest text-gray-400">Ou use o copia-e-cola</p>
+            <p className="break-all rounded-xl border border-white/10 bg-white/[0.03] p-3 font-mono text-xs text-gray-300">
+              {cobranca.copiaECola}
+            </p>
+          </div>
+          <p className="text-xs text-gray-400">Assim que confirmar o pagamento, seu pedido será atualizado.</p>
+          <button
+            type="button"
+            onClick={onPago}
+            className="w-full rounded-xl bg-emerald-500 py-2 text-xs font-bold uppercase text-white transition hover:bg-emerald-600"
+          >
+            Já confirmei o pagamento
+          </button>
+        </div>
+      );
+    }
+
+    if (cobranca.meio === 'boleto') {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Boleto gerado</p>
+          {cobranca.linhaDigitavel && (
+            <div>
+              <p className="mb-2 text-xs uppercase tracking-widest text-gray-400">Linha digitável</p>
+              <p className="break-all rounded-xl border border-white/10 bg-white/[0.03] p-3 font-mono text-sm text-gray-200">
+                {cobranca.linhaDigitavel}
+              </p>
+            </div>
+          )}
+          {cobranca.url && (
+            <a
+              href={cobranca.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block rounded-xl bg-brand-accent py-2.5 text-center text-xs font-bold uppercase text-[#001529] transition hover:brightness-110"
+            >
+              Baixar boleto em PDF
+            </a>
+          )}
+          <p className="text-xs text-gray-400">
+            Vence em {new Date(cobranca.vence).toLocaleDateString('pt-BR')}
+          </p>
+          <button
+            type="button"
+            onClick={onFechar}
+            className="w-full rounded-xl border border-white/15 py-2 text-xs font-bold uppercase transition hover:bg-white/10"
+          >
+            Fechar
+          </button>
+        </div>
+      );
+    }
+  }
+
+  // Tela de seleção de forma de pagamento
+  return (
+    <div className="space-y-4">
+      {meiosDisponiveis.length === 0 ? (
+        <p className="text-sm text-gray-400">Nenhuma forma de pagamento disponível no momento</p>
+      ) : (
+        <>
+          <p className="text-sm text-gray-300">Escolha a forma de pagamento:</p>
+          <div className="grid gap-2">
+            {meiosDisponiveis.map((meio) => (
+              <label
+                key={meio}
+                className={cn(
+                  'flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition',
+                  meioSelecionado === meio
+                    ? 'border-brand-accent/60 bg-brand-accent/10'
+                    : 'border-white/10 hover:border-white/25',
+                )}
+              >
+                <input
+                  type="radio"
+                  name="pagamento"
+                  value={meio}
+                  checked={meioSelecionado === meio}
+                  onChange={(e) => setMeioSelecionado(e.target.value)}
+                  className="h-4 w-4 accent-brand-accent"
+                />
+                <span className="text-sm font-bold uppercase">
+                  {meio === 'pix' && '💳 PIX'}
+                  {meio === 'boleto' && '📄 Boleto'}
+                  {meio === 'cartao' && '💳 Cartão de Crédito'}
+                  {meio === 'link' && '🔗 Link de Pagamento'}
+                </span>
+              </label>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={gerarCobranca}
+            disabled={processando || !meioSelecionado}
+            className="w-full rounded-xl bg-brand-accent py-3 text-xs font-bold uppercase text-[#001529] transition hover:brightness-110 disabled:opacity-50"
+          >
+            {processando ? 'Processando...' : 'Continuar com ' + meioSelecionado.toUpperCase()}
+          </button>
+
+          {erro && <p className="text-xs text-red-300">{erro}</p>}
+        </>
+      )}
     </div>
   );
 }
