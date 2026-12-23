@@ -199,7 +199,7 @@ router.post("/cobrar", limite, async (req, res) => {
     }
 
     const meio = String(req.body?.meio || "").toLowerCase();
-    const meioValido = ["pix", "boleto", "link"].includes(meio) ? meio : "";
+    const meioValido = ["pix", "boleto", "link", "cartao"].includes(meio) ? meio : "";
 
     if (!meioValido) {
       return res.status(400).json({ message: "Escolha como quer pagar." });
@@ -230,8 +230,15 @@ router.post("/cobrar", limite, async (req, res) => {
     console.log("[POST /cobrar] Preparando cobranca:", {
       reference: pedido.reference,
       meioValido,
-      formaEnviada: meioValido === "link" ? "" : meioValido,
+      formaEnviada: meioValido === "link" ? "" : (meioValido === "cartao" ? "" : meioValido),
     });
+
+    // Cartao e processado por rota separada, nao por gerarCobranca
+    if (meioValido === "cartao") {
+      return res.status(400).json({
+        message: "Use a rota de pagamento com cartao para cartoes. Este erro nao deveria acontecer."
+      });
+    }
 
     const resultado = await gerarCobranca(
       {
