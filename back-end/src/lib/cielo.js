@@ -222,22 +222,40 @@ async function criarBoleto(pedido, { diasParaVencer = 5 } = {}) {
     );
   }
 
+  const provider = String(config.settings.boletoProvider || "Bradesco2").trim();
+  const assignor = nomeLimpo(config.settings.assignor) || undefined;
+
+  console.log("[cielo/boleto] ========== INICIANDO ==========");
+  console.log("[cielo/boleto] Configuração:", {
+    provider,
+    assignor,
+    ambiente: config.ambiente,
+    merchantId: config.merchantId ? `...${config.merchantId.slice(-4)}` : "(vazio)",
+  });
+
+  const corpoRequisicao = {
+    MerchantOrderId: referenciaLimpa(pedido.reference),
+    Customer: compradorDoPedido(pedido, { reserva }),
+    Payment: {
+      Type: "Boleto",
+      Amount: emCentavos(pedido.total),
+      Provider: provider,
+      Assignor: assignor,
+      ExpirationDate: vencimento,
+      Demonstrative: `Pedido ${referenciaLimpa(pedido.reference)}`.slice(0, 255),
+      Instructions: "Aceitar somente ate o vencimento.",
+    },
+  };
+
+  console.log("[cielo/boleto] Request body:", JSON.stringify(corpoRequisicao, null, 2));
+
   const dados = await request("/1/sales/", {
     metodo: "POST",
-    corpo: {
-      MerchantOrderId: referenciaLimpa(pedido.reference),
-      Customer: compradorDoPedido(pedido, { reserva }),
-      Payment: {
-        Type: "Boleto",
-        Amount: emCentavos(pedido.total),
-        Provider: String(config.settings.boletoProvider || "Bradesco2").trim(),
-        Assignor: nomeLimpo(config.settings.assignor) || undefined,
-        ExpirationDate: vencimento,
-        Demonstrative: `Pedido ${referenciaLimpa(pedido.reference)}`.slice(0, 255),
-        Instructions: "Aceitar somente ate o vencimento.",
-      },
-    },
+    corpo: corpoRequisicao,
   });
+
+  console.log("[cielo/boleto] Response:", JSON.stringify(dados, null, 2));
+  console.log("[cielo/boleto] ========== FINALIZANDO ==========");
 
   const pagamento = dados?.Payment || {};
 
