@@ -102,20 +102,44 @@ async function gerarCobranca(pedido, { forma = "", diasParaVencer = 5 } = {}) {
 
   // "pix" ou "boleto" = preferir Cielo, cair para Asaas
   if (ativos.has("cielo_payments")) {
-    console.log("[cobranca] Usando Cielo para meio:", tipo);
+    console.log("[cobranca] Tentando Cielo para meio:", tipo);
 
-    const resultado = tipo.includes("pix")
-      ? await cielo.criarPix(pedido)
-      : await cielo.criarBoleto(pedido, { diasParaVencer });
+    try {
+      const resultado = tipo.includes("pix")
+        ? await cielo.criarPix(pedido)
+        : await cielo.criarBoleto(pedido, { diasParaVencer });
 
-    console.log("[cobranca] Resultado Cielo:", {
-      reference: pedido.reference,
-      meio: tipo,
-      paymentId: resultado.paymentId,
-      status: resultado.status,
-    });
+      console.log("[cobranca] Resultado Cielo OK:", {
+        reference: pedido.reference,
+        meio: tipo,
+        paymentId: resultado.paymentId,
+        status: resultado.status,
+      });
 
-    return { provedor: "cielo_payments", ...resultado };
+      return { provedor: "cielo_payments", ...resultado };
+    } catch (erro) {
+      console.error("[cobranca] Cielo falhou para boleto:", erro.message);
+      console.log("[cobranca] Tentando fallback para Asaas...");
+
+      // Se Cielo falhou e é boleto, tentar Asaas
+      if (tipo.includes("boleto") && ativos.has("asaas_payments")) {
+        try {
+          const resultado = await asaas.createCharge(pedido, {
+            billingType: "BOLETO",
+            diasParaVencer,
+          });
+
+          console.log("[cobranca] Fallback Asaas OK para boleto");
+          return { provedor: "asaas_payments", ...resultado };
+        } catch (erroAsaas) {
+          console.error("[cobranca] Asaas também falhou:", erroAsaas.message);
+          throw erro; // Lançar o erro original da Cielo
+        }
+      }
+
+      // Se não é boleto ou Asaas não está ativo, lançar erro da Cielo
+      throw erro;
+    }
   }
 
   // Cielo nao disponivel, tentar Asaas
