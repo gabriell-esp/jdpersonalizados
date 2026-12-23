@@ -552,4 +552,21 @@ router.post("/cartao", limite, async (req, res) => {
   }
 });
 
+// DEBUG: Endpoint para ver configuração da Cielo
+router.get("/debug/cielo", async (req, res) => {
+  try {
+    const config = await require("../lib/cielo").configuracao();
+    return res.json({
+      ready: config.ready,
+      reason: config.reason,
+      environment: config.ambiente,
+      boletoProvider: config.settings?.boletoProvider || "(não configurado)",
+      assignor: config.settings?.assignor || "(não configurado)",
+      hasCartaoConfig: !!(config.sopClientId && config.sopClientSecret),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 module.exports = router;
