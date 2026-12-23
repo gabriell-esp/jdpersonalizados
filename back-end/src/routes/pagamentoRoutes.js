@@ -143,6 +143,9 @@ router.get("/meios", limiteDeConsulta, async (_req, res) => {
   try {
     const provedor = await provedorAtivo();
 
+    console.log("[GET /meios] ========== INICIANDO ==========");
+    console.log("[GET /meios] Provedor ativo:", provedor);
+
     if (!provedor) {
       console.warn("[GET /meios] Nenhum provedor ativo");
       return res.json({ disponivel: false, meios: [] });
@@ -155,16 +158,16 @@ router.get("/meios", limiteDeConsulta, async (_req, res) => {
     // O cartao so entra quando o Silent Order Post esta configurado: ele
     // exige um segundo par de chaves, e quem nao gerou esse par na Cielo
     // ainda nao tem cartao para oferecer.
+    const temCartao = await cielo.cartaoConfigurado();
+    console.log("[GET /meios] Tem cartão configurado:", temCartao);
+
     const meios =
       provedor === "cielo_payments"
         ? ["pix", "boleto", ...((await cielo.cartaoConfigurado()) ? ["cartao"] : [])]
         : ["link"];
 
-    console.log("[GET /meios] Retornando meios:", {
-      provedor,
-      meios,
-      quantidadeOferecida: meios.length,
-    });
+    console.log("[GET /meios] Meios retornados:", meios);
+    console.log("[GET /meios] ========== FINALIZANDO ==========");
 
     return res.json({ disponivel: true, provedor, meios });
   } catch (error) {
