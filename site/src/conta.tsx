@@ -621,7 +621,7 @@ function MinhaConta({
         ))}
       </div>
 
-      {aba === 'pedidos' && <ListaDePedidos pedidos={pedidos} erro={erro} aoComprar={aoComprarDeNovo} />}
+      {aba === 'pedidos' && <ListaDePedidos pedidos={pedidos} erro={erro} aoComprar={aoComprarDeNovo} clientePhone={cliente.phone} />}
       {aba === 'dados' && <MeusDados conta={conta} />}
 
       <button type="button" onClick={aoVoltar} className="mt-10 text-xs text-white/30 underline hover:text-white">
@@ -706,10 +706,12 @@ function ListaDePedidos({
   pedidos,
   erro,
   aoComprar,
+  clientePhone,
 }: {
   pedidos: PedidoDoCliente[] | null;
   erro: string;
   aoComprar: () => void;
+  clientePhone: string;
 }) {
   const [pedidoEmPagamento, setPedidoEmPagamento] = useState<PedidoDoCliente | null>(null);
 
@@ -755,6 +757,7 @@ function ListaDePedidos({
 
             <ModalPagamentoDoPedido
               pedido={pedidoEmPagamento}
+              clientePhone={clientePhone}
               onPago={() => {
                 setPedidoEmPagamento(null);
                 // Recarrega a lista de pedidos
@@ -855,10 +858,12 @@ function ListaDePedidos({
 
 function ModalPagamentoDoPedido({
   pedido,
+  clientePhone,
   onPago,
   onFechar,
 }: {
   pedido: PedidoDoCliente;
+  clientePhone: string;
   onPago: () => void;
   onFechar: () => void;
 }) {
@@ -894,7 +899,7 @@ function ModalPagamentoDoPedido({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           reference: pedido.referencia,
-          phone: pedido.rastreio || '', // Usando rastreio como placeholder
+          phone: clientePhone,
           meio: meioSelecionado,
         }),
       });
@@ -1019,10 +1024,10 @@ function ModalPagamentoDoPedido({
                   className="h-4 w-4 accent-brand-accent"
                 />
                 <span className="text-sm font-bold uppercase">
-                  {meio === 'pix' && '💳 PIX'}
-                  {meio === 'boleto' && '📄 Boleto'}
-                  {meio === 'cartao' && '💳 Cartão de Crédito'}
-                  {meio === 'link' && '🔗 Link de Pagamento'}
+                  {meio === 'pix' && 'PIX'}
+                  {meio === 'boleto' && 'Boleto'}
+                  {meio === 'cartao' && 'Cartão de Crédito'}
+                  {meio === 'link' && 'Link de Pagamento'}
                 </span>
               </label>
             ))}
