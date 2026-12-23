@@ -1347,58 +1347,6 @@ const BannerCarousel = ({ blocks }: { blocks: BlocoVitrine[] }) => {
   );
 };
 
-/**
- * Métricas/benefícios da loja estilo Mercado Livre: cards fixos
- */
-const MetricasCards = ({ lojaStatus }: { lojaStatus: any }) => {
-  const metricas = [
-    {
-      titulo: 'Frete Grátis',
-      descricao: 'Em compras acima de R$ 100',
-      ativa: Boolean(lojaStatus.freeShippingAbove),
-    },
-    {
-      titulo: 'Parcelado',
-      descricao: 'Até 12x sem juros',
-      ativa: true,
-    },
-    {
-      titulo: 'Retirada na Loja',
-      descricao: 'Rápido e seguro',
-      ativa: Boolean(lojaStatus.pickup),
-    },
-    {
-      titulo: 'Garantia',
-      descricao: 'Todos os produtos garantidos',
-      ativa: true,
-    },
-  ].filter((m) => m.ativa);
-
-  if (metricas.length === 0) return null;
-
-  return (
-    <section className="border-t border-white/5 bg-white/[0.01] py-12">
-      <div className="container mx-auto px-6">
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4 md:gap-6">
-          {metricas.map((metrica, idx) => (
-            <div
-              key={idx}
-              className="rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-4 md:p-6 transition-colors text-center"
-            >
-              <div className="text-brand-accent text-2xl mb-3">✓</div>
-              <h3 className="font-bold text-sm md:text-base text-white mb-1">
-                {metrica.titulo}
-              </h3>
-              <p className="text-xs md:text-sm text-white/60">
-                {metrica.descricao}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-};
 
 /**
  * Blocos montados pelo lojista, acima do catalogo.
@@ -5864,10 +5812,6 @@ export default function App() {
               <BannerCarousel blocks={aparencia.blocks} />
             )}
 
-            {/* Métricas/benefícios da loja */}
-            {lojaStatus.salesEnabled && (
-              <MetricasCards lojaStatus={lojaStatus} />
-            )}
 
             {/* Montados pelo lojista em Configuracoes > Aparencia da loja.
                 Saem de cena junto com o catalogo quando as vendas param: sao
