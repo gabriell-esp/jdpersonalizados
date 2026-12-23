@@ -56,7 +56,17 @@ async function pedidoDoCliente(loja, reference, phone) {
   const referencia = String(reference || "").trim().toUpperCase();
   const telefone = soDigitos(phone);
 
+  console.log("[pedidoDoCliente] Validação:", {
+    reference,
+    phone,
+    referencia: referencia || "(vazio)",
+    telefone: telefone || "(vazio)",
+    telefoneLenght: telefone.length,
+    validacao: !referencia || telefone.length < 10
+  });
+
   if (!referencia || telefone.length < 10) {
+    console.error("[pedidoDoCliente] ERRO 400: reference ou phone inválidos");
     throw Object.assign(new Error("Informe o codigo do pedido e o telefone."), { status: 400 });
   }
 
@@ -156,6 +166,13 @@ router.post("/cobrar", limite, async (req, res) => {
   if (!loja) return res.status(503).json({ message: "A loja nao esta configurada." });
 
   try {
+    console.log("[POST /cobrar] Dados recebidos:", {
+      reference: req.body?.reference,
+      phone: req.body?.phone,
+      meio: req.body?.meio,
+      bodyCompleto: req.body
+    });
+
     const pedido = await pedidoDoCliente(loja, req.body?.reference, req.body?.phone);
 
     if (pedido.paymentStatus === "paid") {

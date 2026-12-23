@@ -894,19 +894,34 @@ function ModalPagamentoDoPedido({
     setErro('');
 
     try {
+      const payload = {
+        reference: pedido.referencia,
+        phone: clientePhone,
+        meio: meioSelecionado,
+      };
+
+      console.log("[FRONTEND] Enviando para POST /pagamento/cobrar:", {
+        reference: payload.reference,
+        phone: payload.phone,
+        meio: payload.meio,
+        pedido: { referencia: pedido.referencia },
+        cliente: { phone: clientePhone }
+      });
+
       const res = await fetch('/pagamento/cobrar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reference: pedido.referencia,
-          phone: clientePhone,
-          meio: meioSelecionado,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const dados = await res.json().catch(() => ({}));
 
       if (!res.ok) {
+        console.error("[FRONTEND] ERRO na resposta:", {
+          status: res.status,
+          message: dados.message,
+          dados
+        });
         setErro(dados.message || 'Não foi possível gerar a cobrança');
         setProcessando(false);
         return;
