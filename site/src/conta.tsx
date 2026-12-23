@@ -11,7 +11,7 @@
 // sessao no servidor - e o token so vale para a conta do proprio cliente.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Circle, LogOut, MapPin, Package, Truck, User as UserIcon } from 'lucide-react';
+import { CheckCircle2, Circle, LogOut, MapPin, Package, Truck, User as UserIcon, X } from 'lucide-react';
 import { cn } from './lib/utils';
 
 const GUARDA_DO_TOKEN = 'jd_conta';
