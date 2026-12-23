@@ -201,6 +201,13 @@ router.post("/cobrar", limite, async (req, res) => {
     const meio = String(req.body?.meio || "").toLowerCase();
     const meioValido = ["pix", "boleto", "link", "cartao"].includes(meio) ? meio : "";
 
+    console.log("[POST /cobrar] ROTEAMENTO:", {
+      meioRecebido: req.body?.meio,
+      meioLowercase: meio,
+      meioValido: meioValido,
+      estaNaLista: ["pix", "boleto", "link", "cartao"].includes(meio),
+    });
+
     if (!meioValido) {
       return res.status(400).json({ message: "Escolha como quer pagar." });
     }
