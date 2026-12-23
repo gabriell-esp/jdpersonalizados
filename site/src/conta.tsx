@@ -901,13 +901,13 @@ function ModalPagamentoDoPedido({
         meio: meioSelecionado,
       };
 
-      console.log("[FRONTEND] Enviando para POST /pagamento/cobrar:", {
-        reference: payload.reference,
-        phone: payload.phone,
-        meio: payload.meio,
-        pedido: { referencia: pedido.referencia },
-        cliente: { phone: clientePhone }
-      });
+      console.log("========================================");
+      console.log("[FRONTEND] *** ENVIANDO PAGAMENTO ***");
+      console.log("========================================");
+      console.log("meioSelecionado state:", meioSelecionado);
+      console.log("meiosDisponiveis:", meiosDisponiveis);
+      console.log("Payload completo:", payload);
+      console.log("========================================");
 
       const res = await fetch('/pagamento/cobrar', {
         method: 'POST',
@@ -1064,7 +1064,10 @@ function ModalPagamentoDoPedido({
                   name="pagamento"
                   value={meio}
                   checked={meioSelecionado === meio}
-                  onChange={(e) => setMeioSelecionado(e.target.value)}
+                  onChange={(e) => {
+                    console.log("[FRONTEND] Selecionando meio:", e.target.value);
+                    setMeioSelecionado(e.target.value);
+                  }}
                   className="h-4 w-4 accent-brand-accent"
                 />
                 <span className="text-sm font-bold uppercase">
