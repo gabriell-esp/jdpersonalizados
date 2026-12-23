@@ -3691,7 +3691,7 @@ function BotaoCopiar({ texto, rotulo }: { texto: string; rotulo: string }) {
  * encontra cada campo. O CVV leva as duas grafias porque a documentacao da
  * Cielo e o exemplo oficial deles discordam de qual e a certa.
  */
-function CartaoDeCredito({
+export function CartaoDeCredito({
   reference,
   phone,
   total,

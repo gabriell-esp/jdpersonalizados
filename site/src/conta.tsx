@@ -13,6 +13,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Circle, LogOut, MapPin, Package, Truck, User as UserIcon, X } from 'lucide-react';
 import { cn } from './lib/utils';
+import { CartaoDeCredito } from './App';
 
 const GUARDA_DO_TOKEN = 'jd_conta';
 
@@ -1010,7 +1011,11 @@ function ModalPagamentoDoPedido({
       );
     }
 
-    if (cobranca.meio === 'link' || (cobranca.url && !cobranca.meio)) {
+    if (cobranca.meio === 'cartao') {
+      return <CartaoDeCredito reference={pedido.referencia} phone={clientePhone} total={pedido.total} onPago={onPago} />;
+    }
+
+    if (cobranca.meio === 'link') {
       return (
         <div className="space-y-4">
           <p className="text-sm font-bold uppercase tracking-widest text-brand-accent">Link de Pagamento</p>
