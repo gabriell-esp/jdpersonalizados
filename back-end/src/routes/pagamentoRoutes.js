@@ -250,18 +250,34 @@ router.post("/cobrar", limite, async (req, res) => {
       return res.json({ cobranca: cobrancaNaTela(pedido) });
     }
 
+    // Cartão requer sessão separada (Silent Order Post)
+    if (meioValido === "cartao") {
+      console.log("[POST /cobrar] Cartão detectado, retornando instruções para sessão...");
+
+      try {
+        const sessao = await cielo.sopAccessToken();
+        return res.json({
+          cartaoSessao: true,
+          ...sessao,
+          cobranca: {
+            reference: pedido.reference,
+            total: Number(pedido.total),
+            meio: "cartao"
+          }
+        });
+      } catch (erro) {
+        console.error("[POST /cobrar] Erro ao gerar sessão do cartão:", erro.message);
+        return res.status(503).json({
+          message: "Pagamento com cartão não está disponível no momento."
+        });
+      }
+    }
+
     console.log("[POST /cobrar] Preparando cobranca:", {
       reference: pedido.reference,
       meioValido,
-      formaEnviada: meioValido === "link" ? "" : (meioValido === "cartao" ? "" : meioValido),
+      formaEnviada: meioValido === "link" ? "" : meioValido,
     });
-
-    // Cartao e processado por rota separada, nao por gerarCobranca
-    if (meioValido === "cartao") {
-      return res.status(400).json({
-        message: "Use a rota de pagamento com cartao para cartoes. Este erro nao deveria acontecer."
-      });
-    }
 
     const resultado = await gerarCobranca(
       {
