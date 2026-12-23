@@ -184,6 +184,9 @@ router.get("/meios", limiteDeConsulta, async (_req, res) => {
  * esta; so um meio diferente gera outra.
  */
 router.post("/cobrar", limite, async (req, res) => {
+  console.log("🔥🔥🔥 [POST /cobrar] REQUISIÇÃO RECEBIDA! 🔥🔥🔥");
+  console.log("Body:", JSON.stringify(req.body));
+
   const loja = storeDb();
   if (!loja) return res.status(503).json({ message: "A loja nao esta configurada." });
 
